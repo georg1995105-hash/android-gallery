@@ -195,11 +195,18 @@ class PhotoEraserUiTest {
         }
         assertEquals(before, state())
         val view = viewport()
-        assertTrue(kotlin.math.abs(view.panX) > 1f)
         val size = canvas.fetchSemanticsNode().size
+        val side = minOf(size.width, size.height).toFloat()
+        val maxX = maxOf(0f, (side * view.zoom - size.width) / 2)
+        val maxY = maxOf(0f, (side * view.zoom - size.height) / 2)
+        android.util.Log.i("PhotoEraserUiTest", "viewport=$view, canvas=$size, bounds=$maxX,$maxY")
+        // На широком планшете квадратное фото может ещё вписываться по X даже после zoom.
+        if (maxX > .01f) assertTrue("Не перемещается по X: $view, $size", view.panX >= minOf(1f, maxX / 2))
+        else assertEquals("X должен оставаться по центру", 0f, view.panX, .01f)
+        if (maxY > .01f) assertTrue("Не перемещается по Y: $view, $size", view.panY >= minOf(1f, maxY / 2))
+        else assertEquals("Y должен оставаться по центру", 0f, view.panY, .01f)
         val target = Offset(size.width / 2f + 10f, size.height / 2f + 5f)
         val base = view.toBase(NPoint(target.x, target.y), size.width.toFloat(), size.height.toFloat())
-        val side = minOf(size.width, size.height).toFloat()
         val expected = NPoint((base.x - (size.width - side) / 2) / side, (base.y - (size.height - side) / 2) / side)
         canvas.performTouchInput { click(target) }
         val painted = state().maskStrokes.last().points.single()
@@ -207,7 +214,7 @@ class PhotoEraserUiTest {
         assertEquals(expected.y, painted.y, .005f)
         compose.onNodeWithText("Стереть маску").performClick()
         canvas.performTouchInput { click(target) }
-        assertTrue(state().maskStrokes.last().erase)
+        assertTrue("Касание не записало стирание маски", state().maskStrokes.last().erase)
         assertEquals(painted, state().maskStrokes.last().points.single())
     }
 
