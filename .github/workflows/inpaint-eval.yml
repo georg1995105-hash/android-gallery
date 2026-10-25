@@ -1,0 +1,68 @@
+name: Inpaint model evaluation
+
+# Исследование моделей умного ластика: скачивание весов, одинаковый конвейер, время/память/качество.
+# Результаты записываются в отдельную ветку eval-inpaint-results (не в main).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install tools
+        run: pip install --quiet onnxruntime onnx numpy pillow
+
+      - name: Download models
+        run: |
+          mkdir -p models
+          set +e
+          curl -fsSL -o models/migan_pipeline_v2.onnx https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx
+          curl -fsSL https://huggingface.co/api/models/Carve/LaMa-ONNX | python -c "import json,sys; print('\n'.join(s['rfilename'] for s in json.load(sys.stdin)['siblings']))" | tee carve_files.txt
+          for f in $(grep -E '\.onnx$' carve_files.txt); do curl -fsSL -o "models/carve_$(basename $f)" "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/$f"; done
+          curl -fsSL -o models/opencv_lama.onnx https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/inpainting_lama/inpainting_lama_2025jan.onnx
+          curl -fsSL https://huggingface.co/api/models/Carve/LaMa-ONNX | python -c "import json,sys; d=json.load(sys.stdin); print('license:', d.get('cardData',{}).get('license'), d.get('tags'))"
+          curl -fsSL https://huggingface.co/api/models/andraniksargsyan/migan | python -c "import json,sys; d=json.load(sys.stdin); print('license:', d.get('cardData',{}).get('license'), d.get('tags'))"
+          ls -la models
+          find models -size -100k -delete
+
+      - name: Int8 dynamic quantization of LaMa (size/quality check)
+        run: |
+          python - <<'PY'
+          import glob
+          from onnxruntime.quantization import quantize_dynamic, QuantType
+          for src in glob.glob('models/carve_*fp32*.onnx'):
+              dst = src.replace('.onnx', '_int8dyn.onnx')
+              try:
+                  quantize_dynamic(src, dst, weight_type=QuantType.QUInt8)
+                  print('quantized', dst)
+              except Exception as e:
+                  print('quantization failed', src, e)
+          PY
+          ls -la models
+
+      - name: Evaluate
+        run: |
+          MODELS=$(python -c "import glob,json,os; print(json.dumps({os.path.basename(p)[:-5]: p for p in sorted(glob.glob('models/*.onnx'))}))")
+          python tools/inpaint-eval/eval.py out "$MODELS"
+          lscpu | grep -E 'Model name|^CPU\(s\)' > out/cpu.txt
+
+      - name: Publish results to branch eval-inpaint-results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan eval-inpaint-results
+          git rm -rq --cached .
+          mkdir -p results && cp out/* results/
+          git add results
+          git commit -qm "Inpaint evaluation ${{ github.run_number }}"
+          git push -f origin eval-inpaint-results
