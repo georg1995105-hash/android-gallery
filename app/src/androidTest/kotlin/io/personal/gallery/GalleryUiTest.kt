@@ -79,28 +79,45 @@ class GalleryUiTest {
     @Test
     fun longPressDragWithAutoScrollSelectsMany() {
         waitForGrid()
-        compose.mainClock.autoAdvance = false
         val grid = compose.onNodeWithTag("media_grid")
+        val bounds = grid.fetchSemanticsNode().size
+        val log = StringBuilder("grid=${bounds.width}x${bounds.height}")
+        compose.mainClock.autoAdvance = false
         // Удержание на ячейке в верхней части сетки.
         grid.performTouchInput { down(Offset(width * 0.17f, height * 0.12f)) }
         compose.mainClock.advanceTimeBy(1_000)
-        grid.performTouchInput { moveTo(Offset(width * 0.8f, height * 0.4f)) }
-        compose.mainClock.advanceTimeBy(300)
+        log.append("; после удержания=").append(selectionCountOrNull())
+        // Плавное движение пальца вниз к краю, как у человека.
+        grid.performTouchInput {
+            val from = Offset(width * 0.17f, height * 0.12f)
+            val to = Offset(width * 0.5f, height - 4f)
+            for (i in 1..20) {
+                moveTo(from + (to - from) * (i / 20f))
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        log.append("; у края=").append(selectionCountOrNull())
         // Палец у нижнего края — сетка прокручивается сама, выделение продолжается.
-        grid.performTouchInput { moveTo(Offset(width * 0.5f, height - 4f)) }
-        repeat(30) { compose.mainClock.advanceTimeBy(100) }
+        repeat(30) {
+            grid.performTouchInput { moveBy(Offset(0f, if (it % 2 == 0) 1f else -1f)) }
+            compose.mainClock.advanceTimeBy(100)
+        }
+        log.append("; после автопрокрутки=").append(selectionCountOrNull())
         grid.performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
 
         val count = selectionCount()
-        assertTrue("Ожидалось выделение с автопрокруткой, выбрано: $count", count >= 40)
+        assertTrue("Ожидалось выделение с автопрокруткой, выбрано: $count ($log)", count >= 40)
 
         // Выбор сохраняется после отпускания; Back выходит из режима выбора и ничего не удаляет.
         back()
         assertEquals(0, compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().size)
         assertEquals(FIXTURES, countFixtures())
     }
+
+    private fun selectionCountOrNull(): Int? =
+        if (compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().isEmpty()) null else selectionCount()
 
     @Test
     fun tapOpensViewerAndBackReturns() {
