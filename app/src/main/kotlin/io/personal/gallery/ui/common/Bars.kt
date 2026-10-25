@@ -1,0 +1,215 @@
+package io.personal.gallery.ui.common
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.personal.gallery.ui.nav.Tab
+import io.personal.gallery.ui.theme.GalleryColors
+
+data class MenuAction(val title: String, val tag: String, val onClick: () -> Unit)
+
+/** Верхняя строка раздела: заголовок и меню ⋮. Без поиска (ТЗ C). */
+@Composable
+fun TitleBar(
+    title: String,
+    icon: ImageVector? = null,
+    onBack: (() -> Unit)? = null,
+    menu: List<MenuAction> = emptyList(),
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(GalleryColors.Background)
+            .statusBarsPadding()
+            .height(56.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = GalleryColors.PrimaryText)
+            }
+        } else {
+            Spacer(Modifier.width(12.dp))
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = GalleryColors.Accent, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(12.dp))
+            }
+        }
+        Text(
+            text = title,
+            color = GalleryColors.PrimaryText,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        actions()
+        if (menu.isNotEmpty()) OverflowMenu(menu)
+    }
+}
+
+@Composable
+fun OverflowMenu(items: List<MenuAction>, tint: Color = GalleryColors.PrimaryText) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("menu")) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "Ещё", tint = tint)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            items.forEach { action ->
+                DropdownMenuItem(
+                    text = { Text(action.title) },
+                    onClick = {
+                        open = false
+                        action.onClick()
+                    },
+                    modifier = Modifier.testTag(action.tag),
+                )
+            }
+        }
+    }
+}
+
+/** Строка режима выбора: × · «Выбрано: N» · действия. */
+@Composable
+fun SelectionBar(count: Int, onClose: () -> Unit, actions: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(GalleryColors.Background)
+            .statusBarsPadding()
+            .height(56.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onClose, modifier = Modifier.testTag("selection_close")) {
+            Icon(Icons.Filled.Close, contentDescription = "Отменить выбор", tint = GalleryColors.PrimaryText)
+        }
+        Text(
+            text = "Выбрано: $count",
+            color = GalleryColors.PrimaryText,
+            fontSize = 19.sp,
+            modifier = Modifier.weight(1f).padding(start = 8.dp).testTag("selection_count"),
+        )
+        actions()
+    }
+}
+
+@Composable
+fun BarAction(icon: ImageVector, label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.testTag(tag)) {
+        Icon(icon, contentDescription = label, tint = if (enabled) GalleryColors.PrimaryText else GalleryColors.MutedText)
+    }
+}
+
+private fun Tab.icon(selected: Boolean): ImageVector = when (this) {
+    Tab.PHOTOS -> if (selected) Icons.Filled.PhotoLibrary else Icons.Outlined.PhotoLibrary
+    Tab.FOLDERS -> if (selected) Icons.Filled.Folder else Icons.Outlined.Folder
+    Tab.FAVORITES -> if (selected) Icons.Filled.Star else Icons.Outlined.StarOutline
+    Tab.TRASH -> if (selected) Icons.Filled.Delete else Icons.Outlined.Delete
+}
+
+/** Ровно четыре постоянные вкладки — на телефоне и планшете одинаково. */
+@Composable
+fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(GalleryColors.Navigation)
+            .navigationBarsPadding()
+            .heightIn(min = 64.dp)
+            .testTag("bottom_bar"),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tab.entries.forEach { tab ->
+            val selected = tab == current
+            val color = if (selected) GalleryColors.Accent else GalleryColors.SecondaryText
+            Column(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 64.dp)
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab) })
+                    .semantics { contentDescription = tab.title }
+                    .testTag("tab_${tab.name.lowercase()}"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(tab.icon(selected), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.height(4.dp))
+                Text(tab.title, color = color, fontSize = 12.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyState(icon: ImageVector, title: String, text: String, action: (@Composable () -> Unit)? = null) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = GalleryColors.MutedText, modifier = Modifier.size(56.dp))
+        Spacer(Modifier.height(16.dp))
+        Text(title, color = GalleryColors.PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(text, color = GalleryColors.SecondaryText, fontSize = 14.sp, textAlign = TextAlign.Center)
+        if (action != null) {
+            Spacer(Modifier.height(20.dp))
+            action()
+        }
+    }
+}

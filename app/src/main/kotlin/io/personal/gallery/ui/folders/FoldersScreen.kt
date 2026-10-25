@@ -1,0 +1,166 @@
+package io.personal.gallery.ui.folders
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.ThumbnailSize
+import io.personal.gallery.data.media.MediaStoreSource
+import io.personal.gallery.data.media.ThumbRequest
+import io.personal.gallery.ui.common.EmptyState
+import io.personal.gallery.ui.common.LocalAppContainer
+import io.personal.gallery.ui.common.MenuAction
+import io.personal.gallery.ui.common.TitleBar
+import io.personal.gallery.ui.gallery.MediaCollectionScreen
+import io.personal.gallery.ui.gallery.RevealState
+import io.personal.gallery.ui.nav.MediaSource
+import io.personal.gallery.ui.theme.GalleryColors
+import java.util.Locale
+
+private data class FolderCard(val source: MediaSource, val title: String, val count: Int, val cover: MediaItem)
+
+/** Раздел «Папки»: обзор папок и открытая папка (та же сетка, просмотр и выделение). */
+@Composable
+fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit) {
+    var open by rememberSaveable { mutableStateOf<MediaSource?>(null) }
+    val current = open
+    if (current == null) {
+        FoldersOverview(menu = menu, onOpenFolder = { open = it })
+    } else {
+        BackHandler { open = null }
+        MediaCollectionScreen(
+            source = current,
+            title = titleOf(current),
+            titleIcon = null,
+            onBack = { open = null },
+            menu = menu,
+            onOpen = { onOpen(current, it) },
+            reveal = reveal,
+            empty = {
+                EmptyState(
+                    Icons.Outlined.FolderOff,
+                    "Нет доступных файлов",
+                    "Папка пуста, удалена или к её файлам нет доступа.",
+                )
+            },
+        )
+    }
+}
+
+private fun titleOf(source: MediaSource): String = when (source) {
+    MediaSource.AllPhotos -> "Все фото"
+    MediaSource.AllVideos -> "Все видео"
+    is MediaSource.Bucket -> source.name
+    else -> "Папка"
+}
+
+@Composable
+private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) -> Unit) {
+    val container = LocalAppContainer.current
+    val library by container.media.library.collectAsStateWithLifecycle()
+    val cards = remember(library) {
+        buildList {
+            val photos = library.items.filter { !it.isVideo }
+            val videos = library.items.filter { it.isVideo }
+            if (photos.isNotEmpty()) add(FolderCard(MediaSource.AllPhotos, "Все фото", photos.size, photos.first()))
+            if (videos.isNotEmpty()) add(FolderCard(MediaSource.AllVideos, "Все видео", videos.size, videos.first()))
+            library.folders.forEach { f ->
+                add(FolderCard(MediaSource.Bucket(f.bucketId, f.name), f.name, f.count, f.cover))
+            }
+        }
+    }
+    val config = LocalConfiguration.current
+    val columns = if (config.smallestScreenWidthDp >= 600) (config.screenWidthDp / 200).coerceIn(3, 5) else 2
+    val cellPx = with(LocalDensity.current) { (config.screenWidthDp.dp / columns).toPx() }.toInt()
+    val thumbPx = ThumbnailSize.bucket(cellPx)
+    val state = rememberLazyGridState()
+
+    Column(Modifier.fillMaxSize()) {
+        TitleBar(title = "Папки", icon = Icons.Outlined.Folder, menu = menu)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                !library.loaded -> CircularProgressIndicator(color = GalleryColors.Accent, modifier = Modifier.align(Alignment.Center))
+                cards.isEmpty() -> EmptyState(Icons.Outlined.Folder, "Нет папок с медиа", "Фото и видео на устройстве не найдены.")
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = state,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize().testTag("folders_grid"),
+                ) {
+                    items(cards, key = { it.source.toString() }) { card ->
+                        FolderCardView(card, thumbPx) { onOpenFolder(card.source) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderCardView(card: FolderCard, thumbPx: Int, onClick: () -> Unit) {
+    val countText = String.format(Locale.ROOT, "%,d", card.count).replace(',', ' ')
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "${card.title}, $countText" }
+            .testTag("folder_${card.title}"),
+    ) {
+        AsyncImage(
+            model = remember(card.cover.id, thumbPx) {
+                ThumbRequest(MediaStoreSource.uriOf(card.cover), card.cover.dateModifiedSec, thumbPx)
+            },
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(GalleryColors.Surface),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(card.title, color = GalleryColors.PrimaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(countText, color = GalleryColors.MutedText, fontSize = 12.sp)
+    }
+}

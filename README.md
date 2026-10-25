@@ -1,0 +1,36 @@
+# Галерея (io.personal.gallery)
+
+Личная локальная галерея фото и видео для Android 11+ (minSdk 30, targetSdk 36).
+Графитовая тема, четыре вкладки: «Фото», «Папки», «Избранное», «Корзина».
+Без интернета, аккаунтов, рекламы и телеметрии.
+
+Требования: [`docs/spec/GALLERY_PROJECT_SPEC.md`](docs/spec/GALLERY_PROJECT_SPEC.md) (главный источник),
+дизайн — [`docs/spec/DESIGN_GUIDE.md`](docs/spec/DESIGN_GUIDE.md), приёмка — [`docs/spec/ACCEPTANCE_AND_TESTS.md`](docs/spec/ACCEPTANCE_AND_TESTS.md).
+Текущее состояние — [`PROJECT_STATUS.md`](PROJECT_STATUS.md), история — [`CHANGELOG.md`](CHANGELOG.md).
+
+## Структура
+
+| Модуль / пакет | Назначение |
+|---|---|
+| `core` | Чистая Kotlin-логика без Android: выделение протягиванием, автопрокрутка, группировка по месяцам, папки, форматирование. JVM unit-тесты. |
+| `app/data/media` | MediaStore: чтение метаданных, отслеживание изменений, миниатюры из системного кэша |
+| `app/data` | Избранное (SQLite), настройки, разрешения |
+| `app/selection` | Жест сетки: тап, удержание + протягивание + автопрокрутка, щипок |
+| `app/ui/gallery`, `ui/folders`, `ui/viewer`, `ui/settings` | Экраны |
+| `app/ui/editor/photo`, `ui/editor/video` | Редакторы (следующие этапы) |
+
+## Сборка
+
+```
+./gradlew :core:test :app:assembleRelease
+```
+
+APK собирается в GitHub Actions (`.github/workflows/ci.yml`) и прикладывается к запуску как артефакт;
+при теге `v*` публикуется как pre-release.
+
+## Подпись
+
+Сейчас используется **тестовый** ключ `signing/test-signing.jks` (пароль `gallery-test`). Он лежит в репозитории
+и не является секретом — нужен только для того, чтобы тестовые APK ставились поверх друг друга.
+Постоянный ключ владелец настроит отдельно; переход на него потребует один раз удалить тестовую версию
+(локальное избранное при этом сбросится).

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="graphite_background">#FF202124</color>
+    <color name="graphite_navigation">#FF303134</color>
+    <color name="launcher_background">#FF303134</color>
+</resources>

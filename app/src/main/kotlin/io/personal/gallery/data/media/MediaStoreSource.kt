@@ -1,0 +1,131 @@
+package io.personal.gallery.data.media
+
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import io.personal.gallery.core.MediaDates
+import io.personal.gallery.core.MediaItem
+
+/** Чтение медиатеки из MediaStore. Только метаданные — файлы не открываются. */
+object MediaStoreSource {
+    private val collection: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+
+    private val mediaSelection =
+        "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (" +
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})"
+
+    private val projection = arrayOf(
+        MediaStore.Files.FileColumns._ID,
+        MediaStore.Files.FileColumns.MEDIA_TYPE,
+        MediaStore.MediaColumns.MIME_TYPE,
+        MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.DATE_TAKEN,
+        MediaStore.MediaColumns.DATE_MODIFIED,
+        MediaStore.MediaColumns.DATE_ADDED,
+        MediaStore.MediaColumns.DURATION,
+        MediaStore.MediaColumns.WIDTH,
+        MediaStore.MediaColumns.HEIGHT,
+        MediaStore.MediaColumns.ORIENTATION,
+        MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.BUCKET_ID,
+        MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+        MediaStore.MediaColumns.RELATIVE_PATH,
+        MediaStore.MediaColumns.VOLUME_NAME,
+        MediaStore.MediaColumns.DATE_EXPIRES,
+    )
+
+    /** Фото и видео: обычные ([trashed] = false) или находящиеся в системной корзине. */
+    fun query(resolver: ContentResolver, trashed: Boolean, nowMs: Long = System.currentTimeMillis()): List<MediaItem> {
+        val args = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, mediaSelection)
+            if (trashed) putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY)
+        }
+        val out = ArrayList<MediaItem>()
+        resolver.query(collection, projection, args, null)?.use { c ->
+            val iId = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+            val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+            val iMime = c.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+            val iName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val iTaken = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+            val iModified = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val iAdded = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+            val iDuration = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DURATION)
+            val iWidth = c.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
+            val iHeight = c.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
+            val iOrientation = c.getColumnIndexOrThrow(MediaStore.MediaColumns.ORIENTATION)
+            val iSize = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            val iBucket = c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
+            val iBucketName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+            val iPath = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+            val iVolume = c.getColumnIndexOrThrow(MediaStore.MediaColumns.VOLUME_NAME)
+            val iExpires = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_EXPIRES)
+            out.ensureCapacity(c.count)
+            while (c.moveToNext()) {
+                val taken = if (c.isNull(iTaken)) null else c.getLong(iTaken)
+                val modified = c.getLong(iModified)
+                val (sortTime, source) = MediaDates.resolve(taken, modified, c.getLong(iAdded), nowMs)
+                out += MediaItem(
+                    id = c.getLong(iId),
+                    volume = c.getString(iVolume) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                    isVideo = c.getInt(iType) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
+                    mimeType = c.getString(iMime),
+                    displayName = c.getString(iName) ?: "",
+                    sortTimeMs = sortTime,
+                    dateSource = source,
+                    dateModifiedSec = modified,
+                    durationMs = c.getLong(iDuration),
+                    width = c.getInt(iWidth),
+                    height = c.getInt(iHeight),
+                    orientation = c.getInt(iOrientation),
+                    sizeBytes = c.getLong(iSize),
+                    bucketId = c.getLong(iBucket),
+                    bucketName = c.getString(iBucketName),
+                    relativePath = c.getString(iPath),
+                    expiresSec = if (trashed && !c.isNull(iExpires)) c.getLong(iExpires) else null,
+                )
+            }
+        }
+        out.sortWith(MediaDates.newestFirst)
+        return out
+    }
+
+    fun uriOf(item: MediaItem): Uri {
+        val base = if (item.isVideo) MediaStore.Video.Media.getContentUri(item.volume)
+        else MediaStore.Images.Media.getContentUri(item.volume)
+        return ContentUris.withAppendedId(base, item.id)
+    }
+
+    enum class Match { NORMAL, TRASHED, ANY }
+
+    /** Сколько из [ids] сейчас находится в указанном состоянии. Используется для честного отчёта об операции. */
+    fun countMatching(resolver: ContentResolver, ids: Collection<Long>, match: Match): Int {
+        var total = 0
+        ids.chunked(500).forEach { chunk ->
+            val args = Bundle().apply {
+                putString(
+                    ContentResolver.QUERY_ARG_SQL_SELECTION,
+                    "${MediaStore.Files.FileColumns._ID} IN (${chunk.joinToString(",")})",
+                )
+                when (match) {
+                    Match.NORMAL -> Unit
+                    Match.TRASHED -> putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY)
+                    Match.ANY -> putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                }
+            }
+            resolver.query(collection, arrayOf(MediaStore.Files.FileColumns._ID), args, null)?.use { total += it.count }
+        }
+        return total
+    }
+
+    /** Отпечаток состояния медиабазы: версия + поколения всех внешних томов (API 30+). */
+    fun stamp(context: Context): String {
+        val volumes = MediaStore.getExternalVolumeNames(context).sorted()
+        return buildString {
+            append(MediaStore.getVersion(context))
+            volumes.forEach { v -> append('|').append(v).append(':').append(MediaStore.getGeneration(context, v)) }
+        }
+    }
+}

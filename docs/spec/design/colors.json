@@ -1,0 +1,22 @@
+{
+  "design_name": "Gallery graphite, inspired by user's Google Gallery reference",
+  "reference_is_visual_only": true,
+  "theme": "dark",
+  "colors": {
+    "background": "#202124",
+    "surface": "#26272B",
+    "surfaceElevated": "#303134",
+    "navigation": "#303134",
+    "primaryText": "#E8EAED",
+    "secondaryText": "#BDC1C6",
+    "mutedText": "#9AA0A6",
+    "accent": "#8AB4F8",
+    "accentStrong": "#5F9EFF",
+    "selectionOverlay": "#2B66B580",
+    "divider": "#3C4043",
+    "danger": "#F28B82"
+  },
+  "spacing_dp": {"thumbnail_gap": 2, "screen_horizontal": 12, "header_vertical": 10, "bottom_nav_height_min": 64, "touch_target_min": 48},
+  "typography": "Android system/Roboto with system font-scale support",
+  "note": "Tokens are design targets, visually verify in device dark mode; never turn overall UI pure black or white"
+}

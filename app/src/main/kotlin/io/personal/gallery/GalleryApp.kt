@@ -1,0 +1,39 @@
+package io.personal.gallery
+
+import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.memory.MemoryCache
+import io.personal.gallery.data.FavoritesStore
+import io.personal.gallery.data.SettingsStore
+import io.personal.gallery.data.media.MediaRepository
+import io.personal.gallery.data.media.ThumbnailFetcher
+import io.personal.gallery.data.media.ThumbnailKeyer
+
+class AppContainer(app: Application) {
+    val settings = SettingsStore(app)
+    val favorites = FavoritesStore(app)
+    val media = MediaRepository(app, favorites)
+}
+
+class GalleryApp : Application(), SingletonImageLoader.Factory {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+
+    // Только память: миниатюры уже кэширует Android, оригиналы читаются с устройства. Сеть не используется.
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components {
+                add(ThumbnailKeyer())
+                add(ThumbnailFetcher.Factory())
+            }
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            .diskCache(null)
+            .build()
+}
