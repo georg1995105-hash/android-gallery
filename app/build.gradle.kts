@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 
 plugins {
     alias(libs.plugins.android.application)
@@ -9,6 +10,19 @@ plugins {
 
 // versionCode растёт с каждым запуском CI, чтобы тестовые APK ставились поверх.
 val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+val gallerySigning = providers.gradleProperty("gallerySigning").orElse("test").get()
+require(gallerySigning in setOf("test", "personal")) { "gallerySigning must be test or personal" }
+val personalSigning = gallerySigning == "personal"
+fun signingEnv(name: String): String = providers.environmentVariable(name).orNull
+    ?.takeIf { it.isNotBlank() } ?: error("Personal signing requires $name; no test-key fallback")
+val personalKeystore = if (personalSigning) {
+    file(signingEnv("GALLERY_KEYSTORE_PATH")).also {
+        require(it.isFile) { "Personal signing keystore is missing" }
+        require(!it.canonicalPath.startsWith(rootProject.projectDir.canonicalPath + File.separator)) {
+            "Keep the personal signing key outside the repository"
+        }
+    }
+} else null
 
 android {
     namespace = "io.personal.gallery"
@@ -18,7 +32,7 @@ android {
         applicationId = "io.personal.gallery"
         minSdk = 30
         targetSdk = 36
-        versionCode = ciRunNumber
+        versionCode = if (personalSigning) Math.addExact(1_000_000, ciRunNumber) else ciRunNumber
         versionName = "0.1.$ciRunNumber"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -32,6 +46,13 @@ android {
             keyAlias = "gallery-test"
             keyPassword = "gallery-test"
         }
+        if (personalSigning) create("personal") {
+            storeFile = personalKeystore
+            storeType = "JKS"
+            storePassword = signingEnv("GALLERY_STORE_PASSWORD")
+            keyAlias = signingEnv("GALLERY_KEY_ALIAS")
+            keyPassword = signingEnv("GALLERY_KEY_PASSWORD")
+        }
     }
 
     buildTypes {
@@ -39,13 +60,15 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("test")
+            signingConfig = signingConfigs.getByName(gallerySigning)
+            buildConfigField("boolean", "PERSONAL_SIGNING", personalSigning.toString())
             // Нативный код (ONNX Runtime) — только для 64-битных ARM: оба целевых устройства, меньше APK.
             ndk { abiFilters += "arm64-v8a" }
         }
         debug {
             applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("test")
+            buildConfigField("boolean", "PERSONAL_SIGNING", "false")
             // x86_64 — для эмулятора в CI.
             ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }

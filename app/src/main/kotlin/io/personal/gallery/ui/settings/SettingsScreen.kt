@@ -117,10 +117,14 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDiagnostics: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GalleryColors.MutedText)
             }
 
+            SectionTitle("Резервная копия локальных данных")
+            LocalDataBackupControls()
+
             SectionTitle("О приложении")
             Text("Галерея ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = GalleryColors.PrimaryText, fontSize = 15.sp)
             Text(
-                "Тестовая сборка с тестовой подписью. Работает без интернета: фото и видео не покидают устройство.",
+                (if (BuildConfig.PERSONAL_SIGNING) "Личная подпись владельца. " else "Тестовая сборка с тестовой подписью. ") +
+                    "Работает без интернета: фото и видео не покидают устройство.",
                 color = GalleryColors.SecondaryText,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 4.dp, bottom = 24.dp),

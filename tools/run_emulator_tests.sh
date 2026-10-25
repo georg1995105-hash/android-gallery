@@ -4,6 +4,8 @@ args=()
 case "${GITHUB_REF_NAME:-}" in
   gesture-check-*)
     args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.PhotoEraserUiTest#twoFingersZoomAndPanWithoutPaintingAndBrushCoordinatesStayAccurate') ;;
+  migration-check-*)
+    args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.LocalDataBackupTest') ;;
 esac
 status=0
 ./gradlew --no-daemon :app:connectedDebugAndroidTest "${args[@]}" || status=$?

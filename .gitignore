@@ -9,3 +9,16 @@ captures/
 
 # Модель умного ластика скачивается в CI (tools/models/fetch_lama.sh), в git не хранится.
 app/src/main/assets/models/
+
+# Личный ключ и файлы переноса никогда не включаются в Git.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.jks.b64
+*.keystore.b64
+*.p12.b64
+*.pfx.b64
+*.gallery-backup.json
+!signing/test-signing.jks
+__pycache__/

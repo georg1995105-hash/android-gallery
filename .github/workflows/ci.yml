@@ -45,6 +45,9 @@ jobs:
       - name: Fetch inpainting model (SHA-256 verified)
         run: tools/models/fetch_lama.sh
 
+      - name: Signing policy guards (no owner key)
+        run: python3 -m unittest discover -s tools/signing -p 'test_*.py'
+
       - name: Unit tests (core) and release APK (test signing)
         run: ./gradlew --no-daemon :core:test :app:assembleRelease
 

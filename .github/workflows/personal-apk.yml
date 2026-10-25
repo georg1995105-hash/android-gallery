@@ -1,0 +1,75 @@
+name: Personal APK (owner key required)
+
+# Никогда не запускается из PR/push. Environment должен разрешать только main.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    environment: personal-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-disabled: true
+
+      - name: Check signing policy (no private key)
+        run: python3 -m unittest discover -s tools/signing -p 'test_*.py'
+
+      - name: Import and verify owner-provided key
+        env:
+          GALLERY_KEYSTORE_B64: ${{ secrets.GALLERY_KEYSTORE_B64 }}
+          GALLERY_STORE_PASSWORD: ${{ secrets.GALLERY_STORE_PASSWORD }}
+          GALLERY_KEY_ALIAS: ${{ secrets.GALLERY_KEY_ALIAS }}
+          GALLERY_KEY_PASSWORD: ${{ secrets.GALLERY_KEY_PASSWORD }}
+          GALLERY_CERT_SHA256: ${{ vars.GALLERY_CERT_SHA256 }}
+        run: python3 tools/signing/prepare_personal_key.py
+
+      - name: Fetch pinned model
+        run: tools/models/fetch_lama.sh
+
+      - name: Build with the personal key (no fallback)
+        env:
+          GALLERY_STORE_PASSWORD: ${{ secrets.GALLERY_STORE_PASSWORD }}
+          GALLERY_KEY_ALIAS: ${{ secrets.GALLERY_KEY_ALIAS }}
+          GALLERY_KEY_PASSWORD: ${{ secrets.GALLERY_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon --no-configuration-cache --no-build-cache -PgallerySigning=personal :core:test :app:assembleRelease
+
+      - name: Verify APK and prepare public artifacts
+        env:
+          GALLERY_CERT_SHA256: ${{ vars.GALLERY_CERT_SHA256 }}
+        run: |
+          python3 tools/signing/verify_personal_apk.py app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "gallery-personal-${GITHUB_RUN_NUMBER}.apk"
+          sha256sum "gallery-personal-${GITHUB_RUN_NUMBER}.apk" > apk-sha256.txt
+
+      - name: Remove private signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gallery-personal.jks"
+
+      - name: Upload only the verified APK and public fingerprints
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gallery-personal-${{ github.run_number }}
+          path: |
+            gallery-personal-${{ github.run_number }}.apk
+            apk-sha256.txt
+            certificate-sha256.txt
+          if-no-files-found: error
+          retention-days: 30

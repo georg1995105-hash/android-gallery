@@ -32,6 +32,15 @@ class FavoritesStore(context: Context) {
         _ids.value = readRows().mapTo(HashSet()) { it.id }
     }
 
+    /** Экспортирует и временно недоступные файлы; исходные медиа не открываются. */
+    suspend fun backupEntries(): List<FavoriteBackupRef> = io {
+        val rows = mutableListOf<FavoriteBackupRef>()
+        helper.readableDatabase.query(TABLE, arrayOf(COL_VOLUME, COL_PATH, COL_NAME, COL_SIZE), null, null, null, null, null).use { c ->
+            while (c.moveToNext()) rows += FavoriteBackupRef(c.getString(0), c.getString(1), c.getString(2), c.getLong(3))
+        }
+        rows
+    }
+
     suspend fun add(items: Collection<MediaItem>) = io {
         val db = helper.writableDatabase
         db.beginTransaction()
