@@ -252,9 +252,7 @@ fun ViewerScreen(
                     }
                 } else {
                     ViewerAction(Icons.Outlined.Share, "Поделиться", "viewer_share") { ops.share(listOf(current)) }
-                    if (!current.isVideo) {
-                        ViewerAction(Icons.Outlined.Edit, "Изменить", "viewer_edit") { onEdit(current) }
-                    }
+                    ViewerAction(Icons.Outlined.Edit, "Изменить", "viewer_edit") { onEdit(current) }
                     ViewerAction(Icons.Outlined.Delete, "В корзину", "viewer_trash") { ops.moveToTrash(listOf(current)) }
                 }
                 ViewerAction(Icons.Outlined.Info, "Сведения", "viewer_info") { infoFor = current }

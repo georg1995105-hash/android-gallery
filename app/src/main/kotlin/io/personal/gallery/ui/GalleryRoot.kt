@@ -52,6 +52,7 @@ import io.personal.gallery.ui.common.MediaOps
 import io.personal.gallery.ui.common.MenuAction
 import io.personal.gallery.ui.common.rememberSystemRequestLauncher
 import io.personal.gallery.ui.editor.photo.PhotoEditorScreen
+import io.personal.gallery.ui.editor.video.VideoEditorScreen
 import io.personal.gallery.ui.folders.FoldersTab
 import io.personal.gallery.ui.gallery.MediaCollectionScreen
 import io.personal.gallery.ui.gallery.RevealState
@@ -139,29 +140,33 @@ fun GalleryRoot(
                         source = top.source,
                         startId = top.startId,
                         focusId = top.focusId,
-                        onEdit = { item -> overlays.add(Overlay.PhotoEditor(item.id)) },
+                        onEdit = { item ->
+                            overlays.add(if (item.isVideo) Overlay.VideoEditor(item.id) else Overlay.PhotoEditor(item.id))
+                        },
                         onClose = { lastId ->
                             closeTop()
                             reveal.id = lastId
                         },
                     )
                 }
-                is Overlay.PhotoEditor -> {
+                is Overlay.PhotoEditor, is Overlay.VideoEditor -> {
                     val library by container.media.library.collectAsStateWithLifecycle()
-                    val item = library.byId[top.itemId]
-                    if (item == null) {
-                        LaunchedEffect(top) { closeTop() }
-                    } else {
-                        PhotoEditorScreen(item) { savedId ->
-                            closeTop()
-                            // Просмотр под редактором переходит к сохранённой копии, когда она появится в медиатеке.
-                            val viewerIndex = overlays.lastIndex
-                            val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
-                            if (savedId != null && viewer != null) {
-                                overlays[viewerIndex] = viewer.copy(focusId = savedId)
-                                container.media.requestRefresh()
-                            }
+                    val itemId = if (top is Overlay.PhotoEditor) top.itemId else (top as Overlay.VideoEditor).itemId
+                    val item = library.byId[itemId]
+                    val onSaved: (Long?) -> Unit = { savedId ->
+                        closeTop()
+                        // Просмотр под редактором переходит к сохранённой копии, когда она появится в медиатеке.
+                        val viewerIndex = overlays.lastIndex
+                        val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
+                        if (savedId != null && viewer != null) {
+                            overlays[viewerIndex] = viewer.copy(focusId = savedId)
+                            container.media.requestRefresh()
                         }
+                    }
+                    when {
+                        item == null -> LaunchedEffect(top) { closeTop() }
+                        top is Overlay.VideoEditor -> VideoEditorScreen(item, onSaved)
+                        else -> PhotoEditorScreen(item, onSaved)
                     }
                 }
                 Overlay.Settings -> SettingsScreen(onBack = ::closeTop, onOpenDiagnostics = { overlays.add(Overlay.Diagnostics) })
