@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Share
@@ -84,7 +85,13 @@ private const val CHROME_HIDE_MS = 3_000L
  * Панели скрываются через ~3 с без действий; касание возвращает. Ориентация не фиксируется.
  */
 @Composable
-fun ViewerScreen(source: MediaSource, startId: Long, onClose: (lastId: Long?) -> Unit) {
+fun ViewerScreen(
+    source: MediaSource,
+    startId: Long,
+    focusId: Long?,
+    onEdit: (MediaItem) -> Unit,
+    onClose: (lastId: Long?) -> Unit,
+) {
     val container = LocalAppContainer.current
     val ops = LocalMediaOps.current
     val library by container.media.library.collectAsStateWithLifecycle()
@@ -102,6 +109,17 @@ fun ViewerScreen(source: MediaSource, startId: Long, onClose: (lastId: Long?) ->
     val initialPage = remember { items.indexOfFirst { it.id == startId }.coerceAtLeast(0) }
     val pagerState = rememberPagerState(initialPage = initialPage) { items.size }
     val current = items.getOrNull(pagerState.currentPage) ?: items.last()
+
+    // Переход к элементу, который появится позже (сохранённая копия после редактирования).
+    var focusHandled by remember(focusId) { mutableStateOf(focusId == null) }
+    LaunchedEffect(focusId, items) {
+        if (focusHandled || focusId == null) return@LaunchedEffect
+        val index = items.indexOfFirst { it.id == focusId }
+        if (index >= 0) {
+            pagerState.scrollToPage(index)
+            focusHandled = true
+        }
+    }
     val isTrash = source == MediaSource.Trash
 
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
@@ -234,6 +252,9 @@ fun ViewerScreen(source: MediaSource, startId: Long, onClose: (lastId: Long?) ->
                     }
                 } else {
                     ViewerAction(Icons.Outlined.Share, "Поделиться", "viewer_share") { ops.share(listOf(current)) }
+                    if (!current.isVideo) {
+                        ViewerAction(Icons.Outlined.Edit, "Изменить", "viewer_edit") { onEdit(current) }
+                    }
                     ViewerAction(Icons.Outlined.Delete, "В корзину", "viewer_trash") { ops.moveToTrash(listOf(current)) }
                 }
                 ViewerAction(Icons.Outlined.Info, "Сведения", "viewer_info") { infoFor = current }

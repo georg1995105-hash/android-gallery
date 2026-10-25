@@ -35,10 +35,14 @@ jobs:
       - name: Verify APK signature and permissions
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/apksigner" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)"
-          "$BT/aapt2" dump permissions "$APK" | tee permissions.txt
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)
+          echo "apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | grep -E "Verified using|certificate (DN|SHA-256)" || true
+          "$APKSIGNER" verify "$APK"
+          "$AAPT2" dump permissions "$APK" | tee permissions.txt
           if grep -q "android.permission.INTERNET" permissions.txt; then echo "INTERNET permission must not be present"; exit 1; fi
+          ls -l "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

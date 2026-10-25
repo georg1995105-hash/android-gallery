@@ -28,7 +28,9 @@ sealed interface MediaSource : Parcelable {
 
 /** Полноэкранные слои поверх вкладок. */
 sealed interface Overlay : Parcelable {
-    @Parcelize data class Viewer(val source: MediaSource, val startId: Long) : Overlay
+    /** [focusId] — показать этот элемент, когда он появится (например, только что сохранённую копию). */
+    @Parcelize data class Viewer(val source: MediaSource, val startId: Long, val focusId: Long? = null) : Overlay
+    @Parcelize data class PhotoEditor(val itemId: Long) : Overlay
     @Parcelize data object Settings : Overlay
     @Parcelize data object Diagnostics : Overlay
 }

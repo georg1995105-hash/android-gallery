@@ -1,0 +1,258 @@
+package io.personal.gallery.ui.editor.photo
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.net.Uri
+import io.personal.gallery.core.edit.Affine
+import io.personal.gallery.core.edit.Annotation
+import io.personal.gallery.core.edit.EditGeometry
+import io.personal.gallery.core.edit.NPoint
+import io.personal.gallery.core.edit.PhotoEditState
+import io.personal.gallery.core.edit.RedactMode
+import io.personal.gallery.core.edit.StrokeKind
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** Источник для редактора: размеры исходника после EXIF-ориентации и уменьшенная копия для экрана. */
+class EditorSource(
+    val srcWidth: Int,
+    val srcHeight: Int,
+    val preview: Bitmap,
+    val mimeType: String?,
+    val hasGainmap: Boolean,
+) {
+    /** Пикселей превью на пиксель исходника. */
+    val previewScale: Float get() = preview.width.toFloat() / srcWidth
+}
+
+/**
+ * Отрисовка правок. Одна и та же функция используется для превью и для экспорта полного разрешения,
+ * поэтому результат на экране и в файле совпадает (с точностью до масштаба).
+ */
+object PhotoRenderer {
+    private const val PREVIEW_MAX_SIDE = 2048
+
+    fun loadPreview(context: Context, uri: Uri, mimeType: String?): EditorSource {
+        var srcW = 0
+        var srcH = 0
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            srcW = info.size.width
+            srcH = info.size.height
+            val scale = minOf(1f, PREVIEW_MAX_SIDE.toFloat() / max(srcW, srcH))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = true
+            decoder.setTargetSize((srcW * scale).roundToInt().coerceAtLeast(1), (srcH * scale).roundToInt().coerceAtLeast(1))
+        }
+        val gainmap = android.os.Build.VERSION.SDK_INT >= 34 && bitmap.hasGainmap()
+        return EditorSource(srcW, srcH, bitmap, mimeType, gainmap)
+    }
+
+    /**
+     * Копия [base] (фрагмент исходника с началом [regionLeft],[regionTop] в пикселях исходника, масштаб [scale])
+     * с нанесёнными правками. [base] не изменяется.
+     */
+    fun composite(
+        base: Bitmap,
+        annotations: List<Annotation>,
+        srcW: Int,
+        srcH: Int,
+        regionLeft: Float = 0f,
+        regionTop: Float = 0f,
+        scale: Float,
+        inPlace: Boolean = false,
+    ): Bitmap {
+        val out = if (inPlace && base.isMutable) base else base.copy(Bitmap.Config.ARGB_8888, true)
+        if (annotations.isEmpty()) return out
+        val canvas = Canvas(out)
+        val srcToBmp = Matrix().apply {
+            setTranslate(-regionLeft, -regionTop)
+            postScale(scale, scale)
+        }
+        val maxSide = max(srcW, srcH).toFloat()
+
+        // 1. Замазывание — по реальным пикселям; результат непрозрачен и сводится в один слой.
+        annotations.filterIsInstance<Annotation.Redaction>().forEach { r ->
+            val rect = RectF(r.rect.left * srcW, r.rect.top * srcH, r.rect.right * srcW, r.rect.bottom * srcH)
+            srcToBmp.mapRect(rect)
+            redact(out, canvas, rect, r, maxSide * scale)
+        }
+
+        canvas.save()
+        canvas.concat(srcToBmp)
+        // 2. Штрихи и фигуры.
+        annotations.filterIsInstance<Annotation.Stroke>().forEach { s -> drawStroke(canvas, s, srcW, srcH, maxSide) }
+        // 3. Текст.
+        annotations.filterIsInstance<Annotation.Text>().forEach { t -> drawText(canvas, t, srcW, srcH, maxSide) }
+        canvas.restore()
+        return out
+    }
+
+    private fun redact(bitmap: Bitmap, canvas: Canvas, rectF: RectF, r: Annotation.Redaction, maxSidePx: Float) {
+        val rect = Rect(
+            floor(rectF.left).toInt().coerceIn(0, bitmap.width),
+            floor(rectF.top).toInt().coerceIn(0, bitmap.height),
+            ceil(rectF.right).toInt().coerceIn(0, bitmap.width),
+            ceil(rectF.bottom).toInt().coerceIn(0, bitmap.height),
+        )
+        if (rect.width() < 1 || rect.height() < 1) return
+        when (r.mode) {
+            RedactMode.FILL -> canvas.drawRect(rect, Paint().apply { color = r.color or 0xFF000000.toInt() })
+            RedactMode.PIXELATE -> {
+                val block = max(4f, maxSidePx * 0.02f)
+                val w = max(1, (rect.width() / block).roundToInt())
+                val h = max(1, (rect.height() / block).roundToInt())
+                val part = Bitmap.createBitmap(bitmap, rect.left, rect.top, rect.width(), rect.height())
+                val small = Bitmap.createScaledBitmap(part, w, h, true)
+                canvas.drawBitmap(small, null, rect, Paint())  // без фильтрации — чёткие блоки
+                part.recycle()
+                small.recycle()
+            }
+            RedactMode.BLUR -> {
+                // Сильное размытие: двойное уменьшение и увеличение с фильтрацией.
+                val factor = max(8f, maxSidePx * 0.03f)
+                val w = max(1, (rect.width() / factor).roundToInt())
+                val h = max(1, (rect.height() / factor).roundToInt())
+                val part = Bitmap.createBitmap(bitmap, rect.left, rect.top, rect.width(), rect.height())
+                val small = Bitmap.createScaledBitmap(part, w, h, true)
+                val mid = Bitmap.createScaledBitmap(small, max(1, w * 3), max(1, h * 3), true)
+                val tiny = Bitmap.createScaledBitmap(mid, w, h, true)
+                canvas.drawBitmap(tiny, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
+                listOf(part, small, mid, tiny).forEach { it.recycle() }
+            }
+        }
+    }
+
+    private fun strokePaint(color: Int, widthPx: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.STROKE
+        strokeWidth = widthPx
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    fun drawStroke(canvas: Canvas, s: Annotation.Stroke, srcW: Int, srcH: Int, maxSide: Float) {
+        if (s.points.isEmpty()) return
+        val widthPx = s.width * maxSide
+        val paint = strokePaint(s.color, widthPx)
+        fun px(p: NPoint) = (p.x * srcW) to (p.y * srcH)
+        val (x0, y0) = px(s.points.first())
+        val (x1, y1) = px(s.points.last())
+        when (s.kind) {
+            StrokeKind.FREE -> {
+                if (s.points.size == 1) {
+                    canvas.drawPoint(x0, y0, paint)
+                } else {
+                    val path = Path().apply {
+                        moveTo(x0, y0)
+                        for (i in 1 until s.points.size) {
+                            val (x, y) = px(s.points[i])
+                            lineTo(x, y)
+                        }
+                    }
+                    canvas.drawPath(path, paint)
+                }
+            }
+            StrokeKind.LINE -> canvas.drawLine(x0, y0, x1, y1, paint)
+            StrokeKind.ARROW -> {
+                canvas.drawLine(x0, y0, x1, y1, paint)
+                val angle = atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())
+                val head = max(widthPx * 4f, maxSide * 0.02f)
+                for (sign in listOf(-1, 1)) {
+                    val a = angle + Math.PI + sign * Math.toRadians(28.0)
+                    canvas.drawLine(x1, y1, x1 + (head * cos(a)).toFloat(), y1 + (head * sin(a)).toFloat(), paint)
+                }
+            }
+            StrokeKind.OVAL -> canvas.drawOval(RectF(x0, y0, x1, y1).apply { sort() }, paint)
+            StrokeKind.RECT -> canvas.drawRect(RectF(x0, y0, x1, y1).apply { sort() }, paint)
+        }
+    }
+
+    fun textPaint(t: Annotation.Text, maxSide: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = t.color
+        textSize = t.size * maxSide
+        textAlign = Paint.Align.CENTER
+        isSubpixelText = true
+    }
+
+    /** Габариты надписи в пикселях исходника (без поворота) — для попадания пальцем. */
+    fun textBounds(t: Annotation.Text, maxSide: Float): RectF {
+        val paint = textPaint(t, maxSide)
+        val lines = t.text.split('\n')
+        val width = lines.maxOf { paint.measureText(it) }
+        val lineHeight = paint.fontSpacing
+        val pad = paint.textSize * 0.3f
+        return RectF(-width / 2 - pad, -lineHeight * lines.size / 2 - pad, width / 2 + pad, lineHeight * lines.size / 2 + pad)
+    }
+
+    fun drawText(canvas: Canvas, t: Annotation.Text, srcW: Int, srcH: Int, maxSide: Float) {
+        if (t.text.isBlank()) return
+        val paint = textPaint(t, maxSide)
+        val lines = t.text.split('\n')
+        val lineHeight = paint.fontSpacing
+        canvas.save()
+        canvas.translate(t.center.x * srcW, t.center.y * srcH)
+        canvas.rotate(t.rotationDeg)
+        if (t.background) {
+            val b = textBounds(t, maxSide)
+            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (luminance(t.color) > 0.5f) 0xCC000000.toInt() else 0xCCFFFFFF.toInt()
+            }
+            canvas.drawRoundRect(b, paint.textSize * 0.25f, paint.textSize * 0.25f, bg)
+        }
+        val firstBaseline = -lineHeight * lines.size / 2 - paint.ascent() - (lineHeight - (paint.descent() - paint.ascent())) / 2
+        lines.forEachIndexed { i, line -> canvas.drawText(line, 0f, firstBaseline + i * lineHeight, paint) }
+        canvas.restore()
+    }
+
+    private fun luminance(color: Int): Float {
+        val r = (color shr 16 and 0xFF) / 255f
+        val g = (color shr 8 and 0xFF) / 255f
+        val b = (color and 0xFF) / 255f
+        return 0.2126f * r + 0.7152f * g + 0.0722f * b
+    }
+
+    /**
+     * Применение геометрии: [composite] — фрагмент исходника (начало [regionLeft],[regionTop], масштаб [scale]).
+     * Результат — изображение geometry.out × [scale].
+     */
+    fun transform(
+        composite: Bitmap,
+        geometry: EditGeometry,
+        regionLeft: Float,
+        regionTop: Float,
+        scale: Float,
+        withAlpha: Boolean,
+    ): Bitmap {
+        val outW = max(1, (geometry.outWidth * scale).roundToInt())
+        val outH = max(1, (geometry.outHeight * scale).roundToInt())
+        val colorSpace = composite.colorSpace ?: android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888, withAlpha, colorSpace)
+        if (!withAlpha) out.eraseColor(0xFF000000.toInt())
+        val bmpToSrc = Affine.scale(1f / scale).then(Affine.translate(regionLeft, regionTop))
+        val full = bmpToSrc.then(geometry.transform).then(Affine.scale(scale))
+        val matrix = Matrix().apply { setValues(full.toMatrixValues()) }
+        Canvas(out).drawBitmap(composite, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG))
+        return out
+    }
+
+    /** Превью результата целиком (с геометрией) из уменьшенной копии. */
+    fun renderPreview(source: EditorSource, state: PhotoEditState, composite: Bitmap? = null): Bitmap {
+        val ps = source.previewScale
+        val comp = composite ?: composite(source.preview, state.annotations, source.srcWidth, source.srcHeight, scale = ps)
+        val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
+        return transform(comp, geometry, 0f, 0f, ps, withAlpha = false)
+    }
+}

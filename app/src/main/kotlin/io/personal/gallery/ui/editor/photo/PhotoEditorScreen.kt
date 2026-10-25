@@ -1,0 +1,1011 @@
+package io.personal.gallery.ui.editor.photo
+
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.BlurOn
+import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.RotateRight
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.edit.Annotation
+import io.personal.gallery.core.edit.AspectPreset
+import io.personal.gallery.core.edit.CropMath
+import io.personal.gallery.core.edit.CropState
+import io.personal.gallery.core.edit.EditGeometry
+import io.personal.gallery.core.edit.EditHistory
+import io.personal.gallery.core.edit.NPoint
+import io.personal.gallery.core.edit.NRect
+import io.personal.gallery.core.edit.PhotoEditState
+import io.personal.gallery.core.edit.RedactMode
+import io.personal.gallery.core.edit.StrokeKind
+import io.personal.gallery.data.media.MediaStoreSource
+import io.personal.gallery.ui.common.LocalMediaOps
+import io.personal.gallery.ui.editor.ChipRow
+import io.personal.gallery.ui.editor.ColorSwatches
+import io.personal.gallery.ui.editor.EditorTopBar
+import io.personal.gallery.ui.editor.ToolTabs
+import io.personal.gallery.ui.theme.GalleryColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+private enum class Tool(val label: String) { CROP("Обрезка"), DRAW("Наброски"), REDACT("Замазать"), TEXT("Текст") }
+
+private enum class DrawMode(val label: String, val kind: StrokeKind?) {
+    FREE("Кисть", StrokeKind.FREE), LINE("Линия", StrokeKind.LINE), ARROW("Стрелка", StrokeKind.ARROW),
+    OVAL("Овал", StrokeKind.OVAL), RECT("Прямоугольник", StrokeKind.RECT), ERASER("Ластик", null),
+}
+
+private val redactLabels = mapOf(RedactMode.BLUR to "Размытие", RedactMode.PIXELATE to "Мозаика", RedactMode.FILL to "Заливка")
+
+/** Состояние редактора: текущая правка, история отмены и черновики жестов. */
+private class EditorController {
+    val history = EditHistory()
+    var state by mutableStateOf(PhotoEditState())
+        private set
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    fun commit(next: PhotoEditState) {
+        history.push(next)
+        sync()
+    }
+
+    fun undo() {
+        history.undo()
+        sync()
+    }
+
+    fun redo() {
+        history.redo()
+        sync()
+    }
+
+    private fun sync() {
+        state = history.current
+        canUndo = history.canUndo
+        canRedo = history.canRedo
+    }
+}
+
+/** Отображение: пиксели экрана ↔ пиксели исходника для показанного кадра. */
+private class ViewMapping(
+    val geometry: EditGeometry,
+    val previewScale: Float,
+    val fit: Float,
+    val offset: Offset,
+    val srcW: Int,
+    val srcH: Int,
+) {
+    private val inverse = geometry.transform.inverse()
+    private val k get() = fit * previewScale
+
+    fun screenToNorm(p: Offset): NPoint {
+        val (sx, sy) = inverse.map((p.x - offset.x) / k, (p.y - offset.y) / k)
+        return NPoint(sx / srcW, sy / srcH)
+    }
+
+    fun normToScreen(n: NPoint): Offset {
+        val (ox, oy) = geometry.transform.map(n.x * srcW, n.y * srcH)
+        return Offset(offset.x + ox * k, offset.y + oy * k)
+    }
+
+    /** Экран → нормализованные координаты рамки результата (для кадрирования). */
+    fun screenToFrame(p: Offset): Offset =
+        Offset((p.x - offset.x) / k / geometry.outWidth, (p.y - offset.y) / k / geometry.outHeight)
+
+    fun frameToScreen(x: Float, y: Float): Offset =
+        Offset(offset.x + x * geometry.outWidth * k, offset.y + y * geometry.outHeight * k)
+
+    /** Экранных пикселей на пиксель исходника (с учётом масштаба выравнивания — приблизительно). */
+    val screenPerSource: Float get() = k * hypot(geometry.transform.a, geometry.transform.d)
+}
+
+/**
+ * Фоторедактор: обрезка (пропорции, поворот, горизонт, размер), наброски, замазывание, текст.
+ * Работает на уменьшенной копии; при сохранении правки применяются к полному разрешению.
+ * Оригинал не меняется — сохраняется копия.
+ */
+@Composable
+fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
+    val context = LocalContext.current
+    val ops = LocalMediaOps.current
+    val scope = rememberCoroutineScope()
+    val uri = remember(item.id) { MediaStoreSource.uriOf(item) }
+
+    val loaded by produceState<Result<EditorSource>?>(null, item.id) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { PhotoRenderer.loadPreview(context, uri, item.mimeType) }
+        }
+    }
+    val controller = remember { EditorController() }
+    var tool by remember { mutableStateOf(Tool.CROP) }
+    var confirmExit by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<Job?>(null) }
+    var reducedPlan by remember { mutableStateOf<ExportPlan?>(null) }
+
+    fun requestExit() {
+        if (saving != null) return
+        if (controller.state.isUnchanged) onClose(null) else confirmExit = true
+    }
+    BackHandler { requestExit() }
+
+    val source = loaded?.getOrNull()
+
+    fun startExport(scale: Float) {
+        val src = source ?: return
+        saving = scope.launch {
+            try {
+                val id = withContext(Dispatchers.Default) {
+                    PhotoExporter.export(context, item, src, controller.state, scale)
+                }
+                ops.message("Копия сохранена")
+                saving = null
+                onClose(id)
+            } catch (e: CancellationException) {
+                saving = null
+                throw e
+            } catch (e: Exception) {
+                saving = null
+                ops.message("Не удалось сохранить: ${e.message ?: e.javaClass.simpleName}. Оригинал не изменён.")
+            } catch (e: OutOfMemoryError) {
+                saving = null
+                ops.message("Недостаточно памяти для сохранения. Оригинал не изменён.")
+            }
+        }
+    }
+
+    fun save() {
+        val src = source ?: return
+        if (controller.state.isUnchanged) {
+            ops.message("Нет изменений")
+            return
+        }
+        scope.launch {
+            val plan = withContext(Dispatchers.Default) { PhotoExporter.plan(context, src, controller.state) }
+            if (plan.reduced) reducedPlan = plan else startExport(1f)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("photo_editor")) {
+        var comparing by remember { mutableStateOf(false) }
+        EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null) {
+            IconButton(onClick = controller::undo, enabled = controller.canUndo) {
+                Icon(Icons.AutoMirrored.Outlined.Undo, "Отменить", tint = if (controller.canUndo) GalleryColors.PrimaryText else GalleryColors.MutedText)
+            }
+            IconButton(onClick = controller::redo, enabled = controller.canRedo) {
+                Icon(Icons.AutoMirrored.Outlined.Redo, "Повторить", tint = if (controller.canRedo) GalleryColors.PrimaryText else GalleryColors.MutedText)
+            }
+            Box(
+                Modifier
+                    .padding(8.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onPress = {
+                            comparing = true
+                            tryAwaitRelease()
+                            comparing = false
+                        })
+                    }
+                    .testTag("editor_compare"),
+            ) {
+                Icon(Icons.Outlined.Compare, "Удерживайте, чтобы сравнить с оригиналом", tint = GalleryColors.PrimaryText)
+            }
+        }
+
+        when {
+            loaded == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = GalleryColors.Accent)
+            }
+            source == null -> Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    "Не удалось открыть фото для редактирования: формат не поддерживается или файл повреждён.",
+                    color = GalleryColors.PrimaryText,
+                )
+            }
+            else -> EditorBody(
+                source = source,
+                controller = controller,
+                tool = tool,
+                comparing = comparing,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (source?.hasGainmap == true) {
+            Text(
+                "HDR-снимок: копия сохранится без HDR-слоя (обычный динамический диапазон).",
+                color = GalleryColors.SecondaryText,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+        }
+        ToolTabs(
+            items = Tool.entries,
+            current = tool,
+            label = { it.label },
+            icon = {
+                when (it) {
+                    Tool.CROP -> Icons.Outlined.Crop
+                    Tool.DRAW -> Icons.Outlined.Draw
+                    Tool.REDACT -> Icons.Outlined.BlurOn
+                    Tool.TEXT -> Icons.Outlined.TextFields
+                }
+            },
+            onSelect = { tool = it },
+        )
+        Box(Modifier.navigationBarsPadding())
+    }
+
+    if (saving != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { saving?.cancel() }) { Text("Отменить") }
+            },
+            title = { Text("Сохранение копии…") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(color = GalleryColors.Accent)
+                    Text("Применяем правки к полному разрешению", modifier = Modifier.padding(start = 16.dp))
+                }
+            },
+            containerColor = GalleryColors.SurfaceElevated,
+        )
+    }
+    reducedPlan?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { reducedPlan = null },
+            title = { Text("Не хватает памяти для полного размера") },
+            text = {
+                Text(
+                    "Полное разрешение ${plan.fullWidth}×${plan.fullHeight} требует около ${plan.neededMb} МБ памяти, " +
+                        "доступно около ${plan.budgetMb} МБ. Можно сохранить уменьшенную копию ${plan.width}×${plan.height}. " +
+                        "Оригинал в любом случае не изменится.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    reducedPlan = null
+                    startExport(plan.memoryScale)
+                }) { Text("Сохранить уменьшенную") }
+            },
+            dismissButton = { TextButton(onClick = { reducedPlan = null }) { Text("Отмена") } },
+            containerColor = GalleryColors.SurfaceElevated,
+        )
+    }
+    if (confirmExit) {
+        AlertDialog(
+            onDismissRequest = { confirmExit = false },
+            title = { Text("Выйти без сохранения?") },
+            text = { Text("Правки будут потеряны. Оригинал не изменится.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmExit = false
+                    onClose(null)
+                }) { Text("Выйти", color = GalleryColors.Danger) }
+            },
+            dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Остаться") } },
+            containerColor = GalleryColors.SurfaceElevated,
+        )
+    }
+}
+
+@Composable
+private fun EditorBody(
+    source: EditorSource,
+    controller: EditorController,
+    tool: Tool,
+    comparing: Boolean,
+    modifier: Modifier,
+) {
+    val state = controller.state
+    // Черновик геометрии во время жеста кадрирования или ползунка горизонта.
+    var draftCrop by remember { mutableStateOf<CropState?>(null) }
+    val crop = draftCrop ?: state.crop
+    val displayCrop = if (tool == Tool.CROP) crop.copy(crop = NRect.FULL) else crop
+
+    // Слой правок пересчитывается только при их изменении; геометрия — отдельно.
+    val composite by produceState<Bitmap?>(null, source, state.annotations) {
+        value = withContext(Dispatchers.Default) {
+            PhotoRenderer.composite(source.preview, state.annotations, source.srcWidth, source.srcHeight, scale = source.previewScale)
+        }
+    }
+    val rendered by produceState<Pair<CropState, Bitmap>?>(null, composite, displayCrop) {
+        val comp = composite ?: return@produceState
+        val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, displayCrop)
+        value = displayCrop to withContext(Dispatchers.Default) {
+            PhotoRenderer.transform(comp, geometry, 0f, 0f, source.previewScale, withAlpha = false)
+        }
+    }
+
+    var drawMode by remember { mutableStateOf(DrawMode.FREE) }
+    var drawColor by remember { mutableIntStateOf(0xFFE53935.toInt()) }
+    var drawWidth by remember { mutableFloatStateOf(0.006f) }
+    var redactMode by remember { mutableStateOf(RedactMode.PIXELATE) }
+    var fillColor by remember { mutableIntStateOf(0xFF000000.toInt()) }
+    var aspect by remember { mutableStateOf(AspectPreset.FREE) }
+    var selectedText by remember { mutableStateOf<Int?>(null) }
+    var editText by remember { mutableStateOf<Pair<Int?, String>?>(null) }
+    var showResize by remember { mutableStateOf(false) }
+
+    Column(modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+            val density = LocalDensity.current
+            val boxW = with(density) { maxWidth.toPx() }
+            val boxH = with(density) { maxHeight.toPx() }
+            val shown = if (comparing) null else rendered
+            val bitmap = if (comparing) source.preview else shown?.second
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = if (comparing) "Оригинал" else "Результат правки",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                CircularProgressIndicator(color = GalleryColors.Accent)
+            }
+            val shownCrop = shown?.first
+            if (!comparing && bitmap != null && shownCrop != null) {
+                val geometry = remember(shownCrop, source) { EditGeometry.of(source.srcWidth, source.srcHeight, shownCrop) }
+                val fit = min(boxW / bitmap.width, boxH / bitmap.height)
+                val offset = Offset((boxW - bitmap.width * fit) / 2, (boxH - bitmap.height * fit) / 2)
+                val mapping = remember(geometry, fit, offset, source) {
+                    ViewMapping(geometry, source.previewScale, fit, offset, source.srcWidth, source.srcHeight)
+                }
+                ToolOverlay(
+                    tool = tool,
+                    mapping = mapping,
+                    source = source,
+                    controller = controller,
+                    crop = crop,
+                    aspect = aspect,
+                    onDraftCrop = { draftCrop = it },
+                    drawMode = drawMode,
+                    drawColor = drawColor,
+                    drawWidth = drawWidth,
+                    redactMode = redactMode,
+                    fillColor = fillColor,
+                    selectedText = selectedText,
+                    onSelectText = { selectedText = it },
+                )
+            }
+        }
+
+        // Панель параметров инструмента.
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            when (tool) {
+                Tool.CROP -> CropPanel(
+                    source = source,
+                    state = state,
+                    aspect = aspect,
+                    straighten = crop.straightenDeg,
+                    onAspect = { preset ->
+                        aspect = preset
+                        val (fw, fh) = EditGeometry.rotatedSize(source.srcWidth, source.srcHeight, state.crop.quarterTurns)
+                        val ratio = when (preset.ratio) {
+                            null -> null
+                            -1f -> source.srcWidth.toFloat() / source.srcHeight
+                            else -> preset.ratio
+                        }
+                        val rect = if (ratio == null) NRect.FULL else CropMath.fitAspect(fw, fh, ratio)
+                        controller.commit(state.copy(crop = state.crop.copy(crop = rect)))
+                    },
+                    onRotate = {
+                        val turns = (state.crop.quarterTurns + 1) % 4
+                        controller.commit(state.copy(crop = CropState(NRect.FULL, turns, state.crop.straightenDeg)))
+                        aspect = AspectPreset.FREE
+                    },
+                    onStraighten = { deg -> draftCrop = state.crop.copy(straightenDeg = deg) },
+                    onStraightenDone = {
+                        draftCrop?.let { controller.commit(state.copy(crop = it)) }
+                        draftCrop = null
+                    },
+                    onReset = {
+                        aspect = AspectPreset.FREE
+                        controller.commit(state.copy(crop = CropState(), outputScale = 1f))
+                    },
+                    onResize = { showResize = true },
+                )
+                Tool.DRAW -> {
+                    ChipRow(DrawMode.entries, drawMode, { it.label }) { drawMode = it }
+                    if (drawMode != DrawMode.ERASER) {
+                        ColorSwatches(drawColor, { drawColor = it })
+                        LabeledSlider("Толщина", drawWidth, 0.002f..0.03f, { drawWidth = it })
+                    } else {
+                        Hint("Проведите по наброску, чтобы удалить его. Фото под ним не затрагивается.")
+                    }
+                }
+                Tool.REDACT -> {
+                    ChipRow(RedactMode.entries, redactMode, { redactLabels.getValue(it) }) { redactMode = it }
+                    if (redactMode == RedactMode.FILL) {
+                        ColorSwatches(fillColor, { fillColor = it }, listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF5F6368.toInt()))
+                    }
+                    Hint(
+                        "Выделите прямоугольник пальцем. Для паролей, номеров и документов надёжнее «Заливка»: " +
+                            "она полностью закрывает область. В сохранённой копии всё сводится в один слой.",
+                    )
+                }
+                Tool.TEXT -> TextPanel(
+                    texts = state.annotations,
+                    selectedIndex = selectedText,
+                    onAdd = { editText = null to "" },
+                    onEdit = { idx -> editText = idx to ((state.annotations.getOrNull(idx) as? Annotation.Text)?.text ?: "") },
+                    onUpdate = { idx, updated ->
+                        val list = state.annotations.toMutableList()
+                        list[idx] = updated
+                        controller.commit(state.copy(annotations = list))
+                    },
+                    onDelete = { idx ->
+                        val list = state.annotations.toMutableList()
+                        list.removeAt(idx)
+                        selectedText = null
+                        controller.commit(state.copy(annotations = list))
+                    },
+                )
+            }
+        }
+    }
+
+    editText?.let { (index, initial) ->
+        TextInputDialog(
+            initial = initial,
+            onDismiss = { editText = null },
+            onConfirm = { text ->
+                editText = null
+                if (text.isBlank()) return@TextInputDialog
+                val list = state.annotations.toMutableList()
+                if (index != null && list.getOrNull(index) is Annotation.Text) {
+                    list[index] = (list[index] as Annotation.Text).copy(text = text)
+                    controller.commit(state.copy(annotations = list))
+                } else {
+                    // Новая надпись — в центре видимого кадра.
+                    val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
+                    val (cx, cy) = geometry.transform.inverse().map(geometry.outWidth / 2f, geometry.outHeight / 2f)
+                    list += Annotation.Text(
+                        text = text,
+                        center = NPoint(cx / source.srcWidth, cy / source.srcHeight),
+                        size = 0.05f,
+                        color = 0xFFFFFFFF.toInt(),
+                        rotationDeg = 0f,
+                        background = true,
+                    )
+                    selectedText = list.lastIndex
+                    controller.commit(state.copy(annotations = list))
+                }
+            },
+        )
+    }
+
+    if (showResize) {
+        ResizeDialog(
+            source = source,
+            state = state,
+            onDismiss = { showResize = false },
+            onApply = { scale ->
+                showResize = false
+                controller.commit(state.copy(outputScale = scale))
+            },
+        )
+    }
+}
+
+@Composable
+private fun ToolOverlay(
+    tool: Tool,
+    mapping: ViewMapping,
+    source: EditorSource,
+    controller: EditorController,
+    crop: CropState,
+    aspect: AspectPreset,
+    onDraftCrop: (CropState?) -> Unit,
+    drawMode: DrawMode,
+    drawColor: Int,
+    drawWidth: Float,
+    redactMode: RedactMode,
+    fillColor: Int,
+    selectedText: Int?,
+    onSelectText: (Int?) -> Unit,
+) {
+    val livePoints = remember { mutableStateListOf<NPoint>() }
+    var liveRect by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
+    val maxSide = max(source.srcWidth, source.srcHeight).toFloat()
+    val handleTouch = with(LocalDensity.current) { 32.dp.toPx() }
+    val state = controller.state
+    // Актуальные значения для обработчиков жестов без перезапуска жеста при каждом изменении.
+    val currentCrop by rememberUpdatedState(crop)
+    val currentSelectedText by rememberUpdatedState(selectedText)
+
+    val gestureModifier = when (tool) {
+        Tool.DRAW -> Modifier.pointerInput(mapping, drawMode, drawColor, drawWidth, state) {
+            val removed = mutableSetOf<Int>()
+            fun eraseAt(p: Offset) {
+                val n = mapping.screenToNorm(p)
+                val thresholdSrc = handleTouch / mapping.screenPerSource
+                state.annotations.forEachIndexed { i, a ->
+                    if (a is Annotation.Stroke && i !in removed && strokeNear(a, n, source, thresholdSrc + a.width * maxSide)) removed += i
+                }
+            }
+            detectDragGestures(
+                onDragStart = { p ->
+                    removed.clear()
+                    livePoints.clear()
+                    if (drawMode == DrawMode.ERASER) eraseAt(p) else livePoints += mapping.screenToNorm(p)
+                },
+                onDragEnd = {
+                    if (drawMode == DrawMode.ERASER) {
+                        if (removed.isNotEmpty()) {
+                            controller.commit(state.copy(annotations = state.annotations.filterIndexed { i, _ -> i !in removed }))
+                        }
+                    } else if (livePoints.isNotEmpty()) {
+                        val kind = drawMode.kind ?: StrokeKind.FREE
+                        val points = if (kind == StrokeKind.FREE) livePoints.toList() else listOf(livePoints.first(), livePoints.last())
+                        controller.commit(state.copy(annotations = state.annotations + Annotation.Stroke(kind, points, drawColor, drawWidth)))
+                    }
+                    livePoints.clear()
+                    removed.clear()
+                },
+                onDragCancel = {
+                    livePoints.clear()
+                    removed.clear()
+                },
+                onDrag = { change, _ ->
+                    if (drawMode == DrawMode.ERASER) eraseAt(change.position) else livePoints += mapping.screenToNorm(change.position)
+                },
+            )
+        }
+        Tool.REDACT -> Modifier.pointerInput(mapping, redactMode, fillColor, state) {
+            detectDragGestures(
+                onDragStart = { p -> liveRect = p to p },
+                onDragEnd = {
+                    liveRect?.let { (a, b) ->
+                        val na = mapping.screenToNorm(a)
+                        val nb = mapping.screenToNorm(b)
+                        val rect = NRect(na.x, na.y, nb.x, nb.y).normalized()
+                        if (rect.width > 0.005f && rect.height > 0.005f) {
+                            controller.commit(state.copy(annotations = state.annotations + Annotation.Redaction(rect, redactMode, fillColor)))
+                        }
+                    }
+                    liveRect = null
+                },
+                onDragCancel = { liveRect = null },
+                onDrag = { change, _ -> liveRect = liveRect?.let { it.first to change.position } },
+            )
+        }
+        Tool.TEXT -> Modifier
+            .pointerInput(mapping, state) {
+                detectTapGestures { p -> onSelectText(hitText(state.annotations, p, mapping, source, maxSide)) }
+            }
+            .pointerInput(mapping, state) {
+                var moving: Int? = null
+                var center = NPoint(0f, 0f)
+                detectDragGestures(
+                    onDragStart = { p ->
+                        moving = hitText(state.annotations, p, mapping, source, maxSide) ?: currentSelectedText
+                        moving?.let { idx ->
+                            onSelectText(idx)
+                            center = (state.annotations[idx] as Annotation.Text).center
+                        }
+                    },
+                    onDragEnd = {
+                        moving?.let { idx ->
+                            val list = state.annotations.toMutableList()
+                            list[idx] = (list[idx] as Annotation.Text).copy(center = center)
+                            controller.commit(state.copy(annotations = list))
+                        }
+                        moving = null
+                    },
+                    onDragCancel = { moving = null },
+                    onDrag = { change, _ -> if (moving != null) center = mapping.screenToNorm(change.position) },
+                )
+            }
+        Tool.CROP -> Modifier.pointerInput(mapping, aspect) {
+            var mode = 0 // 0 нет, 1 перемещение, 2..5 углы (ЛВ, ПВ, ЛН, ПН)
+            var startRect = currentCrop.crop
+            var startPoint = Offset.Zero
+            val (fw, fh) = EditGeometry.rotatedSize(source.srcWidth, source.srcHeight, currentCrop.quarterTurns)
+            val pixelRatio = when (aspect.ratio) {
+                null -> null
+                -1f -> source.srcWidth.toFloat() / source.srcHeight
+                else -> aspect.ratio
+            }
+            // Пропорция в нормализованных координатах рамки.
+            val normRatio = pixelRatio?.let { it * fh / fw }
+            detectDragGestures(
+                onDragStart = { p ->
+                    startRect = currentCrop.crop
+                    startPoint = mapping.screenToFrame(p)
+                    val corners = listOf(
+                        mapping.frameToScreen(startRect.left, startRect.top),
+                        mapping.frameToScreen(startRect.right, startRect.top),
+                        mapping.frameToScreen(startRect.left, startRect.bottom),
+                        mapping.frameToScreen(startRect.right, startRect.bottom),
+                    )
+                    val nearest = corners.withIndex().minBy { (it.value - p).getDistance() }
+                    mode = when {
+                        (nearest.value - p).getDistance() < handleTouch * 1.5f -> 2 + nearest.index
+                        startPoint.x in startRect.left..startRect.right && startPoint.y in startRect.top..startRect.bottom -> 1
+                        else -> 0
+                    }
+                },
+                onDragEnd = {
+                    controller.commit(controller.state.copy(crop = currentCrop))
+                    onDraftCrop(null)
+                    mode = 0
+                },
+                onDragCancel = {
+                    onDraftCrop(null)
+                    mode = 0
+                },
+                onDrag = { change, _ ->
+                    if (mode == 0) return@detectDragGestures
+                    val p = mapping.screenToFrame(change.position)
+                    val dx = p.x - startPoint.x
+                    val dy = p.y - startPoint.y
+                    val r = startRect
+                    val next = if (mode == 1) {
+                        CropMath.clamp(NRect(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy), minSize = 0f)
+                            .let { moved -> NRect(moved.left, moved.top, moved.left + r.width, moved.top + r.height) }
+                    } else {
+                        // Противоположный угол неподвижен.
+                        val fixedX = if (mode == 2 || mode == 4) r.right else r.left
+                        val fixedY = if (mode == 2 || mode == 3) r.bottom else r.top
+                        val movingX = (if (mode == 2 || mode == 4) r.left else r.right) + dx
+                        val movingY = (if (mode == 2 || mode == 3) r.top else r.bottom) + dy
+                        var w = abs(movingX - fixedX).coerceIn(0.05f, 1f)
+                        var h = abs(movingY - fixedY).coerceIn(0.05f, 1f)
+                        if (normRatio != null) {
+                            if (w / h > normRatio) w = h * normRatio else h = w / normRatio
+                        }
+                        val left = if (movingX < fixedX) fixedX - w else fixedX
+                        val top = if (movingY < fixedY) fixedY - h else fixedY
+                        CropMath.clamp(NRect(left, top, left + w, top + h))
+                    }
+                    onDraftCrop(currentCrop.copy(crop = next))
+                },
+            )
+        }
+    }
+
+    Canvas(Modifier.fillMaxSize().then(gestureModifier).testTag("editor_canvas")) {
+        val k = mapping.screenPerSource
+        when (tool) {
+            Tool.DRAW -> if (livePoints.isNotEmpty()) {
+                val color = Color(drawColor)
+                val width = drawWidth * maxSide * k
+                val pts = livePoints.map { mapping.normToScreen(it) }
+                val stroke = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                when (drawMode.kind) {
+                    StrokeKind.FREE -> drawPath(Path().apply {
+                        moveTo(pts.first().x, pts.first().y)
+                        pts.drop(1).forEach { lineTo(it.x, it.y) }
+                    }, color, style = stroke)
+                    StrokeKind.LINE, StrokeKind.ARROW -> drawLine(color, pts.first(), pts.last(), width, StrokeCap.Round)
+                    StrokeKind.OVAL -> drawOval(color, topLeftOf(pts.first(), pts.last()), sizeOf(pts.first(), pts.last()), style = stroke)
+                    StrokeKind.RECT -> drawRect(color, topLeftOf(pts.first(), pts.last()), sizeOf(pts.first(), pts.last()), style = stroke)
+                    null -> Unit
+                }
+            }
+            Tool.REDACT -> liveRect?.let { (a, b) ->
+                drawRect(Color(0x552B66B5), topLeftOf(a, b), sizeOf(a, b))
+                drawRect(GalleryColors.Accent, topLeftOf(a, b), sizeOf(a, b), style = Stroke(2.dp.toPx()))
+            }
+            Tool.TEXT -> selectedText?.let { idx ->
+                val t = state.annotations.getOrNull(idx) as? Annotation.Text ?: return@let
+                val b = PhotoRenderer.textBounds(t, maxSide)
+                val c = mapping.normToScreen(t.center)
+                drawRect(
+                    GalleryColors.Accent,
+                    Offset(c.x + b.left * k, c.y + b.top * k),
+                    Size(b.width() * k, b.height() * k),
+                    style = Stroke(2.dp.toPx()),
+                )
+            }
+            Tool.CROP -> {
+                val r = crop.crop
+                val tl = mapping.frameToScreen(r.left, r.top)
+                val br = mapping.frameToScreen(r.right, r.bottom)
+                val full0 = mapping.frameToScreen(0f, 0f)
+                val full1 = mapping.frameToScreen(1f, 1f)
+                val dim = Color(0x99000000)
+                drawRect(dim, full0, Size(full1.x - full0.x, tl.y - full0.y))
+                drawRect(dim, Offset(full0.x, br.y), Size(full1.x - full0.x, full1.y - br.y))
+                drawRect(dim, Offset(full0.x, tl.y), Size(tl.x - full0.x, br.y - tl.y))
+                drawRect(dim, Offset(br.x, tl.y), Size(full1.x - br.x, br.y - tl.y))
+                drawRect(Color.White, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(2.dp.toPx()))
+                for (i in 1..2) {
+                    val x = tl.x + (br.x - tl.x) * i / 3
+                    val y = tl.y + (br.y - tl.y) * i / 3
+                    drawLine(Color(0x88FFFFFF), Offset(x, tl.y), Offset(x, br.y), 1.dp.toPx())
+                    drawLine(Color(0x88FFFFFF), Offset(tl.x, y), Offset(br.x, y), 1.dp.toPx())
+                }
+                listOf(tl, Offset(br.x, tl.y), Offset(tl.x, br.y), br).forEach { drawCircle(Color.White, 7.dp.toPx(), it) }
+            }
+        }
+    }
+}
+
+private fun topLeftOf(a: Offset, b: Offset) = Offset(min(a.x, b.x), min(a.y, b.y))
+private fun sizeOf(a: Offset, b: Offset) = Size(abs(a.x - b.x), abs(a.y - b.y))
+
+/** Попадание точки (норм.) в штрих с допуском [threshold] в пикселях исходника. */
+private fun strokeNear(s: Annotation.Stroke, n: NPoint, source: EditorSource, threshold: Float): Boolean {
+    val px = n.x * source.srcWidth
+    val py = n.y * source.srcHeight
+    val pts = s.points.map { it.x * source.srcWidth to it.y * source.srcHeight }
+    if (pts.isEmpty()) return false
+    if (s.kind == StrokeKind.OVAL || s.kind == StrokeKind.RECT) {
+        val (x0, y0) = pts.first()
+        val (x1, y1) = pts.last()
+        return px in (min(x0, x1) - threshold)..(max(x0, x1) + threshold) &&
+            py in (min(y0, y1) - threshold)..(max(y0, y1) + threshold)
+    }
+    if (pts.size == 1) return hypot(px - pts[0].first, py - pts[0].second) <= threshold
+    for (i in 1 until pts.size) {
+        val (ax, ay) = pts[i - 1]
+        val (bx, by) = pts[i]
+        val dx = bx - ax
+        val dy = by - ay
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 == 0f) 0f else (((px - ax) * dx + (py - ay) * dy) / len2).coerceIn(0f, 1f)
+        if (hypot(px - (ax + t * dx), py - (ay + t * dy)) <= threshold) return true
+    }
+    return false
+}
+
+private fun hitText(annotations: List<Annotation>, p: Offset, mapping: ViewMapping, source: EditorSource, maxSide: Float): Int? {
+    val k = mapping.screenPerSource
+    for (i in annotations.indices.reversed()) {
+        val t = annotations[i] as? Annotation.Text ?: continue
+        val b = PhotoRenderer.textBounds(t, maxSide)
+        val c = mapping.normToScreen(t.center)
+        val reach = max(b.width(), b.height()) * k / 2 + 16f
+        if ((p - c).getDistance() <= reach) return i
+    }
+    return null
+}
+
+@Composable
+private fun CropPanel(
+    source: EditorSource,
+    state: PhotoEditState,
+    aspect: AspectPreset,
+    straighten: Float,
+    onAspect: (AspectPreset) -> Unit,
+    onRotate: () -> Unit,
+    onStraighten: (Float) -> Unit,
+    onStraightenDone: () -> Unit,
+    onReset: () -> Unit,
+    onResize: () -> Unit,
+) {
+    val full = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
+    val out = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop, state.outputScale)
+    ChipRow(AspectPreset.entries, aspect, { it.label }, onAspect)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onRotate, modifier = Modifier.testTag("crop_rotate")) {
+            Icon(Icons.Outlined.RotateRight, "Повернуть на 90°", tint = GalleryColors.PrimaryText)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Горизонт: ${String.format(Locale.ROOT, "%.1f", straighten).replace('.', ',')}°",
+                color = GalleryColors.SecondaryText,
+                fontSize = 12.sp,
+            )
+            Slider(
+                value = straighten,
+                onValueChange = onStraighten,
+                onValueChangeFinished = onStraightenDone,
+                valueRange = -45f..45f,
+                colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
+                modifier = Modifier.testTag("crop_straighten"),
+            )
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedButton(onClick = onResize) { Text("Размер…") }
+        OutlinedButton(onClick = onReset) { Text("Сбросить") }
+        Text(
+            "${out.outWidth}×${out.outHeight}" + if (out.outWidth < full.outWidth) " (уменьшено)" else "",
+            color = if (out.outWidth < full.outWidth) GalleryColors.Danger else GalleryColors.SecondaryText,
+            fontSize = 12.sp,
+        )
+    }
+}
+
+@Composable
+private fun TextPanel(
+    texts: List<Annotation>,
+    selectedIndex: Int?,
+    onAdd: () -> Unit,
+    onEdit: (Int) -> Unit,
+    onUpdate: (Int, Annotation.Text) -> Unit,
+    onDelete: (Int) -> Unit,
+) {
+    val selected = selectedIndex?.let { texts.getOrNull(it) as? Annotation.Text }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onAdd, modifier = Modifier.testTag("text_add")) { Text("Добавить надпись") }
+        if (selected != null && selectedIndex != null) {
+            OutlinedButton(onClick = { onEdit(selectedIndex) }) { Text("Изменить") }
+            OutlinedButton(onClick = { onDelete(selectedIndex) }) { Text("Удалить", color = GalleryColors.Danger) }
+        }
+    }
+    if (selected == null || selectedIndex == null) {
+        Hint("Нажмите на надпись, чтобы выбрать её; перетащите, чтобы переместить.")
+        return
+    }
+    ColorSwatches(selected.color, { onUpdate(selectedIndex, selected.copy(color = it)) })
+    LabeledSlider("Размер", selected.size, 0.015f..0.2f, { onUpdate(selectedIndex, selected.copy(size = it)) })
+    LabeledSlider("Поворот", selected.rotationDeg, -180f..180f, { onUpdate(selectedIndex, selected.copy(rotationDeg = it)) })
+    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Подложка для читаемости", color = GalleryColors.PrimaryText, modifier = Modifier.weight(1f))
+        Switch(checked = selected.background, onCheckedChange = { onUpdate(selectedIndex, selected.copy(background = it)) })
+    }
+}
+
+/** Ползунок, который применяет значение один раз — по отпусканию (одна запись в истории отмены). */
+@Composable
+private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onCommit: (Float) -> Unit) {
+    var draft by remember(value) { mutableFloatStateOf(value) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
+        Slider(
+            value = draft,
+            onValueChange = { draft = it },
+            onValueChangeFinished = { onCommit(draft) },
+            valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+}
+
+@Composable
+private fun TextInputDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Надпись") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth().testTag("text_input"),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(text) }) { Text("Готово") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        containerColor = GalleryColors.SurfaceElevated,
+    )
+}
+
+/** Изменение размера в пикселях. Уменьшение явно подсвечивается; увеличение сверх исходника не допускается. */
+@Composable
+private fun ResizeDialog(source: EditorSource, state: PhotoEditState, onDismiss: () -> Unit, onApply: (Float) -> Unit) {
+    val full = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
+    var widthText by remember { mutableStateOf((full.outWidth * state.outputScale).roundToInt().toString()) }
+    val width = widthText.toIntOrNull()
+    val scale = width?.let { (it.toFloat() / full.outWidth).coerceIn(0.01f, 1f) }
+    val height = scale?.let { (full.outHeight * it).roundToInt() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Размер копии") },
+        text = {
+            Column {
+                Text("Полный размер кадра: ${full.outWidth}×${full.outHeight}", color = GalleryColors.SecondaryText)
+                OutlinedTextField(
+                    value = widthText,
+                    onValueChange = { v -> widthText = v.filter { it.isDigit() }.take(6) },
+                    label = { Text("Ширина, px") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (height != null && scale != null) {
+                    Text("Высота: $height px", color = GalleryColors.SecondaryText, modifier = Modifier.padding(top = 4.dp))
+                    if (scale < 1f) {
+                        Text(
+                            "Копия будет меньше оригинала: ${(scale * 100).roundToInt()}% по ширине.",
+                            color = GalleryColors.Danger,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    if ((width ?: 0) > full.outWidth) {
+                        Text("Увеличение сверх исходного размера не выполняется.", color = GalleryColors.SecondaryText)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = scale != null, onClick = { scale?.let(onApply) }) { Text("Применить") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onApply(1f) }) { Text("Полный размер") }
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            }
+        },
+        containerColor = GalleryColors.SurfaceElevated,
+    )
+}

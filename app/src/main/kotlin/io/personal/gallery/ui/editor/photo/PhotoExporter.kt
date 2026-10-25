@@ -1,0 +1,234 @@
+package io.personal.gallery.ui.editor.photo
+
+import android.app.ActivityManager
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
+import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.edit.EditGeometry
+import io.personal.gallery.core.edit.ExportMemory
+import io.personal.gallery.core.edit.PhotoEditState
+import io.personal.gallery.data.Permissions
+import io.personal.gallery.data.media.MediaStoreSource
+import kotlinx.coroutines.ensureActive
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** План экспорта: итоговый размер и нужно ли уменьшение из-за памяти устройства. */
+data class ExportPlan(
+    val fullWidth: Int,
+    val fullHeight: Int,
+    val memoryScale: Float,
+    val neededMb: Long,
+    val budgetMb: Long,
+) {
+    val width: Int get() = max(1, (fullWidth * memoryScale).roundToInt())
+    val height: Int get() = max(1, (fullHeight * memoryScale).roundToInt())
+    val reduced: Boolean get() = memoryScale < 1f
+}
+
+class ExportException(message: String) : Exception(message)
+
+/**
+ * Экспорт копии фото в полном разрешении:
+ * декодирование только нужной области исходника → правки → геометрия → кодирование во временный файл →
+ * проверка → публикация в MediaStore через IS_PENDING. Исходный файл не изменяется ни при каком исходе.
+ */
+object PhotoExporter {
+    fun plan(context: Context, source: EditorSource, state: PhotoEditState): ExportPlan {
+        val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop, state.outputScale)
+        val region = sourceRegion(source.srcWidth, source.srcHeight, geometry)
+        val am = context.getSystemService(ActivityManager::class.java)
+        val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        // Не больше половины свободной памяти и не больше 1,5 ГБ: оставляем запас системе и интерфейсу.
+        val budget = min(info.availMem / 2, 1_536L * 1024 * 1024)
+        val scale = ExportMemory.maxScale(region.width(), region.height(), geometry.outWidth, geometry.outHeight, budget)
+        val needed = ExportMemory.bytes(region.width(), region.height()) + ExportMemory.bytes(geometry.outWidth, geometry.outHeight)
+        return ExportPlan(geometry.outWidth, geometry.outHeight, scale, needed / (1024 * 1024), budget / (1024 * 1024))
+    }
+
+    /** Область исходника (в его пикселях), которая попадает в результат. */
+    private fun sourceRegion(srcW: Int, srcH: Int, geometry: EditGeometry): Rect {
+        val inv = geometry.transform.inverse()
+        val corners = listOf(
+            0f to 0f,
+            geometry.outWidth.toFloat() to 0f,
+            0f to geometry.outHeight.toFloat(),
+            geometry.outWidth.toFloat() to geometry.outHeight.toFloat(),
+        ).map { (x, y) -> inv.map(x, y) }
+        val left = floor(corners.minOf { it.first }).toInt() - 2
+        val top = floor(corners.minOf { it.second }).toInt() - 2
+        val right = ceil(corners.maxOf { it.first }).toInt() + 2
+        val bottom = ceil(corners.maxOf { it.second }).toInt() + 2
+        return Rect(left.coerceIn(0, srcW - 1), top.coerceIn(0, srcH - 1), right.coerceIn(1, srcW), bottom.coerceIn(1, srcH))
+    }
+
+    /** Возвращает id новой копии в MediaStore. */
+    suspend fun export(
+        context: Context,
+        item: MediaItem,
+        source: EditorSource,
+        state: PhotoEditState,
+        memoryScale: Float,
+    ): Long {
+        val resolver = context.contentResolver
+        val uri = MediaStoreSource.uriOf(item)
+        val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop, state.outputScale)
+        val region = sourceRegion(source.srcWidth, source.srcHeight, geometry)
+        val ds = memoryScale.coerceIn(0.05f, 1f)
+        val png = source.mimeType == "image/png"
+
+        // 1. Декодируем только нужную область исходника (в полном разрешении, если позволяет память).
+        val targetW = max(1, (source.srcWidth * ds).roundToInt())
+        val targetH = max(1, (source.srcHeight * ds).roundToInt())
+        val cropRect = Rect(
+            floor(region.left * ds).toInt(),
+            floor(region.top * ds).toInt(),
+            ceil(region.right * ds).toInt().coerceAtMost(targetW),
+            ceil(region.bottom * ds).toInt().coerceAtMost(targetH),
+        )
+        val decoded = try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = true
+                if (ds < 1f) decoder.setTargetSize(targetW, targetH)
+                decoder.crop = cropRect
+            }
+        } catch (e: OutOfMemoryError) {
+            throw ExportException("Не хватило памяти для декодирования исходника")
+        }
+        currentCoroutineContext().ensureActive()
+
+        // 2. Правки на пикселях области (в том же буфере), затем геометрия.
+        val regionLeft = cropRect.left / ds
+        val regionTop = cropRect.top / ds
+        val output = try {
+            val comp = PhotoRenderer.composite(
+                decoded, state.annotations, source.srcWidth, source.srcHeight,
+                regionLeft = regionLeft, regionTop = regionTop, scale = ds, inPlace = true,
+            )
+            PhotoRenderer.transform(comp, geometry, regionLeft, regionTop, ds, withAlpha = png)
+        } catch (e: OutOfMemoryError) {
+            throw ExportException("Не хватило памяти для сборки результата")
+        } finally {
+            decoded.recycle()
+        }
+        currentCoroutineContext().ensureActive()
+
+        // 3. Кодирование во временный файл с проверкой свободного места.
+        val tempDir = File(context.cacheDir, "export").apply { mkdirs() }
+        val temp = File(tempDir, "edit_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")
+        try {
+            val estimate = output.width.toLong() * output.height * (if (png) 4 else 1)
+            ensureSpace(tempDir, estimate)
+            FileOutputStream(temp).use { out ->
+                val ok = output.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 95, out)
+                if (!ok) throw ExportException("Кодировщик изображения вернул ошибку")
+            }
+            val outW = output.width
+            val outH = output.height
+            output.recycle()
+            currentCoroutineContext().ensureActive()
+
+            if (!png) copyExif(context, uri, temp, outW, outH)
+
+            // Проверка результата до публикации.
+            val check = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(temp.absolutePath, check)
+            if (check.outWidth != outW || check.outHeight != outH) throw ExportException("Проверка сохранённого файла не прошла")
+
+            // 4. Публикация копии рядом с оригиналом (или в Pictures/Галерея).
+            ensureSpace(Environment.getExternalStorageDirectory(), temp.length())
+            return publish(context, item, temp, png)
+        } finally {
+            if (!output.isRecycled) output.recycle()
+            temp.delete()
+        }
+    }
+
+    private fun ensureSpace(dir: File, bytes: Long) {
+        val free = runCatching { StatFs(dir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        if (free < bytes + 50L * 1024 * 1024) throw ExportException("Недостаточно свободного места на устройстве")
+    }
+
+    private fun targetFolder(item: MediaItem): String {
+        val path = item.relativePath.orEmpty()
+        return if (path.startsWith("DCIM/") || path.startsWith("Pictures/")) path else "Pictures/Галерея/"
+    }
+
+    private fun copyName(item: MediaItem, png: Boolean): String {
+        val base = item.displayName.substringBeforeLast('.', item.displayName).ifBlank { "IMG" }
+        val stamp = System.currentTimeMillis() % 1_000_000
+        return "${base}_edit_$stamp.${if (png) "png" else "jpg"}"
+    }
+
+    private fun publish(context: Context, item: MediaItem, file: File, png: Boolean): Long {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, copyName(item, png))
+            put(MediaStore.MediaColumns.MIME_TYPE, if (png) "image/png" else "image/jpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, targetFolder(item))
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            // Копия встаёт в ленте рядом с оригиналом.
+            put(MediaStore.MediaColumns.DATE_TAKEN, item.sortTimeMs)
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val target: Uri = resolver.insert(collection, values) ?: throw ExportException("Android не создал файл для копии")
+        try {
+            resolver.openOutputStream(target, "w")?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: throw ExportException("Нет доступа к записи копии")
+            resolver.update(target, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return android.content.ContentUris.parseId(target)
+        } catch (e: Exception) {
+            // Незавершённая копия не должна остаться видимой.
+            runCatching { resolver.delete(target, null, null) }
+            throw e
+        }
+    }
+
+    private val exifTags = listOf(
+        ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_SOFTWARE,
+        ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+        ExifInterface.TAG_SUBSEC_TIME, ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
+        ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, ExifInterface.TAG_APERTURE_VALUE,
+        ExifInterface.TAG_EXPOSURE_BIAS_VALUE, ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_LENS_MAKE, ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
+    )
+
+    /** Перенос EXIF: дата, камера, параметры съёмки, координаты (если доступны). Ориентация — «нормальная». */
+    private fun copyExif(context: Context, uri: Uri, target: File, width: Int, height: Int) {
+        val resolver = context.contentResolver
+        val input = (if (Permissions.hasLocationAccess(context)) runCatching { resolver.openInputStream(MediaStore.setRequireOriginal(uri)) }.getOrNull() else null)
+            ?: runCatching { resolver.openInputStream(uri) }.getOrNull()
+            ?: return
+        val src = input.use { runCatching { ExifInterface(it) }.getOrNull() } ?: return
+        runCatching {
+            val dst = ExifInterface(target.absolutePath)
+            exifTags.forEach { tag -> src.getAttribute(tag)?.let { dst.setAttribute(tag, it) } }
+            dst.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            dst.setAttribute(ExifInterface.TAG_PIXEL_X_DIMENSION, width.toString())
+            dst.setAttribute(ExifInterface.TAG_PIXEL_Y_DIMENSION, height.toString())
+            dst.saveAttributes()
+        }
+    }
+}

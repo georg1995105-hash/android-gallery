@@ -22,6 +22,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +51,7 @@ import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.common.MediaOps
 import io.personal.gallery.ui.common.MenuAction
 import io.personal.gallery.ui.common.rememberSystemRequestLauncher
+import io.personal.gallery.ui.editor.photo.PhotoEditorScreen
 import io.personal.gallery.ui.folders.FoldersTab
 import io.personal.gallery.ui.gallery.MediaCollectionScreen
 import io.personal.gallery.ui.gallery.RevealState
@@ -131,9 +134,35 @@ fun GalleryRoot(
             }
 
             when (val top = overlays.lastOrNull()) {
-                is Overlay.Viewer -> ViewerScreen(top.source, top.startId) { lastId ->
-                    closeTop()
-                    reveal.id = lastId
+                is Overlay.Viewer -> key(top.source, top.startId) {
+                    ViewerScreen(
+                        source = top.source,
+                        startId = top.startId,
+                        focusId = top.focusId,
+                        onEdit = { item -> overlays.add(Overlay.PhotoEditor(item.id)) },
+                        onClose = { lastId ->
+                            closeTop()
+                            reveal.id = lastId
+                        },
+                    )
+                }
+                is Overlay.PhotoEditor -> {
+                    val library by container.media.library.collectAsStateWithLifecycle()
+                    val item = library.byId[top.itemId]
+                    if (item == null) {
+                        LaunchedEffect(top) { closeTop() }
+                    } else {
+                        PhotoEditorScreen(item) { savedId ->
+                            closeTop()
+                            // Просмотр под редактором переходит к сохранённой копии, когда она появится в медиатеке.
+                            val viewerIndex = overlays.lastIndex
+                            val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
+                            if (savedId != null && viewer != null) {
+                                overlays[viewerIndex] = viewer.copy(focusId = savedId)
+                                container.media.requestRefresh()
+                            }
+                        }
+                    }
                 }
                 Overlay.Settings -> SettingsScreen(onBack = ::closeTop, onOpenDiagnostics = { overlays.add(Overlay.Diagnostics) })
                 Overlay.Diagnostics -> DiagnosticsScreen(onBack = ::closeTop)
