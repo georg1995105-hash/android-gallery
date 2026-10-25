@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -45,7 +44,7 @@ class PhotoEraserUiTest {
         compose.onNodeWithTag("media_$id").performClick()
         compose.onNodeWithTag("viewer_edit").performClick()
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("editor_canvas").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("tool_Убрать").performScrollTo().performClick()
+        compose.onNodeWithTag("tool_Убрать").performClick()
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(Offset(width / 2f, height / 2f)) }
         compose.onNodeWithTag("remove_apply").assertIsEnabled().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("remove_progress").fetchSemanticsNodes().isNotEmpty() }

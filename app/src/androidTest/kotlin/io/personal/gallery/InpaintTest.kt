@@ -177,6 +177,7 @@ class InpaintTest {
                 }
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90)
                 while (!inpainter.isRunning && !pending.isDone && System.nanoTime() < deadline) Thread.sleep(20)
+                if (pending.isDone) pending.get(1, TimeUnit.SECONDS) // показать ошибку загрузки, если она произошла
                 assertTrue("Модель не начала запуск", inpainter.isRunning)
                 Thread.sleep(100)
                 inpainter.cancel()
