@@ -33,7 +33,7 @@ jobs:
           curl -fsSL https://huggingface.co/api/models/Carve/LaMa-ONNX | python -c "import json,sys; d=json.load(sys.stdin); print('license:', d.get('cardData',{}).get('license'), d.get('tags'))"
           curl -fsSL https://huggingface.co/api/models/andraniksargsyan/migan | python -c "import json,sys; d=json.load(sys.stdin); print('license:', d.get('cardData',{}).get('license'), d.get('tags'))"
           ls -la models
-          find models -size -100k -delete
+          find models -type f -size -100k -delete
 
       - name: Int8 dynamic quantization of LaMa (size/quality check)
         run: |
