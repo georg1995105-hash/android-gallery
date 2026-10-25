@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -131,6 +132,25 @@ class GalleryUiTest {
         compose.onNodeWithTag("media_grid").performTouchInput { click(Offset(width * 0.17f, height * 0.12f)) }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
         back()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun verticalSwipeClosesPhotoViewerAndShortSwipeDoesNot() {
+        waitForGrid()
+        compose.onNodeWithTag("media_grid").performTouchInput { click(Offset(width * 0.17f, height * 0.12f)) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        // Короткое медленное движение — фото возвращается на место, просмотр остаётся.
+        compose.onNodeWithTag("viewer_pager").performTouchInput {
+            swipe(center, center + Offset(0f, height * 0.08f), durationMillis = 600)
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty())
+        // Длинный свайп вниз — просмотр закрывается.
+        compose.onNodeWithTag("viewer_pager").performTouchInput {
+            swipe(center, center + Offset(0f, height * 0.45f), durationMillis = 300)
+        }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
     }
 

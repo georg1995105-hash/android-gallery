@@ -5,6 +5,23 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import io.personal.gallery.core.selection.DismissGesture
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,7 +60,12 @@ import me.saket.telephoto.zoomable.rememberZoomableState
  * а при увеличении telephoto подгружает плитки (BitmapRegionDecoder) — 200 МП целиком в память не читаются.
  */
 @Composable
-fun PhotoPage(item: MediaItem, onTap: () -> Unit) {
+fun PhotoPage(
+    item: MediaItem,
+    onTap: () -> Unit,
+    onDismissProgress: (Float) -> Unit = {},
+    onDismiss: () -> Unit = {},
+) {
     val context = LocalContext.current
     val uri = remember(item.id) { MediaStoreSource.uriOf(item) }
     var decodable by remember(item.id) { mutableStateOf<Boolean?>(null) }
@@ -52,7 +74,77 @@ fun PhotoPage(item: MediaItem, onTap: () -> Unit) {
     }
     val zoomState = rememberZoomableImageState(rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 12f)))
 
-    Box(Modifier.fillMaxSize()) {
+    // Закрытие свайпом вверх/вниз: только без увеличения (иначе вертикальное движение — панорамирование).
+    var offsetY by remember(item.id) { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentOnProgress by rememberUpdatedState(onDismissProgress)
+    val notZoomed = { (zoomState.zoomableState.zoomFraction ?: 0f) <= 0.01f }
+    var heightPx by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(item.id) {
+        snapshotFlow { DismissGesture.progress(offsetY, heightPx) }.collect { currentOnProgress(it) }
+    }
+    DisposableEffect(item.id) { onDispose { currentOnProgress(0f) } }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { heightPx = it.height.toFloat() }
+            .pointerInput(item.id) {
+                val flingVelocity = 1200.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!notZoomed()) return@awaitEachGesture
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var dx = 0f
+                    var dy = 0f
+                    var dragging = false
+                    var releaseVelocity = 0f
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        // Второй палец — это масштабирование: жест закрытия отменяется.
+                        if (event.changes.count { it.pressed } > 1) break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (dragging) releaseVelocity = tracker.calculateVelocity().y
+                            break
+                        }
+                        val delta = change.positionChange()
+                        dx += delta.x
+                        dy += delta.y
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        if (!dragging) {
+                            when (DismissGesture.classify(dx, dy, viewConfiguration.touchSlop)) {
+                                true -> if (notZoomed()) dragging = true else return@awaitEachGesture
+                                false -> return@awaitEachGesture // горизонтально — листание
+                                null -> Unit
+                            }
+                        }
+                        if (dragging) {
+                            change.consume()
+                            offsetY += delta.y
+                        }
+                    }
+                    if (dragging) {
+                        val dismiss = DismissGesture.shouldDismiss(offsetY, releaseVelocity, heightPx, flingVelocity)
+                        val target = if (dismiss) (if (offsetY >= 0f) heightPx else -heightPx) else 0f
+                        scope.launch {
+                            animate(offsetY, target, initialVelocity = releaseVelocity, animationSpec = if (dismiss) tween(180) else spring()) { v, _ ->
+                                offsetY = v
+                            }
+                            if (dismiss) currentOnDismiss()
+                        }
+                    }
+                }
+            }
+            .graphicsLayer {
+                translationY = offsetY
+                val scale = 1f - 0.12f * DismissGesture.progress(offsetY, heightPx)
+                scaleX = scale
+                scaleY = scale
+            },
+    ) {
         // Миниатюра из системного кэша, пока декодируется полное изображение.
         if (!zoomState.isImageDisplayed) {
             AsyncImage(

@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -129,6 +130,7 @@ fun ViewerScreen(
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
     var player by remember { mutableStateOf<Player?>(null) }
     var showTracks by remember { mutableStateOf(false) }
+    var dismissProgress by remember { mutableFloatStateOf(0f) }
     val videoPositions = remember { HashMap<Long, Long>() }
     val hold = holdChrome || infoFor != null || confirmDelete != null || showTracks
 
@@ -145,7 +147,13 @@ fun ViewerScreen(
         interactions++
     }
 
-    Box(Modifier.fillMaxSize().background(GalleryColors.ViewerBackground).testTag("viewer")) {
+    // Во время свайпа-закрытия фон растворяется, и под фото видна сетка, куда оно вернётся.
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(GalleryColors.ViewerBackground.copy(alpha = 1f - 0.85f * dismissProgress))
+            .testTag("viewer"),
+    ) {
         HorizontalPager(
             state = pagerState,
             key = { items[it].id },
@@ -170,15 +178,20 @@ fun ViewerScreen(
                     onSavePosition = { videoPositions[item.id] = it },
                 )
             } else {
-                PhotoPage(item = item, onTap = {
-                    chromeVisible = !chromeVisible
-                    touch()
-                })
+                PhotoPage(
+                    item = item,
+                    onTap = {
+                        chromeVisible = !chromeVisible
+                        touch()
+                    },
+                    onDismissProgress = { dismissProgress = it },
+                    onDismiss = { onClose(item.id) },
+                )
             }
         }
 
         AnimatedVisibility(
-            visible = chromeVisible,
+            visible = chromeVisible && dismissProgress == 0f,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -233,7 +246,7 @@ fun ViewerScreen(
         }
 
         AnimatedVisibility(
-            visible = chromeVisible,
+            visible = chromeVisible && dismissProgress == 0f,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),

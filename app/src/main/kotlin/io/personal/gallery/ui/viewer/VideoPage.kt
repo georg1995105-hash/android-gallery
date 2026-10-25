@@ -2,10 +2,19 @@ package io.personal.gallery.ui.viewer
 
 import android.view.SurfaceView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,8 +31,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -125,7 +132,6 @@ fun VideoPage(
     } else 16f / 9f
     var isPlaying by remember { mutableStateOf(false) }
     var durationMs by remember { mutableLongStateOf(item.durationMs.coerceAtLeast(0)) }
-    var positionMs by remember { mutableLongStateOf(0L) }
     var ratio by remember { mutableFloatStateOf(initialRatio) }
     var error by remember { mutableStateOf<String?>(null) }
     var cues by remember { mutableStateOf<List<Cue>>(emptyList()) }
@@ -173,13 +179,6 @@ fun VideoPage(
             val ended = player.playbackState == Player.STATE_ENDED
             currentOnSavePosition(if (ended) 0L else player.currentPosition)
             player.release()
-        }
-    }
-
-    LaunchedEffect(player) {
-        while (true) {
-            positionMs = player.currentPosition
-            delay(200)
         }
     }
 
@@ -284,13 +283,12 @@ fun VideoPage(
                     .navigationBarsPadding()
                     .padding(bottom = 72.dp, start = 16.dp, end = 16.dp),
             ) {
-                SeekBar(
-                    positionMs = positionMs,
+                PlaybackSeekBar(
+                    player = player,
                     durationMs = durationMs,
                     onSeek = { target, exact ->
                         player.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
                         player.seekTo(target)
-                        positionMs = target
                         onInteraction()
                     },
                     onHold = onHoldControls,
@@ -300,46 +298,106 @@ fun VideoPage(
     }
 }
 
+/**
+ * Полоса воспроизведения. Позиция читается у плеера на каждом кадре (часы плеера интерполируются),
+ * поэтому прогресс движется плавно и совпадает с реальной позицией и таймером.
+ * Пока палец на полосе, показывается позиция пальца, а не плеера — анимация не спорит с перемоткой.
+ * Касание и протягивание поглощаются, чтобы не листать соседние файлы.
+ */
 @Composable
-private fun SeekBar(
-    positionMs: Long,
+private fun PlaybackSeekBar(
+    player: Player,
     durationMs: Long,
     onSeek: (Long, Boolean) -> Unit,
     onHold: (Boolean) -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val dragged by interaction.collectIsDraggedAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    var scrub by remember { mutableStateOf<Float?>(null) }
-    var lastScrub by remember { mutableFloatStateOf(0f) }
-    // Удержание панелей зависит от реального состояния касания, а не от флага, который может «залипнуть».
-    LaunchedEffect(dragged, pressed) {
-        onHold(dragged || pressed)
-        if (!dragged && !pressed) scrub = null
-    }
-    DisposableEffect(Unit) { onDispose { onHold(false) } }
+    var playerPositionMs by remember(player) { mutableLongStateOf(player.currentPosition) }
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
+    val currentDuration by rememberUpdatedState(durationMs)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnHold by rememberUpdatedState(onHold)
 
-    val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    val shownMs = scrub?.let { (it * durationMs).toLong() } ?: positionMs
+    LaunchedEffect(player) {
+        while (true) {
+            withFrameNanos { }
+            playerPositionMs = player.currentPosition
+        }
+    }
+    DisposableEffect(Unit) { onDispose { currentOnHold(false) } }
+
+    val fraction by remember {
+        derivedStateOf {
+            scrubFraction ?: if (currentDuration > 0) (playerPositionMs.toFloat() / currentDuration).coerceIn(0f, 1f) else 0f
+        }
+    }
+    val shownText by remember {
+        derivedStateOf {
+            val ms = scrubFraction?.let { (it * currentDuration).toLong() } ?: playerPositionMs
+            RuFormats.duration(ms)
+        }
+    }
+    val dragging = scrubFraction != null
+
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(RuFormats.duration(shownMs), color = Color.White, fontSize = 13.sp)
-        Slider(
-            value = scrub ?: fraction,
-            onValueChange = {
-                scrub = it
-                lastScrub = it
-                onSeek((it * durationMs).toLong(), false)
-            },
-            onValueChangeFinished = { onSeek((lastScrub * durationMs).toLong(), true) },
-            enabled = durationMs > 0,
-            interactionSource = interaction,
-            colors = SliderDefaults.colors(
-                thumbColor = GalleryColors.Accent,
-                activeTrackColor = GalleryColors.Accent,
-                inactiveTrackColor = GalleryColors.Divider,
-            ),
-            modifier = Modifier.weight(1f).padding(horizontal = 10.dp).testTag("video_seek"),
-        )
+        Text(shownText, color = Color.White, fontSize = 13.sp)
+        Canvas(
+            Modifier
+                .weight(1f)
+                .height(48.dp)
+                .padding(horizontal = 12.dp)
+                .testTag("video_seek")
+                .semantics {
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    setProgress(label = "Перемотка") { value ->
+                        val target = (value.coerceIn(0f, 1f) * currentDuration).toLong()
+                        currentOnSeek(target, true)
+                        true
+                    }
+                }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (currentDuration <= 0) return@awaitEachGesture
+                        down.consume()
+                        currentOnHold(true)
+                        fun fractionAt(x: Float) = (x / size.width).coerceIn(0f, 1f)
+                        var last = fractionAt(down.position.x)
+                        scrubFraction = last
+                        currentOnSeek((last * currentDuration).toLong(), false)
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                change.consume()
+                                val f = fractionAt(change.position.x)
+                                if (f != last) {
+                                    last = f
+                                    scrubFraction = f
+                                    currentOnSeek((f * currentDuration).toLong(), false)
+                                }
+                            }
+                        } finally {
+                            // Точная позиция по отпусканию; дальше полоса снова следует за плеером без скачка назад.
+                            val target = (last * currentDuration).toLong()
+                            currentOnSeek(target, true)
+                            playerPositionMs = target
+                            scrubFraction = null
+                            currentOnHold(false)
+                        }
+                    }
+                },
+        ) {
+            val y = size.height / 2
+            val trackH = 3.dp.toPx()
+            val x = size.width * fraction
+            drawLine(Color(0x55FFFFFF), Offset(0f, y), Offset(size.width, y), trackH, StrokeCap.Round)
+            drawLine(GalleryColors.Accent, Offset(0f, y), Offset(x, y), trackH, StrokeCap.Round)
+            drawCircle(Color.White, radius = (if (dragging) 9.dp else 7.dp).toPx(), center = Offset(x, y))
+        }
         Text(RuFormats.duration(durationMs), color = Color.White, fontSize = 13.sp)
     }
 }
