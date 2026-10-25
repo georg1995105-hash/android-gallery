@@ -10,6 +10,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import io.personal.gallery.core.selection.AutoScroll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
@@ -100,6 +101,7 @@ private suspend fun AwaitPointerEventScope.trackDragSelect(
     maxSpeed: Float,
 ) {
     val tracker = DragTracker(start)
+    val slopPx = 12.dp.toPx()
     val autoScroll = frameScope.launch {
         var lastFrame = 0L
         while (isActive) {
@@ -112,7 +114,7 @@ private suspend fun AwaitPointerEventScope.trackDragSelect(
                 // dispatchRawDelta не ждёт блокировку прокрутки: автопрокрутка не отменяется,
                 // даже если внутренний обработчик сетки успел занять её на старте касания.
                 val consumed = state.dispatchRawDelta(speed * dt)
-                if (consumed != 0f) state.mediaIdAt(state.clampToViewport(tracker.position))?.let(callbacks::onDragOver)
+                if (consumed != 0f) state.mediaIdAt(state.clampToViewport(tracker.position), slopPx)?.let(callbacks::onDragOver)
             }
         }
     }
@@ -130,7 +132,7 @@ private suspend fun AwaitPointerEventScope.trackDragSelect(
                 edge = edgePx,
                 maxSpeed = maxSpeed,
             )
-            state.mediaIdAt(state.clampToViewport(change.position))?.let(callbacks::onDragOver)
+            state.mediaIdAt(state.clampToViewport(change.position), slopPx)?.let(callbacks::onDragOver)
         }
     } finally {
         tracker.speed = 0f
@@ -164,17 +166,32 @@ private suspend fun AwaitPointerEventScope.trackPinch(callbacks: GridGestureCall
     }
 }
 
-/** Медиаэлемент под точкой (координаты сетки). Заголовки месяцев и промежутки игнорируются. */
-fun LazyGridState.mediaIdAt(position: Offset): Long? {
-    val x = position.x.toInt()
-    val y = position.y.toInt()
+/**
+ * Медиаэлемент под точкой (координаты сетки). Заголовки месяцев игнорируются.
+ * [tolerancePx] > 0 — при протягивании берётся ближайшая ячейка, если палец попал в промежуток
+ * между ячейками (иначе на границе колонок выделение и автопрокрутка «застревают»).
+ */
+fun LazyGridState.mediaIdAt(position: Offset, tolerancePx: Float = 0f): Long? {
+    val x = position.x
+    val y = position.y
+    var best: Long? = null
+    var bestDistance = Float.MAX_VALUE
     for (info in layoutInfo.visibleItemsInfo) {
         val key = info.key as? Long ?: continue
-        if (x >= info.offset.x && x < info.offset.x + info.size.width &&
-            y >= info.offset.y && y < info.offset.y + info.size.height
-        ) return key
+        val left = info.offset.x.toFloat()
+        val top = info.offset.y.toFloat()
+        val right = left + info.size.width
+        val bottom = top + info.size.height
+        val dx = if (x < left) left - x else if (x >= right) x - right + 1 else 0f
+        val dy = if (y < top) top - y else if (y >= bottom) y - bottom + 1 else 0f
+        if (dx == 0f && dy == 0f) return key
+        val d = maxOf(dx, dy)
+        if (d <= tolerancePx && d < bestDistance) {
+            best = key
+            bestDistance = d
+        }
     }
-    return null
+    return best
 }
 
 private fun LazyGridState.clampToViewport(position: Offset): Offset {
