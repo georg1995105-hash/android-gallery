@@ -135,6 +135,8 @@ fun MediaGrid(
         val zone = remember { ZoneId.systemDefault() }
         val nowMs = remember(model) { System.currentTimeMillis() }
 
+        // Невидимая метка для инструментальных тестов: идёт протягивание выделения.
+        if (selection.dragging) Box(Modifier.size(0.dp).testTag("drag_active"))
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = state,

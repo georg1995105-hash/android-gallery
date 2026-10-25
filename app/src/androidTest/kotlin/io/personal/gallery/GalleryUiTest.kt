@@ -97,6 +97,7 @@ class GalleryUiTest {
         }
         compose.mainClock.advanceTimeBy(200)
         log.append("; у края=").append(selectionCountOrNull())
+        log.append("; протягивание идёт=").append(dragActive())
         // Палец у нижнего края — сетка прокручивается сама, выделение продолжается.
         repeat(30) {
             grid.performTouchInput { moveBy(Offset(0f, if (it % 2 == 0) 1f else -1f)) }
@@ -105,6 +106,7 @@ class GalleryUiTest {
         log.append("; после автопрокрутки=").append(selectionCountOrNull())
         val firstStillShown = compose.onAllNodes(hasTestTag("media_${fixtureIds.first()}")).fetchSemanticsNodes().isNotEmpty()
         log.append("; первая ячейка видна=").append(firstStillShown)
+        log.append("; протягивание идёт после=").append(dragActive())
         grid.performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
@@ -117,6 +119,8 @@ class GalleryUiTest {
         assertEquals(0, compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().size)
         assertEquals(FIXTURES, countFixtures())
     }
+
+    private fun dragActive(): Boolean = compose.onAllNodesWithTag("drag_active").fetchSemanticsNodes().isNotEmpty()
 
     private fun selectionCountOrNull(): Int? =
         if (compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().isEmpty()) null else selectionCount()
