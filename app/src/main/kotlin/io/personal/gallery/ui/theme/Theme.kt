@@ -19,6 +19,9 @@ object GalleryColors {
     val SelectionOverlay = Color(0x802B66B5)
     val Divider = Color(0xFF3C4043)
     val Danger = Color(0xFFF28B82)
+
+    /** Чёрный фон только для полноэкранного просмотра фото и видео (решение владельца); остальной интерфейс — графитовый. */
+    val ViewerBackground = Color(0xFF000000)
 }
 
 private val scheme = darkColorScheme(

@@ -102,7 +102,7 @@ fun ViewerScreen(
 
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { currentOnClose(null) }
-        Box(Modifier.fillMaxSize().background(GalleryColors.Background))
+        Box(Modifier.fillMaxSize().background(GalleryColors.ViewerBackground))
         return
     }
 
@@ -145,7 +145,7 @@ fun ViewerScreen(
         interactions++
     }
 
-    Box(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("viewer")) {
+    Box(Modifier.fillMaxSize().background(GalleryColors.ViewerBackground).testTag("viewer")) {
         HorizontalPager(
             state = pagerState,
             key = { items[it].id },
@@ -188,7 +188,7 @@ fun ViewerScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0xE6202124), Color(0x00202124))))
+                    .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color(0x00000000))))
                     .statusBarsPadding()
                     .height(60.dp)
                     .padding(horizontal = 4.dp),
@@ -241,7 +241,7 @@ fun ViewerScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0x00202124), Color(0xE6202124))))
+                    .background(Brush.verticalGradient(listOf(Color(0x00000000), Color(0xB3000000))))
                     .navigationBarsPadding()
                     .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
