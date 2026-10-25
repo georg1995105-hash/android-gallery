@@ -21,6 +21,10 @@ import io.personal.gallery.data.media.MediaStoreSource
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.currentCoroutineContext
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -146,7 +150,7 @@ object PhotoExporter {
             output.recycle()
             currentCoroutineContext().ensureActive()
 
-            if (!png) copyExif(context, uri, temp, outW, outH)
+            copyExif(context, uri, temp, outW, outH, item.sortTimeMs)
 
             // Проверка результата до публикации.
             val check = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -233,19 +237,31 @@ object PhotoExporter {
     )
 
     /** Перенос EXIF: дата, камера, параметры съёмки, координаты (если доступны). Ориентация — «нормальная». */
-    private fun copyExif(context: Context, uri: Uri, target: File, width: Int, height: Int) {
+    private fun copyExif(context: Context, uri: Uri, target: File, width: Int, height: Int, sortTimeMs: Long) {
         val resolver = context.contentResolver
         val input = (if (Permissions.hasLocationAccess(context)) runCatching { resolver.openInputStream(MediaStore.setRequireOriginal(uri)) }.getOrNull() else null)
             ?: runCatching { resolver.openInputStream(uri) }.getOrNull()
-            ?: return
-        val src = input.use { runCatching { ExifInterface(it) }.getOrNull() } ?: return
-        runCatching {
+        val src = input?.use { runCatching { ExifInterface(it) }.getOrNull() }
+        try {
             val dst = ExifInterface(target.absolutePath)
-            exifTags.forEach { tag -> src.getAttribute(tag)?.let { dst.setAttribute(tag, it) } }
+            exifTags.forEach { tag -> src?.getAttribute(tag)?.let { dst.setAttribute(tag, it) } }
+            // При снятии IS_PENDING Android пересчитывает DATE_TAKEN по содержимому файла.
+            // Одного значения при insert недостаточно: снимки без EXIF теряли дату (становилась 0).
+            // Записываем выбранную исходную дату в саму копию, включая PNG.
+            if (dst.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL).isNullOrBlank()) {
+                val utc = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.ROOT).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                dst.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, utc.format(Date(sortTimeMs)))
+                dst.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, "+00:00")
+                dst.setAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, Math.floorMod(sortTimeMs, 1000).toString().padStart(3, '0'))
+            }
             dst.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
             dst.setAttribute(ExifInterface.TAG_PIXEL_X_DIMENSION, width.toString())
             dst.setAttribute(ExifInterface.TAG_PIXEL_Y_DIMENSION, height.toString())
             dst.saveAttributes()
+        } catch (e: Exception) {
+            throw ExportException("Не удалось записать дату и метаданные копии: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }

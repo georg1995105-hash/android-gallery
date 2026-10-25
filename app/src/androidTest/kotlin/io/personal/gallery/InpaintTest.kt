@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.EditHistory
+import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.core.DateSource
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.data.inpaint.InpaintException
@@ -90,14 +91,21 @@ class InpaintTest {
         media.forEach { context.contentResolver.delete(it, null, null) }
     }
 
-    private fun fixture(): MediaItem {
-        val jpeg = rotatedJpeg()
+    private fun fixture(png: Boolean = false, takenMs: Long = 1_750_000_000_000L): MediaItem {
+        val jpeg = if (!png) rotatedJpeg() else {
+            val file = File(context.cacheDir, "inpaint_test_${System.nanoTime()}.png").also { files += it }
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.LTGRAY) }
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            Uri.fromFile(file)
+        }
+        val mime = if (png) "image/png" else "image/jpeg"
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "eraser_${System.nanoTime()}.jpg")
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "eraser_${System.nanoTime()}.${if (png) "png" else "jpg"}")
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/InpaintTest/")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
-            put(MediaStore.MediaColumns.DATE_TAKEN, 1_750_000_000_000L)
+            put(MediaStore.MediaColumns.DATE_TAKEN, takenMs)
         }
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = requireNotNull(context.contentResolver.insert(collection, values)).also { media += it }
@@ -105,12 +113,32 @@ class InpaintTest {
             context.contentResolver.openInputStream(jpeg)!!.use { it.copyTo(out) }
         }
         context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        return MediaItem(ContentUris.parseId(uri), MediaStore.VOLUME_EXTERNAL_PRIMARY, false, "image/jpeg",
-            values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME), 1_750_000_000_000L, DateSource.TAKEN,
-            0, 0, h, w, 90, 0, 0, "InpaintTest", "Pictures/InpaintTest/")
+        return MediaItem(ContentUris.parseId(uri), MediaStore.VOLUME_EXTERNAL_PRIMARY, false, mime,
+            values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME), takenMs, DateSource.TAKEN,
+            0, 0, if (png) w else h, if (png) h else w, if (png) 0 else 90, 0, 0, "InpaintTest", "Pictures/InpaintTest/")
     }
 
     private fun bytes(uri: Uri) = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+
+    @Test
+    fun pngCopyKeepsDateAfterMediaStoreScanAndOriginalBytes() {
+        val item = fixture(png = true, takenMs = 1_750_000_000_123L)
+        val collection = MediaStore.Images.Media.getContentUri(item.volume)
+        val uri = ContentUris.withAppendedId(collection, item.id)
+        val original = bytes(uri)
+        val source = PhotoRenderer.loadPreview(context, uri, item.mimeType)
+        val id = runBlocking { PhotoExporter.export(context, item, source, PhotoEditState(), 1f) }
+        val copy = ContentUris.withAppendedId(collection, id).also { media += it }
+        val decoded = fullDecode(copy)
+        assertTrue(source.preview.sameAs(decoded))
+        context.contentResolver.query(copy, arrayOf(MediaStore.MediaColumns.DATE_TAKEN), null, null, null)!!.use {
+            assertTrue(it.moveToFirst())
+            assertEquals(item.sortTimeMs, it.getLong(0))
+        }
+        assertArrayEquals(original, bytes(uri))
+        source.preview.recycle()
+        decoded.recycle()
+    }
 
     @Test
     fun cancellationBeforePreparationDoesNotLoadModelOrChangeSource() {
