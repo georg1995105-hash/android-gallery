@@ -31,7 +31,10 @@ object ObjectRemover {
         patches: Map<String, Bitmap>,
         strokes: List<MaskStroke>,
         inpainter: LamaInpainter,
+        isCancelled: () -> Boolean = { false },
     ): Result {
+        fun checkCancellation() { if (isCancelled()) throw InpaintException("Отменено") }
+        checkCancellation()
         val started = System.nanoTime()
         val srcW = source.srcWidth
         val srcH = source.srcHeight
@@ -45,9 +48,11 @@ object ObjectRemover {
         )
         val region = NRect(px.left.toFloat() / srcW, px.top.toFloat() / srcH, px.right.toFloat() / srcW, px.bottom.toFloat() / srcH)
 
+        checkCancellation()
         val fragment = RegionReader.read(context, uri, px, srcW, srcH, LamaInpainter.SIZE)
         var input: Bitmap? = null
         try {
+            checkCancellation()
             // Предыдущие удаления должны быть видны модели, иначе старый объект «вернётся».
             val earlier = previous.filterIsInstance<Annotation.Inpaint>()
             if (earlier.isNotEmpty()) {
@@ -63,12 +68,14 @@ object ObjectRemover {
         } finally {
             if (input !== fragment) fragment.recycle()
         }
-        val mask = PhotoRenderer.modelMask(strokes, region, srcW, srcH, LamaInpainter.SIZE)
+        var mask: Bitmap? = null
         val patch = try {
-            inpainter.inpaint(input!!, mask)
+            checkCancellation()
+            mask = PhotoRenderer.modelMask(strokes, region, srcW, srcH, LamaInpainter.SIZE)
+            inpainter.inpaint(input!!, mask, isCancelled)
         } finally {
             input?.recycle()
-            mask.recycle()
+            mask?.recycle()
         }
         val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString())
         return Result(annotation, patch, inpainter.lastRunMs, (System.nanoTime() - started) / 1_000_000)

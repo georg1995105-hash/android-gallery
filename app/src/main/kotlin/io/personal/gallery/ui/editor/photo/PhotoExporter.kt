@@ -113,12 +113,12 @@ object PhotoExporter {
         } catch (e: OutOfMemoryError) {
             throw ExportException("Не хватило памяти для декодирования исходника")
         }
-        currentCoroutineContext().ensureActive()
 
         // 2. Правки на пикселях области (в том же буфере), затем геометрия.
         val regionLeft = cropRect.left / ds
         val regionTop = cropRect.top / ds
         val output = try {
+            currentCoroutineContext().ensureActive()
             val comp = PhotoRenderer.composite(
                 decoded, state.annotations, source.srcWidth, source.srcHeight,
                 regionLeft = regionLeft, regionTop = regionTop, scale = ds, inPlace = true, patches = patches,
@@ -129,12 +129,12 @@ object PhotoExporter {
         } finally {
             decoded.recycle()
         }
-        currentCoroutineContext().ensureActive()
 
         // 3. Кодирование во временный файл с проверкой свободного места.
         val tempDir = File(context.cacheDir, "export").apply { mkdirs() }
         val temp = File(tempDir, "edit_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")
         try {
+            currentCoroutineContext().ensureActive()
             val estimate = output.width.toLong() * output.height * (if (png) 4 else 1)
             ensureSpace(tempDir, estimate)
             FileOutputStream(temp).use { out ->
@@ -178,7 +178,9 @@ object PhotoExporter {
         return "${base}_edit_$stamp.${if (png) "png" else "jpg"}"
     }
 
-    private fun publish(context: Context, item: MediaItem, file: File, png: Boolean): Long {
+    private suspend fun publish(context: Context, item: MediaItem, file: File, png: Boolean): Long {
+        val operation = currentCoroutineContext()
+        operation.ensureActive()
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, copyName(item, png))
@@ -191,9 +193,22 @@ object PhotoExporter {
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val target: Uri = resolver.insert(collection, values) ?: throw ExportException("Android не создал файл для копии")
         try {
-            resolver.openOutputStream(target, "w")?.use { out -> file.inputStream().use { it.copyTo(out) } }
+            resolver.openOutputStream(target, "w")?.use { out ->
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        operation.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        out.write(buffer, 0, count)
+                    }
+                }
+            }
                 ?: throw ExportException("Нет доступа к записи копии")
-            resolver.update(target, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            operation.ensureActive()
+            if (resolver.update(target, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) != 1) {
+                throw ExportException("Android не опубликовал копию")
+            }
             return android.content.ContentUris.parseId(target)
         } catch (e: Exception) {
             // Незавершённая копия не должна остаться видимой.

@@ -3,6 +3,8 @@ name: Emulator tests
 # Эмулятор дорогой по минутам: запускается вручную перед выпуском этапа, а не на каждый пуш.
 on:
   workflow_dispatch:
+  push:
+    tags: ['eraser-check-*']
 
 concurrency:
   group: emulator-${{ github.ref }}
@@ -74,5 +76,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: emulator-${{ matrix.name }}-${{ github.run_number }}
-          path: app/build/reports/androidTests/
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
           retention-days: 14

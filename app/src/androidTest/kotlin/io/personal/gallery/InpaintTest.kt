@@ -4,24 +4,38 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Rect
+import android.content.ContentUris
+import android.content.ContentValues
 import android.net.Uri
+import android.provider.MediaStore
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
+import io.personal.gallery.core.edit.EditHistory
+import io.personal.gallery.core.DateSource
+import io.personal.gallery.core.MediaItem
+import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.data.inpaint.RegionReader
 import io.personal.gallery.ui.editor.photo.ObjectRemover
 import io.personal.gallery.ui.editor.photo.PhotoRenderer
+import io.personal.gallery.ui.editor.photo.PhotoExporter
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
@@ -32,6 +46,7 @@ import kotlin.math.abs
 class InpaintTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val files = mutableListOf<File>()
+    private val media = mutableListOf<Uri>()
 
     // Изображение после поворота: 1200×1600.
     private val w = 1200
@@ -53,6 +68,7 @@ class InpaintTest {
         val bmp = Bitmap.createBitmap(raw, rawW, rawH, Bitmap.Config.ARGB_8888)
         val file = File(context.cacheDir, "inpaint_test_${System.nanoTime()}.jpg").also { files += it }
         file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        bmp.recycle()
         ExifInterface(file.absolutePath).apply {
             setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
             saveAttributes()
@@ -71,6 +87,49 @@ class InpaintTest {
     @After
     fun cleanup() {
         files.forEach { it.delete() }
+        media.forEach { context.contentResolver.delete(it, null, null) }
+    }
+
+    private fun fixture(): MediaItem {
+        val jpeg = rotatedJpeg()
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "eraser_${System.nanoTime()}.jpg")
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/InpaintTest/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DATE_TAKEN, 1_750_000_000_000L)
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = requireNotNull(context.contentResolver.insert(collection, values)).also { media += it }
+        context.contentResolver.openOutputStream(uri)!!.use { out ->
+            context.contentResolver.openInputStream(jpeg)!!.use { it.copyTo(out) }
+        }
+        context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        return MediaItem(ContentUris.parseId(uri), MediaStore.VOLUME_EXTERNAL_PRIMARY, false, "image/jpeg",
+            values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME), 1_750_000_000_000L, DateSource.TAKEN,
+            0, 0, h, w, 90, 0, 0, "InpaintTest", "Pictures/InpaintTest/")
+    }
+
+    private fun bytes(uri: Uri) = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+
+    @Test
+    fun cancellationBeforePreparationDoesNotLoadModelOrChangeSource() {
+        val uri = rotatedJpeg()
+        val original = bytes(uri)
+        val source = PhotoRenderer.loadPreview(context, uri, "image/jpeg")
+        LamaInpainter(context).use { inpainter ->
+            try {
+                ObjectRemover.remove(context, uri, source, emptyList(), emptyMap(),
+                    listOf(MaskStroke(listOf(NPoint(.5f, .5f)), .03f, false)), inpainter) { true }
+                throw AssertionError("Отменённая операция вернула результат")
+            } catch (e: InpaintException) {
+                assertEquals("Отменено", e.message)
+            }
+            assertEquals(0L, inpainter.lastRunMs)
+            assertFalse(inpainter.isRunning)
+        }
+        assertArrayEquals(original, bytes(uri))
+        source.preview.recycle()
     }
 
     @Test
@@ -98,7 +157,9 @@ class InpaintTest {
     @Test
     fun removesObjectAndLeavesRestUntouched() {
         assertNull(LamaInpainter.unsupportedReason(context))
-        val uri = rotatedJpeg()
+        val item = fixture()
+        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(item.volume), item.id)
+        val original = bytes(uri)
         val source = PhotoRenderer.loadPreview(context, uri, "image/jpeg")
         assertEquals(w, source.srcWidth)
         assertEquals(h, source.srcHeight)
@@ -108,6 +169,31 @@ class InpaintTest {
             MaskStroke(listOf(NPoint(500f / w, y.toFloat() / h), NPoint(700f / w, y.toFloat() / h)), 0.03f, erase = false)
         }
         val result = LamaInpainter(context).use { inpainter ->
+            // Отмена настоящего нативного запуска, затем повтор на той же сессии.
+            val worker = Executors.newSingleThreadExecutor()
+            try {
+                val pending = worker.submit<ObjectRemover.Result> {
+                    ObjectRemover.remove(context, uri, source, emptyList(), emptyMap(), strokes, inpainter)
+                }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90)
+                while (!inpainter.isRunning && !pending.isDone && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue("Модель не начала запуск", inpainter.isRunning)
+                Thread.sleep(100)
+                inpainter.cancel()
+                try {
+                    pending.get(60, TimeUnit.SECONDS)
+                    throw AssertionError("Отмена не прервала модель")
+                } catch (e: ExecutionException) {
+                    assertTrue("${e.cause}", e.cause is InpaintException)
+                    assertEquals("Отменено", e.cause?.message)
+                }
+                assertFalse(inpainter.isRunning)
+                assertArrayEquals(original, bytes(uri))
+            } finally {
+                inpainter.cancel()
+                worker.shutdownNow()
+                assertTrue(worker.awaitTermination(60, TimeUnit.SECONDS))
+            }
             ObjectRemover.remove(context, uri, source, emptyList(), emptyMap(), strokes, inpainter)
         }
         Log.i("InpaintTest", "LaMa: model ${result.modelMs} ms, total ${result.totalMs} ms, region ${result.annotation.region}")
@@ -144,5 +230,33 @@ class InpaintTest {
             val d = channelDiff(full.getPixel(x, y), out.getPixel(x, y))
             assertTrue("Изменение вдали от маски ($x,$y): $d", d <= 2)
         }
+
+        // Undo/Redo используют готовую заплатку, не запускают модель и не меняют оригинал.
+        val history = EditHistory()
+        history.push(history.current.copy(annotations = listOf(result.annotation)))
+        val patches = mapOf(result.annotation.patchKey to result.patch)
+        history.undo()
+        val undone = PhotoRenderer.composite(full, history.current.annotations, w, h, scale = 1f, patches = patches)
+        assertTrue(full.sameAs(undone))
+        history.redo()
+        val redone = PhotoRenderer.composite(full, history.current.annotations, w, h, scale = 1f, patches = patches)
+        assertTrue(out.sameAs(redone))
+
+        val savedId = runBlocking { PhotoExporter.export(context, item, source, history.current, 1f, patches) }
+        assertTrue(savedId != item.id)
+        val savedUri = ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(item.volume), savedId).also { media += it }
+        val saved = fullDecode(savedUri)
+        assertEquals(w, saved.width)
+        assertEquals(h, saved.height)
+        assertTrue(channelDiff(saved.getPixel(600, 800), background(600, 800)) < 25)
+        context.contentResolver.query(savedUri, arrayOf(MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DATE_TAKEN), null, null, null)!!.use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+            assertEquals(item.relativePath, it.getString(1))
+            assertEquals(item.sortTimeMs, it.getLong(2))
+        }
+        assertArrayEquals("Байты оригинала изменены", original, bytes(uri))
+        listOf(source.preview, full, out, undone, redone, saved, result.patch).forEach { it.recycle() }
     }
 }

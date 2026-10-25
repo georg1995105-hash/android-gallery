@@ -99,6 +99,8 @@ import io.personal.gallery.ui.editor.EditorTopBar
 import io.personal.gallery.ui.editor.ToolTabs
 import io.personal.gallery.ui.theme.GalleryColors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -255,13 +257,18 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             return
         }
         removing = scope.launch {
+            var uncommitted: ObjectRemover.Result? = null
             try {
                 val before = controller.state
                 val result = withContext(Dispatchers.Default) {
-                    ObjectRemover.remove(context, uri, src, before.annotations, controller.patches, strokes, inpainter)
+                    val operation = currentCoroutineContext()
+                    ObjectRemover.remove(context, uri, src, before.annotations, controller.patches, strokes, inpainter) {
+                        !operation.isActive
+                    }.also { uncommitted = it }
                 }
                 controller.patches[result.annotation.patchKey] = result.patch
                 controller.commit(before.copy(annotations = before.annotations + result.annotation))
+                uncommitted = null
                 onDone()
                 val seconds = String.format(Locale.ROOT, "%.1f", result.totalMs / 1000f).replace('.', ',')
                 ops.message("Готово за $seconds с. Удерживайте «Сравнить», чтобы увидеть оригинал")
@@ -274,6 +281,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             } catch (e: OutOfMemoryError) {
                 ops.message("Недостаточно памяти для удаления объекта")
             } finally {
+                uncommitted?.patch?.recycle()
                 removing = null
             }
         }

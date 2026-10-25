@@ -114,7 +114,9 @@ class LamaInpainter(private val context: Context) : Closeable {
      * [image] — 512×512 (цвета берутся в sRGB), [hole] — ALPHA_8 512×512, альфа > 50% означает «удалить».
      * Возвращает новое изображение 512×512 в sRGB. Вызывать не из главного потока.
      */
-    fun inpaint(image: Bitmap, hole: Bitmap): Bitmap {
+    fun inpaint(image: Bitmap, hole: Bitmap, isCancelled: () -> Boolean = { false }): Bitmap {
+        if (closed || isCancelled()) throw InpaintException("Отменено")
+        cancelRequested = false
         require(image.width == SIZE && image.height == SIZE && hole.width == SIZE && hole.height == SIZE)
         require(hole.config == Bitmap.Config.ALPHA_8 && hole.rowBytes == SIZE)
         val plane = SIZE * SIZE
@@ -132,9 +134,8 @@ class LamaInpainter(private val context: Context) : Closeable {
             msk.put(i, if ((alpha.get(i).toInt() and 0xFF) > 127) 1f else 0f)
         }
 
-        cancelRequested = false
         return synchronized(workLock) {
-            if (closed) throw InpaintException("Редактор закрыт")
+            if (closed || cancelRequested || isCancelled()) throw InpaintException("Отменено")
             if (session == null && availableMb() < MIN_AVAILABLE_MB) {
                 throw InpaintException(
                     "Недостаточно свободной памяти (${availableMb()} МБ, нужно не меньше $MIN_AVAILABLE_MB МБ). " +
@@ -143,15 +144,18 @@ class LamaInpainter(private val context: Context) : Closeable {
             }
             val s = ensureSession()
             // Отмена во время загрузки модели: запуск не начинается.
-            if (cancelRequested) throw InpaintException("Отменено")
+            if (closed || cancelRequested || isCancelled()) throw InpaintException("Отменено")
             if (availableMb() < MIN_AVAILABLE_MB / 2) {
                 throw InpaintException("Недостаточно свободной памяти (${availableMb()} МБ). Закройте другие приложения и повторите")
             }
             val environment = env!!
             val runOptions = OrtSession.RunOptions()
-            synchronized(lock) { running = runOptions }
             try {
-                if (closed) throw InpaintException("Редактор закрыт")
+                // Публикация RunOptions и проверка отмены атомарны относительно cancel().
+                synchronized(lock) {
+                    if (closed || cancelRequested || isCancelled()) throw InpaintException("Отменено")
+                    running = runOptions
+                }
                 val names = s.inputNames.toList()
                 val maskName = names.firstOrNull { it.contains("mask", ignoreCase = true) } ?: names.last()
                 val imageName = names.first { it != maskName }
@@ -165,6 +169,7 @@ class LamaInpainter(private val context: Context) : Closeable {
                         }
                     }
                 }
+                if (cancelRequested || isCancelled()) throw InpaintException("Отменено")
                 toBitmap(output)
             } catch (e: OrtException) {
                 throw describe(e, "обработать фото")
@@ -194,6 +199,9 @@ class LamaInpainter(private val context: Context) : Closeable {
         }
         return Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888)
     }
+
+    /** Используется диагностикой и инструментальной проверкой отмены нативного запуска. */
+    val isRunning: Boolean get() = synchronized(lock) { running != null }
 
     /** Прерывает текущий запуск модели (если он идёт). */
     fun cancel() {
