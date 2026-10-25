@@ -114,6 +114,8 @@ data class PhotoEditState(
     val annotations: List<Annotation> = emptyList(),
     /** Масштаб результата (≤ 1). 1 — полное разрешение кадра. */
     val outputScale: Float = 1f,
+    /** Черновик маски: часть Undo/Redo, но не пикселей экспортируемой фотографии. */
+    val maskStrokes: List<MaskStroke> = emptyList(),
 ) {
     val isUnchanged: Boolean get() = crop.isIdentity && annotations.isEmpty() && outputScale == 1f
 }

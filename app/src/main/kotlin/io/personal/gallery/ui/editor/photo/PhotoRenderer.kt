@@ -370,6 +370,10 @@ object PhotoRenderer {
         val ps = source.previewScale
         val comp = composite ?: composite(source.preview, state.annotations, source.srcWidth, source.srcHeight, scale = ps, patches = patches)
         val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
-        return transform(comp, geometry, 0f, 0f, ps, withAlpha = false)
+        return try {
+            transform(comp, geometry, 0f, 0f, ps, withAlpha = false)
+        } finally {
+            if (composite == null) comp.recycle()
+        }
     }
 }

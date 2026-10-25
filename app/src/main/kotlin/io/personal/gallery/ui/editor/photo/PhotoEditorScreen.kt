@@ -5,6 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -68,7 +73,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -87,6 +96,7 @@ import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.PhotoEditState
+import io.personal.gallery.core.edit.PhotoViewport
 import io.personal.gallery.core.edit.RedactMode
 import io.personal.gallery.core.edit.StrokeKind
 import io.personal.gallery.data.inpaint.InpaintException
@@ -113,6 +123,16 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+internal val PhotoEditorStateKey = SemanticsPropertyKey<PhotoEditState>("PhotoEditorState")
+internal var SemanticsPropertyReceiver.photoEditorState by PhotoEditorStateKey
+internal val PhotoViewportKey = SemanticsPropertyKey<PhotoViewport>("PhotoViewport")
+internal var SemanticsPropertyReceiver.photoViewport by PhotoViewportKey
+internal val PhotoRenderedStateKey = SemanticsPropertyKey<PhotoEditState>("PhotoRenderedState")
+internal var SemanticsPropertyReceiver.photoRenderedState by PhotoRenderedStateKey
+
+private data class PreviewRequest(val annotations: List<Annotation>, val crop: CropState)
+private data class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap)
 
 private enum class Tool(val label: String) { CROP("Обрезка"), DRAW("Наброски"), REDACT("Замазать"), TEXT("Текст"), REMOVE("Убрать") }
 
@@ -166,18 +186,23 @@ private class ViewMapping(
     val offset: Offset,
     val srcW: Int,
     val srcH: Int,
+    val viewport: PhotoViewport = PhotoViewport(),
+    val viewWidth: Float = 0f,
+    val viewHeight: Float = 0f,
 ) {
     private val inverse = geometry.transform.inverse()
     private val k get() = fit * previewScale
 
     fun screenToNorm(p: Offset): NPoint {
-        val (sx, sy) = inverse.map((p.x - offset.x) / k, (p.y - offset.y) / k)
+        val base = viewport.toBase(NPoint(p.x, p.y), viewWidth, viewHeight)
+        val (sx, sy) = inverse.map((base.x - offset.x) / k, (base.y - offset.y) / k)
         return NPoint(sx / srcW, sy / srcH)
     }
 
     fun normToScreen(n: NPoint): Offset {
         val (ox, oy) = geometry.transform.map(n.x * srcW, n.y * srcH)
-        return Offset(offset.x + ox * k, offset.y + oy * k)
+        val p = viewport.toView(NPoint(offset.x + ox * k, offset.y + oy * k), viewWidth, viewHeight)
+        return Offset(p.x, p.y)
     }
 
     /** Экран → нормализованные координаты рамки результата (для кадрирования). */
@@ -188,7 +213,7 @@ private class ViewMapping(
         Offset(offset.x + x * geometry.outWidth * k, offset.y + y * geometry.outHeight * k)
 
     /** Экранных пикселей на пиксель исходника (с учётом масштаба выравнивания — приблизительно). */
-    val screenPerSource: Float get() = k * hypot(geometry.transform.a, geometry.transform.d)
+    val screenPerSource: Float get() = viewport.zoom * k * hypot(geometry.transform.a, geometry.transform.d)
 }
 
 /**
@@ -208,11 +233,12 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             runCatching { PhotoRenderer.loadPreview(context, uri, item.mimeType) }
         }
     }
-    val controller = remember { EditorController() }
+    val controller = remember(item.id) { EditorController() }
     var tool by remember { mutableStateOf(Tool.CROP) }
     var confirmExit by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<Job?>(null) }
     var reducedPlan by remember { mutableStateOf<ExportPlan?>(null) }
+    var reducedState by remember { mutableStateOf<PhotoEditState?>(null) }
     var removing by remember { mutableStateOf<Job?>(null) }
     val inpainter = remember { LamaInpainter(context.applicationContext) }
     DisposableEffect(inpainter) { onDispose { inpainter.close() } }
@@ -225,12 +251,12 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
 
     val source = loaded?.getOrNull()
 
-    fun startExport(scale: Float) {
+    fun startExport(scale: Float, exportState: PhotoEditState = controller.state) {
         val src = source ?: return
         saving = scope.launch {
             try {
                 val id = withContext(Dispatchers.Default) {
-                    PhotoExporter.export(context, item, src, controller.state, scale, controller.patches)
+                    PhotoExporter.export(context, item, src, exportState, scale, controller.patches)
                 }
                 ops.message("Копия сохранена")
                 saving = null
@@ -249,7 +275,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     }
 
     /** Умный ластик: запуск модели по маске; по успеху — одна запись в истории отмены. */
-    fun removeObject(strokes: List<MaskStroke>, onDone: () -> Unit) {
+    fun removeObject(strokes: List<MaskStroke>) {
         val src = source ?: return
         if (removing != null) return
         LamaInpainter.unsupportedReason(context)?.let {
@@ -267,9 +293,8 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     }.also { uncommitted = it }
                 }
                 controller.patches[result.annotation.patchKey] = result.patch
-                controller.commit(before.copy(annotations = before.annotations + result.annotation))
+                controller.commit(before.copy(annotations = before.annotations + result.annotation, maskStrokes = emptyList()))
                 uncommitted = null
-                onDone()
                 val seconds = String.format(Locale.ROOT, "%.1f", result.totalMs / 1000f).replace('.', ',')
                 ops.message("Готово за $seconds с. Удерживайте «Сравнить», чтобы увидеть оригинал")
             } catch (e: CancellationException) {
@@ -293,19 +318,25 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             ops.message("Нет изменений")
             return
         }
+        val exportState = controller.state
         scope.launch {
-            val plan = withContext(Dispatchers.Default) { PhotoExporter.plan(context, src, controller.state) }
-            if (plan.reduced) reducedPlan = plan else startExport(1f)
+            val plan = withContext(Dispatchers.Default) { PhotoExporter.plan(context, src, exportState) }
+            if (plan.reduced) {
+                reducedState = exportState
+                reducedPlan = plan
+            } else startExport(1f, exportState)
         }
     }
 
-    Column(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("photo_editor")) {
+    Column(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("photo_editor").semantics { photoEditorState = controller.state }) {
         var comparing by remember { mutableStateOf(false) }
         EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null && removing == null) {
-            IconButton(onClick = controller::undo, enabled = controller.canUndo) {
+            IconButton(onClick = controller::undo, enabled = controller.canUndo && saving == null && removing == null,
+                modifier = Modifier.testTag("editor_undo")) {
                 Icon(Icons.AutoMirrored.Outlined.Undo, "Отменить", tint = if (controller.canUndo) GalleryColors.PrimaryText else GalleryColors.MutedText)
             }
-            IconButton(onClick = controller::redo, enabled = controller.canRedo) {
+            IconButton(onClick = controller::redo, enabled = controller.canRedo && saving == null && removing == null,
+                modifier = Modifier.testTag("editor_redo")) {
                 Icon(Icons.AutoMirrored.Outlined.Redo, "Повторить", tint = if (controller.canRedo) GalleryColors.PrimaryText else GalleryColors.MutedText)
             }
             Box(
@@ -431,7 +462,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     reducedPlan = null
-                    startExport(plan.memoryScale)
+                    startExport(plan.memoryScale, reducedState ?: controller.state)
                 }) { Text("Сохранить уменьшенную") }
             },
             dismissButton = { TextButton(onClick = { reducedPlan = null }) { Text("Отмена") } },
@@ -461,7 +492,7 @@ private fun EditorBody(
     controller: EditorController,
     tool: Tool,
     comparing: Boolean,
-    onRemove: (List<MaskStroke>, onDone: () -> Unit) -> Unit,
+    onRemove: (List<MaskStroke>) -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -471,22 +502,17 @@ private fun EditorBody(
     val crop = draftCrop ?: state.crop
     val displayCrop = if (tool == Tool.CROP) crop.copy(crop = NRect.FULL) else crop
 
-    // Слой правок пересчитывается только при их изменении; геометрия — отдельно.
-    val composite by produceState<Bitmap?>(null, source, state.annotations) {
+    // Один запрос → один готовый кадр. Старый bitmap никогда не выдаётся за новое состояние истории.
+    val request = remember(source, state.annotations, displayCrop) { PreviewRequest(state.annotations, displayCrop) }
+    val rendered by produceState<PhotoPreview?>(null, source, request) {
         value = withContext(Dispatchers.Default) {
-            PhotoRenderer.composite(
-                source.preview, state.annotations, source.srcWidth, source.srcHeight,
-                scale = source.previewScale, patches = controller.patches,
-            )
+            PhotoPreview(request, PhotoRenderer.renderPreview(source,
+                PhotoEditState(crop = request.crop, annotations = request.annotations), patches = controller.patches))
         }
     }
-    val rendered by produceState<Pair<CropState, Bitmap>?>(null, composite, displayCrop) {
-        val comp = composite ?: return@produceState
-        val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, displayCrop)
-        value = displayCrop to withContext(Dispatchers.Default) {
-            PhotoRenderer.transform(comp, geometry, 0f, 0f, source.previewScale, withAlpha = false)
-        }
-    }
+    LaunchedEffect(state.crop) { draftCrop = null }
+    var viewport by remember(source, state.crop) { mutableStateOf(PhotoViewport()) }
+    val activeViewport = if (tool == Tool.REMOVE) viewport else PhotoViewport()
 
     var drawMode by remember { mutableStateOf(DrawMode.FREE) }
     var drawColor by remember { mutableIntStateOf(0xFFE53935.toInt()) }
@@ -498,34 +524,44 @@ private fun EditorBody(
     var editText by remember { mutableStateOf<Pair<Int?, String>?>(null) }
     var showResize by remember { mutableStateOf(false) }
     // Черновик маски умного ластика (до нажатия «Удалить»).
-    val maskStrokes = remember { mutableStateListOf<MaskStroke>() }
+    val maskStrokes = state.maskStrokes
     var maskErase by remember { mutableStateOf(false) }
     var maskWidth by remember { mutableFloatStateOf(0.03f) }
 
     Column(modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp).clipToBounds()
+            .testTag("editor_viewport").semantics { photoViewport = activeViewport }, contentAlignment = Alignment.Center) {
             val density = LocalDensity.current
             val boxW = with(density) { maxWidth.toPx() }
             val boxH = with(density) { maxHeight.toPx() }
-            val shown = if (comparing) null else rendered
-            val bitmap = if (comparing) source.preview else shown?.second
+            val shown = if (comparing) null else rendered?.takeIf { it.request == request }
+            val bitmap = if (comparing) source.preview else shown?.bitmap
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = if (comparing) "Оригинал" else "Результат правки",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("editor_preview").semantics {
+                        photoRenderedState = if (comparing) PhotoEditState() else
+                            PhotoEditState(crop = request.crop, annotations = request.annotations)
+                    }.graphicsLayer {
+                        scaleX = activeViewport.zoom
+                        scaleY = activeViewport.zoom
+                        translationX = activeViewport.panX
+                        translationY = activeViewport.panY
+                    },
                 )
             } else {
                 CircularProgressIndicator(color = GalleryColors.Accent)
             }
-            val shownCrop = shown?.first
+            val shownCrop = shown?.request?.crop
             if (!comparing && bitmap != null && shownCrop != null) {
                 val geometry = remember(shownCrop, source) { EditGeometry.of(source.srcWidth, source.srcHeight, shownCrop) }
                 val fit = min(boxW / bitmap.width, boxH / bitmap.height)
                 val offset = Offset((boxW - bitmap.width * fit) / 2, (boxH - bitmap.height * fit) / 2)
-                val mapping = remember(geometry, fit, offset, source) {
-                    ViewMapping(geometry, source.previewScale, fit, offset, source.srcWidth, source.srcHeight)
+                val mapping = remember(geometry, fit, offset, source, activeViewport, boxW, boxH) {
+                    ViewMapping(geometry, source.previewScale, fit, offset, source.srcWidth, source.srcHeight,
+                        activeViewport, boxW, boxH)
                 }
                 ToolOverlay(
                     tool = tool,
@@ -545,6 +581,10 @@ private fun EditorBody(
                     maskStrokes = maskStrokes,
                     maskErase = maskErase,
                     maskWidth = maskWidth,
+                    onViewTransform = { centroid, pan, zoom ->
+                        viewport = viewport.transform(NPoint(centroid.x, centroid.y), NPoint(pan.x, pan.y), zoom,
+                            boxW, boxH, bitmap.width * fit, bitmap.height * fit)
+                    },
                 )
             }
         }
@@ -610,9 +650,9 @@ private fun EditorBody(
                     width = maskWidth,
                     onWidth = { maskWidth = it },
                     hasMask = maskStrokes.any { !it.erase },
-                    onRemove = { onRemove(maskStrokes.toList()) { maskStrokes.clear() } },
-                    onUndoStroke = { if (maskStrokes.isNotEmpty()) maskStrokes.removeAt(maskStrokes.lastIndex) },
-                    onClear = { maskStrokes.clear() },
+                    onRemove = { onRemove(maskStrokes) },
+                    onUndoStroke = controller::undo,
+                    onClear = { controller.commit(controller.state.copy(maskStrokes = emptyList())) },
                 )
                 Tool.TEXT -> TextPanel(
                     texts = state.annotations,
@@ -694,9 +734,10 @@ private fun ToolOverlay(
     fillColor: Int,
     selectedText: Int?,
     onSelectText: (Int?) -> Unit,
-    maskStrokes: MutableList<MaskStroke>,
+    maskStrokes: List<MaskStroke>,
     maskErase: Boolean,
     maskWidth: Float,
+    onViewTransform: (Offset, Offset, Float) -> Unit,
 ) {
     val livePoints = remember { mutableStateListOf<NPoint>() }
     var liveRect by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
@@ -706,6 +747,8 @@ private fun ToolOverlay(
     // Актуальные значения для обработчиков жестов без перезапуска жеста при каждом изменении.
     val currentCrop by rememberUpdatedState(crop)
     val currentSelectedText by rememberUpdatedState(selectedText)
+    val currentMapping by rememberUpdatedState(mapping)
+    val currentViewTransform by rememberUpdatedState(onViewTransform)
 
     val gestureModifier = when (tool) {
         Tool.DRAW -> Modifier.pointerInput(mapping, drawMode, drawColor, drawWidth, state) {
@@ -763,23 +806,45 @@ private fun ToolOverlay(
                 onDrag = { change, _ -> liveRect = liveRect?.let { it.first to change.position } },
             )
         }
-        Tool.REMOVE -> Modifier.pointerInput(mapping, maskErase, maskWidth) {
-            fun finish() {
-                if (livePoints.isNotEmpty()) maskStrokes += MaskStroke(livePoints.toList(), maskWidth, maskErase)
+        Tool.REMOVE -> Modifier.pointerInput(source, maskErase, maskWidth, state) {
+            // Один детектор владеет жестом целиком: второй палец отменяет черновой мазок.
+            // После мультитача рисование возобновляется только после отпускания всех пальцев.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                var multiTouch = false
+                val first = currentMapping.screenToNorm(down.position)
+                val startedOnImage = first.x in 0f..1f && first.y in 0f..1f
                 livePoints.clear()
-            }
-            detectDragGestures(
-                onDragStart = { p ->
+                if (startedOnImage) livePoints += first
+                try {
+                    do {
+                        val event = awaitPointerEvent()
+                        if (event.changes.count { it.pressed || it.previousPressed } >= 2) {
+                            multiTouch = true
+                            livePoints.clear()
+                        }
+                        if (multiTouch) {
+                            if (event.changes.count { it.pressed && it.previousPressed } >= 2) {
+                                currentViewTransform(event.calculateCentroid(useCurrent = false), event.calculatePan(), event.calculateZoom())
+                            }
+                        } else if (startedOnImage) {
+                            event.changes.firstOrNull { it.id == down.id }?.let {
+                                val p = currentMapping.screenToNorm(it.position)
+                                val point = NPoint(p.x.coerceIn(0f, 1f), p.y.coerceIn(0f, 1f))
+                                if (livePoints.lastOrNull() != point) livePoints += point
+                            }
+                        }
+                        event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                    if (!multiTouch && livePoints.isNotEmpty()) {
+                        val stroke = MaskStroke(livePoints.toList(), maskWidth, maskErase)
+                        controller.commit(controller.state.copy(maskStrokes = controller.state.maskStrokes + stroke))
+                    }
+                } finally {
                     livePoints.clear()
-                    livePoints += mapping.screenToNorm(p)
-                },
-                onDragEnd = ::finish,
-                onDragCancel = ::finish,
-                onDrag = { change, _ -> livePoints += mapping.screenToNorm(change.position) },
-            )
-        }.pointerInput(mapping, maskErase, maskWidth) {
-            // Касание без движения — круглое пятно кисти.
-            detectTapGestures { p -> maskStrokes += MaskStroke(listOf(mapping.screenToNorm(p)), maskWidth, maskErase) }
+                }
+            }
         }
         Tool.TEXT -> Modifier
             .pointerInput(mapping, state) {
@@ -790,7 +855,8 @@ private fun ToolOverlay(
                 var center = NPoint(0f, 0f)
                 detectDragGestures(
                     onDragStart = { p ->
-                        moving = hitText(state.annotations, p, mapping, source, maxSide) ?: currentSelectedText
+                        moving = hitText(state.annotations, p, mapping, source, maxSide)
+                            ?: currentSelectedText?.takeIf { state.annotations.getOrNull(it) is Annotation.Text }
                         moving?.let { idx ->
                             onSelectText(idx)
                             center = (state.annotations[idx] as Annotation.Text).center
@@ -1122,10 +1188,10 @@ private fun RemovePanel(
             modifier = Modifier.testTag("remove_apply"),
         ) { Text("Удалить") }
         OutlinedButton(onClick = onUndoStroke) { Text("Шаг назад") }
-        OutlinedButton(onClick = onClear) { Text("Очистить") }
+        OutlinedButton(onClick = onClear, modifier = Modifier.testTag("remove_clear")) { Text("Очистить") }
     }
     Hint(
-        "Закрасьте объект целиком, вместе с тенью, и нажмите «Удалить». Обработка идёт на устройстве и занимает " +
+        "Один палец — маска, два — масштаб и перемещение. Закрасьте объект вместе с тенью и нажмите «Удалить». Обработка идёт на устройстве и занимает " +
             "несколько секунд. Результат можно отменить или сравнить с оригиналом; оригинал не меняется.",
     )
 }
