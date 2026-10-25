@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Тег тестового выпуска (например v0.4.0). Пусто — только сборка.'
+        required: false
+        default: ''
 
 # Новый пуш в ту же ветку отменяет устаревшую сборку — без «шторма» сборок.
 concurrency:
@@ -19,6 +24,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -62,16 +69,18 @@ jobs:
           retention-days: 7
 
       - name: Name APK for release
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: cp app/build/outputs/apk/release/app-release.apk "gallery-${GITHUB_REF_NAME}-test.apk"
+        if: env.RELEASE_TAG != ''
+        run: cp app/build/outputs/apk/release/app-release.apk "gallery-${RELEASE_TAG}-test.apk"
 
       - name: Publish test APK release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           prerelease: true
-          name: "Галерея ${{ github.ref_name }} (тестовая сборка)"
+          name: "Галерея ${{ env.RELEASE_TAG }} (тестовая сборка)"
           body: |
             Тестовая сборка с тестовой подписью. Проверено: unit-тесты, сборка, эмулятор телефона и планшета (API 35).
             На реальных устройствах не проверялось. Подробности — PROJECT_STATUS.md и CHANGELOG.md.
-          files: gallery-${{ github.ref_name }}-test.apk
+          files: gallery-${{ env.RELEASE_TAG }}-test.apk
