@@ -20,6 +20,7 @@ android {
         targetSdk = 36
         versionCode = ciRunNumber
         versionName = "0.1.$ciRunNumber"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -90,4 +91,11 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.media3.transformer)
     implementation(libs.media3.effect)
+
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

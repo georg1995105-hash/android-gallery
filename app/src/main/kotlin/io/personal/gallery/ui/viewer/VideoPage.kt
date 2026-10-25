@@ -84,6 +84,8 @@ fun VideoPage(
     onInteraction: () -> Unit,
     onHoldControls: (Boolean) -> Unit,
     onPlayer: (Player?) -> Unit,
+    startPositionMs: Long = 0L,
+    onSavePosition: (Long) -> Unit = {},
 ) {
     val uri = remember(item.id) { MediaStoreSource.uriOf(item) }
     if (!isCurrent) {
@@ -111,12 +113,13 @@ fun VideoPage(
             .setSeekForwardIncrementMs(10_000)
             .build()
             .apply {
-                setMediaItem(ExoMediaItem.fromUri(uri))
+                setMediaItem(ExoMediaItem.fromUri(uri), startPositionMs)
                 playWhenReady = true
                 prepare()
             }
     }
     val currentOnPlayer by rememberUpdatedState(onPlayer)
+    val currentOnSavePosition by rememberUpdatedState(onSavePosition)
     val initialRatio = if (item.displayWidth > 0 && item.displayHeight > 0) {
         item.displayWidth.toFloat() / item.displayHeight
     } else 16f / 9f
@@ -166,6 +169,9 @@ fun VideoPage(
         onDispose {
             player.removeListener(listener)
             currentOnPlayer(null)
+            // Позиция запоминается на время просмотра: при возврате к ролику воспроизведение продолжится с неё.
+            val ended = player.playbackState == Player.STATE_ENDED
+            currentOnSavePosition(if (ended) 0L else player.currentPosition)
             player.release()
         }
     }

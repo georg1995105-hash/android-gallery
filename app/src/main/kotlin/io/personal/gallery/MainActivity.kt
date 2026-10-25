@@ -2,6 +2,7 @@ package io.personal.gallery
 
 import android.content.Intent
 import android.graphics.Color
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -33,6 +34,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // Кнопки громкости управляют звуком медиа, а не звонком.
+        volumeControlStream = AudioManager.STREAM_MUSIC
         updateAccess()
         // Автоматически спрашиваем только при самом первом запуске; дальше — по кнопке, без навязчивых циклов.
         if (Permissions.current(this) == MediaAccess.NONE && !container.settings.permissionAskedOnce) {

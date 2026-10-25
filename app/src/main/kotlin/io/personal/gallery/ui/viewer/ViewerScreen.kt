@@ -129,6 +129,7 @@ fun ViewerScreen(
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
     var player by remember { mutableStateOf<Player?>(null) }
     var showTracks by remember { mutableStateOf(false) }
+    val videoPositions = remember { HashMap<Long, Long>() }
     val hold = holdChrome || infoFor != null || confirmDelete != null || showTracks
 
     LaunchedEffect(chromeVisible, interactions, hold) {
@@ -165,6 +166,8 @@ fun ViewerScreen(
                     onInteraction = ::touch,
                     onHoldControls = { holdChrome = it },
                     onPlayer = { player = it },
+                    startPositionMs = videoPositions[item.id] ?: 0L,
+                    onSavePosition = { videoPositions[item.id] = it },
                 )
             } else {
                 PhotoPage(item = item, onTap = {

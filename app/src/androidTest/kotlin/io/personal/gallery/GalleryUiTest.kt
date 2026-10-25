@@ -1,0 +1,174 @@
+package io.personal.gallery
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Smoke-тесты на эмуляторе с синтетическими картинками (личные файлы не используются).
+ * Фикстуры создаются приложением в Pictures/GalleryUiTest и удаляются после тестов.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class GalleryUiTest {
+    @get:Rule(order = 0)
+    val permissions: GrantPermissionRule = if (Build.VERSION.SDK_INT >= 33) {
+        GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+    } else {
+        GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    @get:Rule(order = 1)
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    private fun waitForGrid() {
+        compose.waitUntil(20_000) {
+            compose.onAllNodes(hasTestTag("media_grid")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitUntil(20_000) {
+            compose.onAllNodes(hasTestTag("media_${fixtureIds.first()}")).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodes(hasTestTag("media_${fixtureIds.last()}")).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun back() {
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    private fun selectionCount(): Int {
+        val node = compose.onNodeWithTag("selection_count").fetchSemanticsNode()
+        val text = node.config[SemanticsProperties.Text].joinToString("") { it.text }
+        return text.removePrefix("Выбрано: ").trim().toInt()
+    }
+
+    @Test
+    fun mainScreenHasFourTabsAndNoSearch() {
+        waitForGrid()
+        compose.onNodeWithText("Галерея").assertExists()
+        listOf("photos", "folders", "favorites", "trash").forEach { compose.onNodeWithTag("tab_$it").assertExists() }
+        assertEquals(0, compose.onAllNodesWithTag("search").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun longPressDragWithAutoScrollSelectsMany() {
+        waitForGrid()
+        compose.mainClock.autoAdvance = false
+        val grid = compose.onNodeWithTag("media_grid")
+        // Удержание на ячейке в верхней части сетки.
+        grid.performTouchInput { down(Offset(width * 0.17f, height * 0.12f)) }
+        compose.mainClock.advanceTimeBy(1_000)
+        grid.performTouchInput { moveTo(Offset(width * 0.8f, height * 0.4f)) }
+        compose.mainClock.advanceTimeBy(300)
+        // Палец у нижнего края — сетка прокручивается сама, выделение продолжается.
+        grid.performTouchInput { moveTo(Offset(width * 0.5f, height - 4f)) }
+        repeat(30) { compose.mainClock.advanceTimeBy(100) }
+        grid.performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+
+        val count = selectionCount()
+        assertTrue("Ожидалось выделение с автопрокруткой, выбрано: $count", count >= 40)
+
+        // Выбор сохраняется после отпускания; Back выходит из режима выбора и ничего не удаляет.
+        back()
+        assertEquals(0, compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().size)
+        assertEquals(FIXTURES, countFixtures())
+    }
+
+    @Test
+    fun tapOpensViewerAndBackReturns() {
+        waitForGrid()
+        compose.onNodeWithTag("media_grid").performTouchInput { click(Offset(width * 0.17f, height * 0.12f)) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
+        back()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun foldersShowsTestFolder() {
+        waitForGrid()
+        compose.onNodeWithTag("tab_folders").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("folder_GalleryUiTest").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("folder_GalleryUiTest").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_grid").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("tab_photos").performClick()
+    }
+
+    companion object {
+        private const val FIXTURES = 300
+        private const val FOLDER = "Pictures/GalleryUiTest/"
+        private val fixtureIds = mutableListOf<Long>()
+
+        private val resolver get() = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+
+        @JvmStatic
+        @BeforeClass
+        fun createFixtures() {
+            cleanup()
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            val base = System.currentTimeMillis() - 60_000L
+            for (i in 0 until FIXTURES) {
+                bitmap.eraseColor(Color.HSVToColor(floatArrayOf((i * 37 % 360).toFloat(), 0.6f, 0.9f)))
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, "ui_test_$i.png")
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
+                    put(MediaStore.MediaColumns.DATE_TAKEN, base - i * 1000L)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri: Uri = resolver.insert(collection, values) ?: continue
+                resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                fixtureIds += ContentUris.parseId(uri)
+            }
+            bitmap.recycle()
+        }
+
+        fun countFixtures(): Int =
+            resolver.query(
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(FOLDER),
+                null,
+            )?.use { it.count } ?: 0
+
+        @JvmStatic
+        @AfterClass
+        fun cleanup() {
+            resolver.delete(
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(FOLDER),
+            )
+            fixtureIds.clear()
+        }
+    }
+}

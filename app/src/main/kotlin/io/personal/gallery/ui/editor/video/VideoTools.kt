@@ -21,13 +21,13 @@ import android.provider.MediaStore
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
@@ -431,7 +431,10 @@ object VideoTools {
 
                         override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                             progressJob.cancel()
-                            val hdr = exportException.errorCode == ExportException.ERROR_CODE_HDR_ENCODING_UNSUPPORTED
+                            // Отдельного кода «HDR не поддерживается» нет: для HDR-исходника без тональной компрессии
+                            // неподдерживаемый формат кодирования означает, что кодер не умеет HDR.
+                            val hdr = info.isHdr && !toneMapToSdr &&
+                                exportException.errorCode == ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED
                             val message = if (hdr) {
                                 "Устройство не умеет кодировать HDR-видео в этом режиме"
                             } else {
