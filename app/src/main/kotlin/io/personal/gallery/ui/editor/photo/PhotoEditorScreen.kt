@@ -23,7 +23,7 @@ import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.outlined.RotateRight
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -855,7 +855,7 @@ private fun CropPanel(
     ChipRow(AspectPreset.entries, aspect, { it.label }, onAspect)
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onRotate, modifier = Modifier.testTag("crop_rotate")) {
-            Icon(Icons.Outlined.RotateRight, "Повернуть на 90°", tint = GalleryColors.PrimaryText)
+            Icon(Icons.AutoMirrored.Outlined.RotateRight, "Повернуть на 90°", tint = GalleryColors.PrimaryText)
         }
         Column(Modifier.weight(1f)) {
             Text(

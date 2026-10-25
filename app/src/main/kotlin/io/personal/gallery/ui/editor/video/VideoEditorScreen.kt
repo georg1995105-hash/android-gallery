@@ -31,7 +31,7 @@ import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.RotateRight
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -301,7 +301,7 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                             ChipRow(VideoAspect.entries, e.aspect, { it.label }) { edit = e.copy(aspect = it) }
                             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { edit = e.copy(quarterTurns = (e.quarterTurns + 1) % 4) }) {
-                                    Icon(Icons.Outlined.RotateRight, "Повернуть на 90°", tint = GalleryColors.PrimaryText)
+                                    Icon(Icons.AutoMirrored.Outlined.RotateRight, "Повернуть на 90°", tint = GalleryColors.PrimaryText)
                                 }
                                 Text(
                                     "Кадрирование меняет геометрию кадра (например 16:9 → 9:16). Это не обрезка по времени. Требуется перекодирование.",
