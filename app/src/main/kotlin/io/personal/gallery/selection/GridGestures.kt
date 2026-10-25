@@ -2,7 +2,6 @@ package io.personal.gallery.selection
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -110,7 +109,9 @@ private suspend fun AwaitPointerEventScope.trackDragSelect(
             lastFrame = now
             val speed = tracker.speed
             if (speed != 0f && dt > 0f) {
-                val consumed = state.scrollBy(speed * dt)
+                // dispatchRawDelta не ждёт блокировку прокрутки: автопрокрутка не отменяется,
+                // даже если внутренний обработчик сетки успел занять её на старте касания.
+                val consumed = state.dispatchRawDelta(speed * dt)
                 if (consumed != 0f) state.mediaIdAt(state.clampToViewport(tracker.position))?.let(callbacks::onDragOver)
             }
         }

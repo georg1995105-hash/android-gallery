@@ -103,6 +103,8 @@ class GalleryUiTest {
             compose.mainClock.advanceTimeBy(100)
         }
         log.append("; после автопрокрутки=").append(selectionCountOrNull())
+        val firstStillShown = compose.onAllNodes(hasTestTag("media_${fixtureIds.first()}")).fetchSemanticsNodes().isNotEmpty()
+        log.append("; первая ячейка видна=").append(firstStillShown)
         grid.performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
