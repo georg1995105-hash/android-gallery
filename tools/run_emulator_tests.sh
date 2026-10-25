@@ -8,7 +8,7 @@ case "${GITHUB_REF_NAME:-}" in
     args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.LocalDataBackupTest') ;;
 esac
 status=0
-./gradlew --no-daemon :app:connectedDebugAndroidTest "${args[@]}" || status=$?
+./gradlew --no-daemon -PgallerySigning=test :app:connectedDebugAndroidTest "${args[@]}" || status=$?
 if [ "$status" -ne 0 ]; then
   python3 - <<'PY'
 from pathlib import Path

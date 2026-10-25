@@ -49,7 +49,7 @@ jobs:
         run: python3 -m unittest discover -s tools/signing -p 'test_*.py'
 
       - name: Unit tests (core) and release APK (test signing)
-        run: ./gradlew --no-daemon :core:test :app:assembleRelease
+        run: ./gradlew --no-daemon -PgallerySigning=test :core:test :app:assembleRelease
 
       - name: Verify APK signature and permissions
         run: |
