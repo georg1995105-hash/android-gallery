@@ -29,6 +29,7 @@ data class CropState(
     val crop: NRect = NRect.FULL,
     val quarterTurns: Int = 0,
     val straightenDeg: Float = 0f,
+    val aspect: AspectPreset = AspectPreset.FREE,
 ) {
     val isIdentity: Boolean get() = crop == NRect.FULL && quarterTurns % 4 == 0 && straightenDeg == 0f
 }

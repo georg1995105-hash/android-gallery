@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.graphics.toPixelMap
@@ -21,6 +22,7 @@ import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.core.edit.PhotoViewport
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.Annotation
+import io.personal.gallery.core.edit.AspectPreset
 import io.personal.gallery.ui.editor.photo.PhotoEditorStateKey
 import io.personal.gallery.ui.editor.photo.PhotoRenderedStateKey
 import io.personal.gallery.ui.editor.photo.PhotoViewportKey
@@ -114,6 +116,24 @@ class PhotoEraserUiTest {
         down(from)
         for (i in 1..12) moveTo(from + (to - from) * (i / 12f), delayMillis = 20)
         up()
+    }
+
+    @Test
+    fun cropAspectControlsFollowSequentialUndoRedo() {
+        openEditor()
+        compose.onNodeWithText("1:1").performClick()
+        compose.onNodeWithText("1:1").assertIsSelected()
+        assertEquals(AspectPreset.SQUARE, state().crop.aspect)
+        compose.onNodeWithText("Исходные").performClick()
+        assertEquals(AspectPreset.ORIGINAL, state().crop.aspect)
+        compose.onNodeWithTag("editor_undo").performClick()
+        compose.onNodeWithText("1:1").assertIsSelected()
+        compose.onNodeWithTag("editor_undo").performClick()
+        compose.onNodeWithText("Свободно").assertIsSelected()
+        compose.onNodeWithTag("editor_redo").performClick()
+        compose.onNodeWithText("1:1").assertIsSelected()
+        compose.onNodeWithTag("editor_redo").performClick()
+        compose.onNodeWithText("Исходные").assertIsSelected()
     }
 
     @Test

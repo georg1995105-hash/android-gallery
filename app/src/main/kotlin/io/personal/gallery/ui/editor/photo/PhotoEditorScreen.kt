@@ -519,7 +519,7 @@ private fun EditorBody(
     var drawWidth by remember { mutableFloatStateOf(0.006f) }
     var redactMode by remember { mutableStateOf(RedactMode.PIXELATE) }
     var fillColor by remember { mutableIntStateOf(0xFF000000.toInt()) }
-    var aspect by remember { mutableStateOf(AspectPreset.FREE) }
+    val aspect = state.crop.aspect
     var selectedText by remember { mutableStateOf<Int?>(null) }
     var editText by remember { mutableStateOf<Pair<Int?, String>?>(null) }
     var showResize by remember { mutableStateOf(false) }
@@ -598,7 +598,6 @@ private fun EditorBody(
                     aspect = aspect,
                     straighten = crop.straightenDeg,
                     onAspect = { preset ->
-                        aspect = preset
                         val (fw, fh) = EditGeometry.rotatedSize(source.srcWidth, source.srcHeight, state.crop.quarterTurns)
                         val ratio = when (preset.ratio) {
                             null -> null
@@ -606,12 +605,11 @@ private fun EditorBody(
                             else -> preset.ratio
                         }
                         val rect = if (ratio == null) NRect.FULL else CropMath.fitAspect(fw, fh, ratio)
-                        controller.commit(state.copy(crop = state.crop.copy(crop = rect)))
+                        controller.commit(state.copy(crop = state.crop.copy(crop = rect, aspect = preset)))
                     },
                     onRotate = {
                         val turns = (state.crop.quarterTurns + 1) % 4
                         controller.commit(state.copy(crop = CropState(NRect.FULL, turns, state.crop.straightenDeg)))
-                        aspect = AspectPreset.FREE
                     },
                     onStraighten = { deg -> draftCrop = state.crop.copy(straightenDeg = deg) },
                     onStraightenDone = {
@@ -619,7 +617,6 @@ private fun EditorBody(
                         draftCrop = null
                     },
                     onReset = {
-                        aspect = AspectPreset.FREE
                         controller.commit(state.copy(crop = CropState(), outputScale = 1f))
                     },
                     onResize = { showResize = true },
