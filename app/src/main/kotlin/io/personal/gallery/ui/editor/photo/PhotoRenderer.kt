@@ -2,18 +2,24 @@ package io.personal.gallery.ui.editor.photo
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import io.personal.gallery.core.edit.Affine
 import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.EditGeometry
+import io.personal.gallery.core.edit.InpaintMath
+import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
+import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.core.edit.RedactMode
 import io.personal.gallery.core.edit.StrokeKind
@@ -62,7 +68,7 @@ object PhotoRenderer {
 
     /**
      * Копия [base] (фрагмент исходника с началом [regionLeft],[regionTop] в пикселях исходника, масштаб [scale])
-     * с нанесёнными правками. [base] не изменяется.
+     * с нанесёнными правками. [base] не изменяется (кроме [inPlace]). [patches] — результаты умного ластика.
      */
     fun composite(
         base: Bitmap,
@@ -73,6 +79,7 @@ object PhotoRenderer {
         regionTop: Float = 0f,
         scale: Float,
         inPlace: Boolean = false,
+        patches: Map<String, Bitmap> = emptyMap(),
     ): Bitmap {
         val out = if (inPlace && base.isMutable) base else base.copy(Bitmap.Config.ARGB_8888, true)
         if (annotations.isEmpty()) return out
@@ -82,6 +89,11 @@ object PhotoRenderer {
             postScale(scale, scale)
         }
         val maxSide = max(srcW, srcH).toFloat()
+
+        // 0. Удаление объектов — по порядку, каждое видит результат предыдущих.
+        annotations.filterIsInstance<Annotation.Inpaint>().forEach { a ->
+            patches[a.patchKey]?.let { applyInpaint(out, canvas, a, it, srcW, srcH, srcToBmp, scale) }
+        }
 
         // 1. Замазывание — по реальным пикселям; результат непрозрачен и сводится в один слой.
         annotations.filterIsInstance<Annotation.Redaction>().forEach { r ->
@@ -99,6 +111,111 @@ object PhotoRenderer {
         canvas.restore()
         return out
     }
+
+    /** Сторона области ластика в пикселях исходника. */
+    private fun regionSide(region: NRect, srcW: Int, srcH: Int) = max(region.width * srcW, region.height * srcH)
+
+    /**
+     * Мазки маски. Закрашивающие расширяются на [grow] пикселей исходника с каждой стороны, стирающие — нет.
+     * [blurPx] > 0 — мягкий край (в пикселях холста; тогда [srcToCanvas] должен быть равномерным масштабом [pxPerSrc]).
+     */
+    private fun drawMaskStrokes(
+        canvas: Canvas,
+        strokes: List<MaskStroke>,
+        srcW: Int,
+        srcH: Int,
+        srcToCanvas: Matrix,
+        pxPerSrc: Float,
+        grow: Float,
+        blurPx: Float,
+    ) {
+        val maxSide = max(srcW, srcH).toFloat()
+        val blur = if (blurPx >= 0.5f) BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL) else null
+        val draw = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            maskFilter = blur
+        }
+        val erase = Paint(draw).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+        for (s in strokes) {
+            if (s.points.isEmpty()) continue
+            val paint = if (s.erase) erase else draw
+            val widthSrc = s.width * maxSide + if (s.erase) 0f else 2 * grow
+            val path = Path().apply {
+                moveTo(s.points[0].x * srcW, s.points[0].y * srcH)
+                // Точка — короткий отрезок, чтобы круглые концы дали круг.
+                if (s.points.size == 1) lineTo(s.points[0].x * srcW + 0.01f, s.points[0].y * srcH)
+                for (i in 1 until s.points.size) lineTo(s.points[i].x * srcW, s.points[i].y * srcH)
+            }
+            if (blur != null) {
+                path.transform(srcToCanvas)
+                paint.strokeWidth = widthSrc * pxPerSrc
+                canvas.drawPath(path, paint)
+            } else {
+                paint.strokeWidth = widthSrc
+                canvas.save()
+                canvas.concat(srcToCanvas)
+                canvas.drawPath(path, paint)
+                canvas.restore()
+            }
+        }
+    }
+
+    /** Маска для модели: [size]×[size], альфа 255 — «удалить». Совпадает с тем, что затем смешивается. */
+    fun modelMask(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, size: Int): Bitmap {
+        val mask = Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8)
+        val left = region.left * srcW
+        val top = region.top * srcH
+        val m = Matrix().apply {
+            setTranslate(-left, -top)
+            postScale(size / (region.width * srcW), size / (region.height * srcH))
+        }
+        val side = regionSide(region, srcW, srcH)
+        drawMaskStrokes(Canvas(mask), strokes, srcW, srcH, m, 1f, InpaintMath.dilationPx(side), 0f)
+        return mask
+    }
+
+    /**
+     * Результат модели ([patch] — вся область [Annotation.Inpaint.region]) накладывается только по маске
+     * с мягким краем; вне маски остаются пиксели под ней.
+     */
+    private fun applyInpaint(
+        out: Bitmap,
+        canvas: Canvas,
+        a: Annotation.Inpaint,
+        patch: Bitmap,
+        srcW: Int,
+        srcH: Int,
+        srcToBmp: Matrix,
+        scale: Float,
+    ) {
+        val r = RectF(a.region.left * srcW, a.region.top * srcH, a.region.right * srcW, a.region.bottom * srcH)
+        srcToBmp.mapRect(r)
+        val c = Rect(floor(r.left).toInt(), floor(r.top).toInt(), ceil(r.right).toInt(), ceil(r.bottom).toInt())
+        if (!c.intersect(0, 0, out.width, out.height)) return
+        val side = regionSide(a.region, srcW, srcH)
+        val feather = InpaintMath.featherPx(side)
+        val toLocal = Matrix(srcToBmp).apply { postTranslate(-c.left.toFloat(), -c.top.toFloat()) }
+
+        val mask = Bitmap.createBitmap(c.width(), c.height(), Bitmap.Config.ALPHA_8)
+        // Край смешивания центрирован на границе дыры, которую видела модель.
+        drawMaskStrokes(Canvas(mask), a.strokes, srcW, srcH, toLocal, scale, InpaintMath.dilationPx(side) + feather / 2, max(0.5f, feather * scale))
+        val layer = Bitmap.createBitmap(c.width(), c.height(), Bitmap.Config.ARGB_8888)
+        val lc = Canvas(layer)
+        lc.drawBitmap(patch, null, RectF(r).apply { offset(-c.left.toFloat(), -c.top.toFloat()) }, Paint(Paint.FILTER_BITMAP_FLAG))
+        lc.drawBitmap(mask, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+        canvas.drawBitmap(layer, c.left.toFloat(), c.top.toFloat(), null)
+        mask.recycle()
+        layer.recycle()
+    }
+
+    /** Байт временных буферов ластика при экспорте в масштабе 1 (наибольший из слоёв). */
+    fun inpaintTempBytes(annotations: List<Annotation>, srcW: Int, srcH: Int): Long =
+        annotations.filterIsInstance<Annotation.Inpaint>().maxOfOrNull {
+            (it.region.width * srcW).toLong() * (it.region.height * srcH).toLong() * 5
+        } ?: 0L
 
     private fun redact(bitmap: Bitmap, canvas: Canvas, rectF: RectF, r: Annotation.Redaction, maxSidePx: Float) {
         val rect = Rect(
@@ -249,9 +366,9 @@ object PhotoRenderer {
     }
 
     /** Превью результата целиком (с геометрией) из уменьшенной копии. */
-    fun renderPreview(source: EditorSource, state: PhotoEditState, composite: Bitmap? = null): Bitmap {
+    fun renderPreview(source: EditorSource, state: PhotoEditState, composite: Bitmap? = null, patches: Map<String, Bitmap> = emptyMap()): Bitmap {
         val ps = source.previewScale
-        val comp = composite ?: composite(source.preview, state.annotations, source.srcWidth, source.srcHeight, scale = ps)
+        val comp = composite ?: composite(source.preview, state.annotations, source.srcWidth, source.srcHeight, scale = ps, patches = patches)
         val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
         return transform(comp, geometry, 0f, 0f, ps, withAlpha = false)
     }

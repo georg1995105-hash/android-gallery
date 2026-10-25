@@ -40,10 +40,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("test")
+            // Нативный код (ONNX Runtime) — только для 64-битных ARM: оба целевых устройства, меньше APK.
+            ndk { abiFilters += "arm64-v8a" }
         }
         debug {
             applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("test")
+            // x86_64 — для эмулятора в CI.
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
     }
 
@@ -59,6 +63,12 @@ android {
 
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    }
+
+    // Модель умного ластика (assets/models/lama_fp32.onnx, скачивается в CI) хранится без сжатия:
+    // её можно отобразить в память прямо из APK.
+    androidResources {
+        noCompress += "onnx"
     }
 
     dependenciesInfo {
@@ -91,6 +101,7 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.media3.transformer)
     implementation(libs.media3.effect)
+    implementation(libs.onnxruntime.android)
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)

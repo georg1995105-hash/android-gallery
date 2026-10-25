@@ -17,7 +17,8 @@
 | `app/data` | Избранное (SQLite), настройки, разрешения |
 | `app/selection` | Жест сетки: тап, удержание + протягивание + автопрокрутка, щипок |
 | `app/ui/gallery`, `ui/folders`, `ui/viewer`, `ui/settings` | Экраны |
-| `app/ui/editor/photo`, `ui/editor/video` | Редакторы (следующие этапы) |
+| `app/ui/editor/photo`, `ui/editor/video` | Фото- и видеоредактор |
+| `app/data/inpaint` | Умный ластик: LaMa через ONNX Runtime, чтение фрагмента фото без загрузки всего снимка |
 
 ## Сборка
 
@@ -27,6 +28,12 @@
 
 APK собирается в GitHub Actions (`.github/workflows/ci.yml`) и прикладывается к запуску как артефакт;
 при теге `v*` публикуется как pre-release.
+
+## Сторонние компоненты в APK
+
+- Модель Big-LaMa (Apache-2.0) — умный ластик, см. [`tools/models/README.md`](tools/models/README.md).
+  Скачивается при сборке с проверкой SHA-256; без неё APK собирается, но инструмент «Убрать» сообщает, что недоступен.
+- ONNX Runtime Android (MIT). Release-APK содержит нативный код только для arm64-v8a.
 
 ## Подпись
 

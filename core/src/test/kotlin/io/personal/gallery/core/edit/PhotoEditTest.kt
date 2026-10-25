@@ -105,5 +105,33 @@ class PhotoEditTest {
         val s = ExportMemory.maxScale(16320, 12240, 16320, 12240, 1_000_000_000L)
         assertTrue(s < 1f)
         assertEquals(1f, ExportMemory.maxScale(4000, 3000, 4000, 3000, 1_000_000_000L))
+        // Временные слои ластика учитываются в бюджете.
+        assertTrue(ExportMemory.maxScale(4000, 3000, 4000, 3000, 100_000_000L, extraBytes = 60_000_000L) <
+            ExportMemory.maxScale(4000, 3000, 4000, 3000, 100_000_000L))
+    }
+
+    @Test
+    fun inpaintRegionHasContextAndStaysInside() {
+        val stroke = MaskStroke(listOf(NPoint(0.5f, 0.5f), NPoint(0.52f, 0.5f)), width = 0.01f, erase = false)
+        val r = InpaintMath.region(listOf(stroke), 4000, 3000)!!
+        assertTrue(r.left >= 0f && r.top >= 0f && r.right <= 1f && r.bottom <= 1f)
+        // Объект ~120×40 px; квадратная область со стороной в 3 раза больше объекта (контекст для модели).
+        assertEquals(360f / 4000, r.width, 0.001f)
+        assertEquals(360f / 3000, r.height, 0.001f)
+        // Маленький объект — не меньше 256 px.
+        val dot = InpaintMath.region(listOf(MaskStroke(listOf(NPoint(0.5f, 0.5f)), 0.005f, false)), 4000, 3000)!!
+        assertEquals(256f / 4000, dot.width, 0.001f)
+        // Центр области — у объекта.
+        assertEquals(0.51f, (r.left + r.right) / 2, 0.01f)
+    }
+
+    @Test
+    fun inpaintRegionClampsAtEdgesAndIgnoresErase() {
+        val edge = MaskStroke(listOf(NPoint(0.99f, 0.02f)), width = 0.05f, erase = false)
+        val erase = MaskStroke(listOf(NPoint(0.1f, 0.9f)), width = 0.2f, erase = true)
+        val r = InpaintMath.region(listOf(edge, erase), 1000, 800)!!
+        assertEquals(1f, r.right, 0.0001f)
+        assertEquals(0f, r.top, 0.0001f)
+        assertEquals(null, InpaintMath.region(listOf(erase), 1000, 800))
     }
 }

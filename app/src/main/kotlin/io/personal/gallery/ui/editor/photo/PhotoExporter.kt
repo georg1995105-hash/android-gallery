@@ -56,8 +56,9 @@ object PhotoExporter {
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         // Не больше половины свободной памяти и не больше 1,5 ГБ: оставляем запас системе и интерфейсу.
         val budget = min(info.availMem / 2, 1_536L * 1024 * 1024)
-        val scale = ExportMemory.maxScale(region.width(), region.height(), geometry.outWidth, geometry.outHeight, budget)
-        val needed = ExportMemory.bytes(region.width(), region.height()) + ExportMemory.bytes(geometry.outWidth, geometry.outHeight)
+        val extra = PhotoRenderer.inpaintTempBytes(state.annotations, source.srcWidth, source.srcHeight)
+        val scale = ExportMemory.maxScale(region.width(), region.height(), geometry.outWidth, geometry.outHeight, budget, extra)
+        val needed = ExportMemory.bytes(region.width(), region.height()) + ExportMemory.bytes(geometry.outWidth, geometry.outHeight) + extra
         return ExportPlan(geometry.outWidth, geometry.outHeight, scale, needed / (1024 * 1024), budget / (1024 * 1024))
     }
 
@@ -84,6 +85,7 @@ object PhotoExporter {
         source: EditorSource,
         state: PhotoEditState,
         memoryScale: Float,
+        patches: Map<String, Bitmap> = emptyMap(),
     ): Long {
         val resolver = context.contentResolver
         val uri = MediaStoreSource.uriOf(item)
@@ -119,7 +121,7 @@ object PhotoExporter {
         val output = try {
             val comp = PhotoRenderer.composite(
                 decoded, state.annotations, source.srcWidth, source.srcHeight,
-                regionLeft = regionLeft, regionTop = regionTop, scale = ds, inPlace = true,
+                regionLeft = regionLeft, regionTop = regionTop, scale = ds, inPlace = true, patches = patches,
             )
             PhotoRenderer.transform(comp, geometry, regionLeft, regionTop, ds, withAlpha = png)
         } catch (e: OutOfMemoryError) {

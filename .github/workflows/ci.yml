@@ -36,6 +36,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache inpainting model
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/models/lama_fp32.onnx
+          key: lama-fp32-${{ hashFiles('tools/models/lama_fp32.sha256') }}
+
+      - name: Fetch inpainting model (SHA-256 verified)
+        run: tools/models/fetch_lama.sh
+
       - name: Unit tests (core) and release APK (test signing)
         run: ./gradlew --no-daemon :core:test :app:assembleRelease
 
@@ -49,6 +58,11 @@ jobs:
           "$APKSIGNER" verify "$APK"
           "$AAPT2" dump permissions "$APK" | tee permissions.txt
           if grep -q "android.permission.INTERNET" permissions.txt; then echo "INTERNET permission must not be present"; exit 1; fi
+          # Модель ластика должна быть в APK и храниться без сжатия (отображение в память).
+          unzip -v "$APK" assets/models/lama_fp32.onnx | tee model.txt
+          grep -q "Stored.*assets/models/lama_fp32.onnx" model.txt
+          unzip -l "$APK" 'lib/*' | tee libs.txt
+          if grep -q "lib/x86\|lib/armeabi" libs.txt; then echo "Unexpected ABI in release APK"; exit 1; fi
           ls -l "$APK"
 
       - name: Upload APK
@@ -81,6 +95,6 @@ jobs:
           prerelease: true
           name: "Галерея ${{ env.RELEASE_TAG }} (тестовая сборка)"
           body: |
-            Тестовая сборка с тестовой подписью. Проверено: unit-тесты, сборка, эмулятор телефона и планшета (API 35).
+            Тестовая сборка с тестовой подписью (только arm64-v8a). Проверено: unit-тесты, сборка, эмулятор телефона и планшета (API 35).
             На реальных устройствах не проверялось. Подробности — PROJECT_STATUS.md и CHANGELOG.md.
           files: gallery-${{ env.RELEASE_TAG }}-test.apk

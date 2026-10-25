@@ -6,3 +6,6 @@ local.properties
 *.iml
 .DS_Store
 captures/
+
+# Модель умного ластика скачивается в CI (tools/models/fetch_lama.sh), в git не хранится.
+app/src/main/assets/models/

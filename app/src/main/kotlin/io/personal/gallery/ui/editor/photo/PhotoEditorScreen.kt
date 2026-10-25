@@ -6,6 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.Crop
@@ -34,9 +37,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -53,7 +59,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
@@ -74,11 +83,14 @@ import io.personal.gallery.core.edit.CropMath
 import io.personal.gallery.core.edit.CropState
 import io.personal.gallery.core.edit.EditGeometry
 import io.personal.gallery.core.edit.EditHistory
+import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.core.edit.RedactMode
 import io.personal.gallery.core.edit.StrokeKind
+import io.personal.gallery.data.inpaint.InpaintException
+import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.editor.ChipRow
@@ -89,16 +101,18 @@ import io.personal.gallery.ui.theme.GalleryColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private enum class Tool(val label: String) { CROP("Обрезка"), DRAW("Наброски"), REDACT("Замазать"), TEXT("Текст") }
+private enum class Tool(val label: String) { CROP("Обрезка"), DRAW("Наброски"), REDACT("Замазать"), TEXT("Текст"), REMOVE("Убрать") }
 
 private enum class DrawMode(val label: String, val kind: StrokeKind?) {
     FREE("Кисть", StrokeKind.FREE), LINE("Линия", StrokeKind.LINE), ARROW("Стрелка", StrokeKind.ARROW),
@@ -116,6 +130,9 @@ private class EditorController {
         private set
     var canRedo by mutableStateOf(false)
         private set
+
+    /** Результаты умного ластика по ключу [Annotation.Inpaint.patchKey]; живут, пока открыт редактор. */
+    val patches = ConcurrentHashMap<String, Bitmap>()
 
     fun commit(next: PhotoEditState) {
         history.push(next)
@@ -194,9 +211,12 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     var confirmExit by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<Job?>(null) }
     var reducedPlan by remember { mutableStateOf<ExportPlan?>(null) }
+    var removing by remember { mutableStateOf<Job?>(null) }
+    val inpainter = remember { LamaInpainter(context.applicationContext) }
+    DisposableEffect(inpainter) { onDispose { inpainter.close() } }
 
     fun requestExit() {
-        if (saving != null) return
+        if (saving != null || removing != null) return
         if (controller.state.isUnchanged) onClose(null) else confirmExit = true
     }
     BackHandler { requestExit() }
@@ -208,7 +228,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         saving = scope.launch {
             try {
                 val id = withContext(Dispatchers.Default) {
-                    PhotoExporter.export(context, item, src, controller.state, scale)
+                    PhotoExporter.export(context, item, src, controller.state, scale, controller.patches)
                 }
                 ops.message("Копия сохранена")
                 saving = null
@@ -222,6 +242,39 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             } catch (e: OutOfMemoryError) {
                 saving = null
                 ops.message("Недостаточно памяти для сохранения. Оригинал не изменён.")
+            }
+        }
+    }
+
+    /** Умный ластик: запуск модели по маске; по успеху — одна запись в истории отмены. */
+    fun removeObject(strokes: List<MaskStroke>, onDone: () -> Unit) {
+        val src = source ?: return
+        if (removing != null) return
+        LamaInpainter.unsupportedReason(context)?.let {
+            ops.message(it)
+            return
+        }
+        removing = scope.launch {
+            try {
+                val before = controller.state
+                val result = withContext(Dispatchers.Default) {
+                    ObjectRemover.remove(context, uri, src, before.annotations, controller.patches, strokes, inpainter)
+                }
+                controller.patches[result.annotation.patchKey] = result.patch
+                controller.commit(before.copy(annotations = before.annotations + result.annotation))
+                onDone()
+                val seconds = String.format(Locale.ROOT, "%.1f", result.totalMs / 1000f).replace('.', ',')
+                ops.message("Готово за $seconds с. Удерживайте «Сравнить», чтобы увидеть оригинал")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: InpaintException) {
+                ops.message(e.message ?: "Не удалось удалить объект")
+            } catch (e: Exception) {
+                ops.message("Не удалось удалить объект: ${e.message ?: e.javaClass.simpleName}")
+            } catch (e: OutOfMemoryError) {
+                ops.message("Недостаточно памяти для удаления объекта")
+            } finally {
+                removing = null
             }
         }
     }
@@ -240,7 +293,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
 
     Column(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("photo_editor")) {
         var comparing by remember { mutableStateOf(false) }
-        EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null) {
+        EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null && removing == null) {
             IconButton(onClick = controller::undo, enabled = controller.canUndo) {
                 Icon(Icons.AutoMirrored.Outlined.Undo, "Отменить", tint = if (controller.canUndo) GalleryColors.PrimaryText else GalleryColors.MutedText)
             }
@@ -278,6 +331,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 controller = controller,
                 tool = tool,
                 comparing = comparing,
+                onRemove = ::removeObject,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -300,6 +354,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     Tool.DRAW -> Icons.Outlined.Draw
                     Tool.REDACT -> Icons.Outlined.BlurOn
                     Tool.TEXT -> Icons.Outlined.TextFields
+                    Tool.REMOVE -> Icons.Outlined.AutoFixHigh
                 }
             },
             onSelect = { tool = it },
@@ -319,6 +374,36 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = GalleryColors.Accent)
                     Text("Применяем правки к полному разрешению", modifier = Modifier.padding(start = 16.dp))
+                }
+            },
+            containerColor = GalleryColors.SurfaceElevated,
+        )
+    }
+    if (removing != null) {
+        var elapsed by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(1000)
+                elapsed++
+            }
+        }
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = {
+                    inpainter.cancel()
+                    removing?.cancel()
+                }) { Text("Отменить") }
+            },
+            title = { Text("Удаление объекта…") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(color = GalleryColors.Accent)
+                    Text(
+                        "Восстанавливаем фон на устройстве. Прошло $elapsed с",
+                        modifier = Modifier.padding(start = 16.dp).testTag("remove_progress"),
+                    )
                 }
             },
             containerColor = GalleryColors.SurfaceElevated,
@@ -368,8 +453,10 @@ private fun EditorBody(
     controller: EditorController,
     tool: Tool,
     comparing: Boolean,
+    onRemove: (List<MaskStroke>, onDone: () -> Unit) -> Unit,
     modifier: Modifier,
 ) {
+    val context = LocalContext.current
     val state = controller.state
     // Черновик геометрии во время жеста кадрирования или ползунка горизонта.
     var draftCrop by remember { mutableStateOf<CropState?>(null) }
@@ -379,7 +466,10 @@ private fun EditorBody(
     // Слой правок пересчитывается только при их изменении; геометрия — отдельно.
     val composite by produceState<Bitmap?>(null, source, state.annotations) {
         value = withContext(Dispatchers.Default) {
-            PhotoRenderer.composite(source.preview, state.annotations, source.srcWidth, source.srcHeight, scale = source.previewScale)
+            PhotoRenderer.composite(
+                source.preview, state.annotations, source.srcWidth, source.srcHeight,
+                scale = source.previewScale, patches = controller.patches,
+            )
         }
     }
     val rendered by produceState<Pair<CropState, Bitmap>?>(null, composite, displayCrop) {
@@ -399,6 +489,10 @@ private fun EditorBody(
     var selectedText by remember { mutableStateOf<Int?>(null) }
     var editText by remember { mutableStateOf<Pair<Int?, String>?>(null) }
     var showResize by remember { mutableStateOf(false) }
+    // Черновик маски умного ластика (до нажатия «Удалить»).
+    val maskStrokes = remember { mutableStateListOf<MaskStroke>() }
+    var maskErase by remember { mutableStateOf(false) }
+    var maskWidth by remember { mutableFloatStateOf(0.03f) }
 
     Column(modifier.fillMaxWidth()) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
@@ -440,6 +534,9 @@ private fun EditorBody(
                     fillColor = fillColor,
                     selectedText = selectedText,
                     onSelectText = { selectedText = it },
+                    maskStrokes = maskStrokes,
+                    maskErase = maskErase,
+                    maskWidth = maskWidth,
                 )
             }
         }
@@ -498,6 +595,17 @@ private fun EditorBody(
                             "она полностью закрывает область. В сохранённой копии всё сводится в один слой.",
                     )
                 }
+                Tool.REMOVE -> RemovePanel(
+                    unsupported = remember { LamaInpainter.unsupportedReason(context) },
+                    erase = maskErase,
+                    onErase = { maskErase = it },
+                    width = maskWidth,
+                    onWidth = { maskWidth = it },
+                    hasMask = maskStrokes.any { !it.erase },
+                    onRemove = { onRemove(maskStrokes.toList()) { maskStrokes.clear() } },
+                    onUndoStroke = { if (maskStrokes.isNotEmpty()) maskStrokes.removeAt(maskStrokes.lastIndex) },
+                    onClear = { maskStrokes.clear() },
+                )
                 Tool.TEXT -> TextPanel(
                     texts = state.annotations,
                     selectedIndex = selectedText,
@@ -578,6 +686,9 @@ private fun ToolOverlay(
     fillColor: Int,
     selectedText: Int?,
     onSelectText: (Int?) -> Unit,
+    maskStrokes: MutableList<MaskStroke>,
+    maskErase: Boolean,
+    maskWidth: Float,
 ) {
     val livePoints = remember { mutableStateListOf<NPoint>() }
     var liveRect by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
@@ -643,6 +754,24 @@ private fun ToolOverlay(
                 onDragCancel = { liveRect = null },
                 onDrag = { change, _ -> liveRect = liveRect?.let { it.first to change.position } },
             )
+        }
+        Tool.REMOVE -> Modifier.pointerInput(mapping, maskErase, maskWidth) {
+            fun finish() {
+                if (livePoints.isNotEmpty()) maskStrokes += MaskStroke(livePoints.toList(), maskWidth, maskErase)
+                livePoints.clear()
+            }
+            detectDragGestures(
+                onDragStart = { p ->
+                    livePoints.clear()
+                    livePoints += mapping.screenToNorm(p)
+                },
+                onDragEnd = ::finish,
+                onDragCancel = ::finish,
+                onDrag = { change, _ -> livePoints += mapping.screenToNorm(change.position) },
+            )
+        }.pointerInput(mapping, maskErase, maskWidth) {
+            // Касание без движения — круглое пятно кисти.
+            detectTapGestures { p -> maskStrokes += MaskStroke(listOf(mapping.screenToNorm(p)), maskWidth, maskErase) }
         }
         Tool.TEXT -> Modifier
             .pointerInput(mapping, state) {
@@ -739,6 +868,42 @@ private fun ToolOverlay(
         }
     }
 
+    if (tool == Tool.REMOVE) {
+        // Маска — непрозрачная красная во внеэкранном слое, слой полупрозрачен: перекрытия не темнеют,
+        // стирание вырезает маску (BlendMode.Clear).
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = 0.5f
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
+        ) {
+            val k = mapping.screenPerSource
+            fun draw(points: List<NPoint>, width: Float, erase: Boolean) {
+                if (points.isEmpty()) return
+                val pts = points.map { mapping.normToScreen(it) }
+                val w = width * maxSide * k
+                val blend = if (erase) BlendMode.Clear else BlendMode.SrcOver
+                if (pts.size == 1) {
+                    drawCircle(Color(0xFFFF3B30), w / 2, pts[0], blendMode = blend)
+                } else {
+                    drawPath(
+                        Path().apply {
+                            moveTo(pts[0].x, pts[0].y)
+                            pts.drop(1).forEach { lineTo(it.x, it.y) }
+                        },
+                        Color(0xFFFF3B30),
+                        style = Stroke(width = w, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        blendMode = blend,
+                    )
+                }
+            }
+            maskStrokes.forEach { draw(it.points, it.width, it.erase) }
+            draw(livePoints, maskWidth, maskErase)
+        }
+    }
+
     Canvas(Modifier.fillMaxSize().then(gestureModifier).testTag("editor_canvas")) {
         val k = mapping.screenPerSource
         when (tool) {
@@ -762,6 +927,7 @@ private fun ToolOverlay(
                 drawRect(Color(0x552B66B5), topLeftOf(a, b), sizeOf(a, b))
                 drawRect(GalleryColors.Accent, topLeftOf(a, b), sizeOf(a, b), style = Stroke(2.dp.toPx()))
             }
+            Tool.REMOVE -> Unit
             Tool.TEXT -> selectedText?.let { idx ->
                 val t = state.annotations.getOrNull(idx) as? Annotation.Text ?: return@let
                 val b = PhotoRenderer.textBounds(t, maxSide)
@@ -916,6 +1082,44 @@ private fun TextPanel(
         Text("Подложка для читаемости", color = GalleryColors.PrimaryText, modifier = Modifier.weight(1f))
         Switch(checked = selected.background, onCheckedChange = { onUpdate(selectedIndex, selected.copy(background = it)) })
     }
+}
+
+@Composable
+private fun RemovePanel(
+    unsupported: String?,
+    erase: Boolean,
+    onErase: (Boolean) -> Unit,
+    width: Float,
+    onWidth: (Float) -> Unit,
+    hasMask: Boolean,
+    onRemove: () -> Unit,
+    onUndoStroke: () -> Unit,
+    onClear: () -> Unit,
+) {
+    if (unsupported != null) {
+        Hint("$unsupported. Остальные инструменты работают как обычно.")
+        return
+    }
+    ChipRow(listOf(false, true), erase, { if (it) "Стереть маску" else "Кисть" }, onErase)
+    LabeledSlider("Кисть", width, 0.005f..0.12f, onWidth)
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
+            onClick = onRemove,
+            enabled = hasMask,
+            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+            modifier = Modifier.testTag("remove_apply"),
+        ) { Text("Удалить") }
+        OutlinedButton(onClick = onUndoStroke) { Text("Шаг назад") }
+        OutlinedButton(onClick = onClear) { Text("Очистить") }
+    }
+    Hint(
+        "Закрасьте объект целиком, вместе с тенью, и нажмите «Удалить». Обработка идёт на устройстве и занимает " +
+            "несколько секунд. Результат можно отменить или сравнить с оригиналом; оригинал не меняется.",
+    )
 }
 
 /** Ползунок, который применяет значение один раз — по отпусканию (одна запись в истории отмены). */

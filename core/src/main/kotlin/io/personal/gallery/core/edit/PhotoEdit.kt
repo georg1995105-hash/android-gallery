@@ -52,11 +52,61 @@ sealed interface Annotation {
         val rotationDeg: Float,
         val background: Boolean,
     ) : Annotation
+
+    /**
+     * Удаление объекта (умный ластик). [region] — область исходника, которую видела модель;
+     * [strokes] — маска пользователя; [patchKey] — ключ результата модели (хранится в приложении).
+     * Применяется первым, до замазывания, набросков и текста.
+     */
+    data class Inpaint(val region: NRect, val strokes: List<MaskStroke>, val patchKey: String) : Annotation
+}
+
+/** Мазок маски умного ластика. [width] — доля большей стороны исходника; [erase] — стирание маски. */
+data class MaskStroke(val points: List<NPoint>, val width: Float, val erase: Boolean)
+
+object InpaintMath {
+    /**
+     * Область исходника для модели: прямоугольник маски с запасом контекста [context] (доля размера
+     * с каждой стороны), по возможности квадратная, не меньше [minSidePx], в пределах изображения.
+     * Возвращает нормализованный прямоугольник или null, если маска пуста.
+     */
+    fun region(strokes: List<MaskStroke>, srcW: Int, srcH: Int, context: Float = 1.0f, minSidePx: Int = 256): NRect? {
+        val drawn = strokes.filter { !it.erase && it.points.isNotEmpty() }
+        if (drawn.isEmpty()) return null
+        val maxSide = maxOf(srcW, srcH).toFloat()
+        var x0 = Float.MAX_VALUE
+        var y0 = Float.MAX_VALUE
+        var x1 = -Float.MAX_VALUE
+        var y1 = -Float.MAX_VALUE
+        for (s in drawn) {
+            val r = s.width * maxSide / 2
+            for (p in s.points) {
+                x0 = minOf(x0, p.x * srcW - r)
+                y0 = minOf(y0, p.y * srcH - r)
+                x1 = maxOf(x1, p.x * srcW + r)
+                y1 = maxOf(y1, p.y * srcH + r)
+            }
+        }
+        val side = (maxOf(x1 - x0, y1 - y0) * (1 + 2 * context)).coerceAtLeast(minSidePx.toFloat())
+        val w = minOf(side, srcW.toFloat())
+        val h = minOf(side, srcH.toFloat())
+        val cx = (x0 + x1) / 2
+        val cy = (y0 + y1) / 2
+        val left = (cx - w / 2).coerceIn(0f, srcW - w)
+        val top = (cy - h / 2).coerceIn(0f, srcH - h)
+        return NRect(left / srcW, top / srcH, (left + w) / srcW, (top + h) / srcH)
+    }
+
+    /** Ширина размытия края смешивания в пикселях области: мягкий переход без видимого шва. */
+    fun featherPx(regionSidePx: Float): Float = maxOf(2f, regionSidePx * 0.006f)
+
+    /** Расширение маски для модели: захватить ореол и тень объекта. */
+    fun dilationPx(regionSidePx: Float): Float = maxOf(3f, regionSidePx * 0.012f)
 }
 
 /**
  * Полное состояние правки. Неизменяемое: история отмены — список состояний.
- * Порядок применения: замазывание → штрихи → текст → геометрия → изменение размера.
+ * Порядок применения: удаление объектов → замазывание → штрихи → текст → геометрия → изменение размера.
  * Итог сводится в один слой (flatten): скрытых восстанавливаемых слоёв нет.
  */
 data class PhotoEditState(
@@ -239,10 +289,11 @@ object ExportMemory {
 
     /**
      * Наибольший масштаб (≤ 1), при котором декодированный источник [srcW]×[srcH] и результат
-     * [outW]×[outH] одновременно помещаются в [budgetBytes].
+     * [outW]×[outH] одновременно помещаются в [budgetBytes]. [extraBytes] — временные буферы при масштабе 1
+     * (например, слои умного ластика); они уменьшаются вместе с масштабом.
      */
-    fun maxScale(srcW: Int, srcH: Int, outW: Int, outH: Int, budgetBytes: Long): Float {
-        val need = bytes(srcW, srcH) + bytes(outW, outH)
+    fun maxScale(srcW: Int, srcH: Int, outW: Int, outH: Int, budgetBytes: Long, extraBytes: Long = 0): Float {
+        val need = bytes(srcW, srcH) + bytes(outW, outH) + extraBytes
         if (need <= budgetBytes) return 1f
         return kotlin.math.sqrt(budgetBytes.toDouble() / need).toFloat().coerceIn(0.05f, 1f)
     }
