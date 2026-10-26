@@ -294,7 +294,25 @@ class EditorTouchIsolationUiTest {
             insets.left > 0 && insets.right > 0
         }
         assertTrue("Жестовая навигация не включилась: insets=$insets, mode=${shell("settings get secure navigation_mode")}", ready)
+        ensureAppFocused()
         return insets
+    }
+
+    private fun focusedWindow(): String =
+        shell("dumpsys window").lineSequence().map { it.trim() }.firstOrNull { it.startsWith("mCurrentFocus") } ?: "?"
+
+    /**
+     * После смены режима навигации эмулятор CI иногда показывает диалог ANR лаунчера или системы:
+     * он забирает системный ввод. Закрываем его и ждём фокуса окна приложения.
+     */
+    private fun ensureAppFocused() {
+        val app = context.packageName
+        val focused = pollUntil(30_000) {
+            val focus = focusedWindow()
+            if ("Not Responding" in focus) shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+            app in focus
+        }
+        assertTrue("Окно приложения не в фокусе: ${focusedWindow()}", focused)
     }
 
     /**
@@ -302,8 +320,8 @@ class EditorTouchIsolationUiTest {
      * Возвращает диагностику: окно в фокусе и события, дошедшие до окна приложения (CANCEL — система забрала жест).
      */
     private fun systemSwipe(from: Offset, to: Offset, steps: Int = 20): String {
-        val focus = shell("dumpsys window").lineSequence().map { it.trim() }
-            .filter { it.startsWith("mCurrentFocus") }.joinToString()
+        ensureAppFocused()
+        val focus = focusedWindow()
         val received = Collections.synchronizedList(mutableListOf<String>())
         var restore: () -> Unit = {}
         val origin = compose.runOnUiThread {
@@ -361,6 +379,7 @@ class EditorTouchIsolationUiTest {
         private var targetId = 0L
         private lateinit var original: ByteArray
         private var restoreNavMode: String? = null
+        private var restoreHideErrorDialogs: String? = null
 
         private fun shell(command: String): String {
             val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
@@ -416,6 +435,9 @@ class EditorTouchIsolationUiTest {
             targetId = ContentUris.parseId(targetUri)
             original = context.contentResolver.openInputStream(targetUri)!!.use { it.readBytes() }
 
+            // Диалоги ANR эмулятора не должны перехватывать ввод во время смены навигации и свайпов.
+            restoreHideErrorDialogs = shell("settings get global hide_error_dialogs")
+            shell("settings put global hide_error_dialogs 1")
             val mode = shell("settings get secure navigation_mode")
             if (mode != "2") {
                 restoreNavMode = mode
@@ -432,6 +454,9 @@ class EditorTouchIsolationUiTest {
         fun tearDownClass() {
             deleteFixtures()
             restoreNavMode?.let { switchNavigation(it) }
+            restoreHideErrorDialogs?.let {
+                if (it == "null") shell("settings delete global hide_error_dialogs") else shell("settings put global hide_error_dialogs $it")
+            }
         }
     }
 }
