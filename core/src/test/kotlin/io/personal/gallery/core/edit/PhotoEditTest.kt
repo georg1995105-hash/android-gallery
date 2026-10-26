@@ -12,6 +12,15 @@ class PhotoEditTest {
     }
 
     @Test
+    fun maskDraftIsUnsavedWorkButNotAnEdit() {
+        val draft = PhotoEditState(maskStrokes = listOf(MaskStroke(listOf(NPoint(.5f, .5f)), .03f, erase = false)))
+        assertTrue("Маска не попадает в копию", draft.isUnchanged)
+        assertTrue("Выход с маской должен спрашивать", draft.hasUnsavedWork)
+        assertFalse(PhotoEditState().hasUnsavedWork)
+        assertTrue(PhotoEditState(outputScale = .5f).hasUnsavedWork)
+    }
+
+    @Test
     fun identityGeometryKeepsSize() {
         val g = EditGeometry.of(4000, 3000, CropState())
         assertEquals(4000, g.outWidth)

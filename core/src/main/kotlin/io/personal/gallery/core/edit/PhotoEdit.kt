@@ -119,6 +119,9 @@ data class PhotoEditState(
     val maskStrokes: List<MaskStroke> = emptyList(),
 ) {
     val isUnchanged: Boolean get() = crop.isIdentity && annotations.isEmpty() && outputScale == 1f
+
+    /** Выход без вопроса потеряет работу: правки или нарисованную, но ещё не применённую маску ластика. */
+    val hasUnsavedWork: Boolean get() = !isUnchanged || maskStrokes.isNotEmpty()
 }
 
 /** Аффинное преобразование: x' = a·x + b·y + c; y' = d·x + e·y + f. */

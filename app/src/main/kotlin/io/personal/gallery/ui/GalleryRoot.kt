@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -134,44 +135,53 @@ fun GalleryRoot(
                 container.settings.lastTab = Tab.PHOTOS.name
             }
 
-            when (val top = overlays.lastOrNull()) {
-                is Overlay.Viewer -> key(top.source, top.startId) {
-                    ViewerScreen(
-                        source = top.source,
-                        startId = top.startId,
-                        focusId = top.focusId,
-                        onEdit = { item ->
-                            overlays.add(if (item.isVideo) Overlay.VideoEditor(item.id) else Overlay.PhotoEditor(item.id))
-                        },
-                        onClose = { lastId ->
+            val top = overlays.lastOrNull()
+            // Слой целиком принимает касания: поля, подписи и промежутки панелей без своих обработчиков
+            // не пропускают их к сетке, меню и вкладкам под ним (Compose отдаёт касание соседу снизу,
+            // если в точке нет обработчика). Касания не потребляются, жесты содержимого не меняются.
+            if (top != null) Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+            ) {
+                when (top) {
+                    is Overlay.Viewer -> key(top.source, top.startId) {
+                        ViewerScreen(
+                            source = top.source,
+                            startId = top.startId,
+                            focusId = top.focusId,
+                            onEdit = { item ->
+                                overlays.add(if (item.isVideo) Overlay.VideoEditor(item.id) else Overlay.PhotoEditor(item.id))
+                            },
+                            onClose = { lastId ->
+                                closeTop()
+                                reveal.id = lastId
+                            },
+                        )
+                    }
+                    is Overlay.PhotoEditor, is Overlay.VideoEditor -> {
+                        val library by container.media.library.collectAsStateWithLifecycle()
+                        val itemId = if (top is Overlay.PhotoEditor) top.itemId else (top as Overlay.VideoEditor).itemId
+                        val item = library.byId[itemId]
+                        val onSaved: (Long?) -> Unit = { savedId ->
                             closeTop()
-                            reveal.id = lastId
-                        },
-                    )
-                }
-                is Overlay.PhotoEditor, is Overlay.VideoEditor -> {
-                    val library by container.media.library.collectAsStateWithLifecycle()
-                    val itemId = if (top is Overlay.PhotoEditor) top.itemId else (top as Overlay.VideoEditor).itemId
-                    val item = library.byId[itemId]
-                    val onSaved: (Long?) -> Unit = { savedId ->
-                        closeTop()
-                        // Просмотр под редактором переходит к сохранённой копии, когда она появится в медиатеке.
-                        val viewerIndex = overlays.lastIndex
-                        val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
-                        if (savedId != null && viewer != null) {
-                            overlays[viewerIndex] = viewer.copy(focusId = savedId)
-                            container.media.requestRefresh()
+                            // Просмотр под редактором переходит к сохранённой копии, когда она появится в медиатеке.
+                            val viewerIndex = overlays.lastIndex
+                            val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
+                            if (savedId != null && viewer != null) {
+                                overlays[viewerIndex] = viewer.copy(focusId = savedId)
+                                container.media.requestRefresh()
+                            }
+                        }
+                        when {
+                            item == null -> LaunchedEffect(top) { closeTop() }
+                            top is Overlay.VideoEditor -> VideoEditorScreen(item, onSaved)
+                            else -> PhotoEditorScreen(item, onSaved)
                         }
                     }
-                    when {
-                        item == null -> LaunchedEffect(top) { closeTop() }
-                        top is Overlay.VideoEditor -> VideoEditorScreen(item, onSaved)
-                        else -> PhotoEditorScreen(item, onSaved)
-                    }
+                    Overlay.Settings -> SettingsScreen(onBack = ::closeTop, onOpenDiagnostics = { overlays.add(Overlay.Diagnostics) })
+                    Overlay.Diagnostics -> DiagnosticsScreen(onBack = ::closeTop)
                 }
-                Overlay.Settings -> SettingsScreen(onBack = ::closeTop, onOpenDiagnostics = { overlays.add(Overlay.Diagnostics) })
-                Overlay.Diagnostics -> DiagnosticsScreen(onBack = ::closeTop)
-                null -> Unit
             }
 
             SnackbarHost(

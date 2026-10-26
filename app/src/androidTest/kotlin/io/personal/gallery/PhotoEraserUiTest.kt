@@ -66,7 +66,10 @@ class PhotoEraserUiTest {
         compose.onNodeWithText("Отменить", useUnmergedTree = true).performClick()
         compose.waitUntil(90_000) { compose.onAllNodesWithTag("remove_progress").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("remove_apply").assertIsEnabled()
-        // Если отменённый результат попал в историю, появится диалог выхода с потерей правок.
+        assertTrue("Отменённый результат попал в историю", state().annotations.isEmpty())
+        assertTrue("Отмена удалила маску", state().maskStrokes.isNotEmpty())
+        // Черновик маски требует подтверждения выхода; без него выход сразу — значит, правок в истории нет.
+        compose.onNodeWithTag("remove_clear").performClick()
         compose.onNodeWithTag("editor_cancel").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("photo_editor").fetchSemanticsNodes().isEmpty() }
         assertArrayEquals(original, context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
