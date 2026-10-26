@@ -105,6 +105,15 @@ class PhotoQualityTest {
         Log.i("PhotoQualityTest", "Legacy empty tile: mask=${oldAlpha.width}x${oldAlpha.height}, offset=${alphaOffset.contentToString()}, " +
             "hardAlpha=${Color.alpha(emptyHard.getPixel(0,0))}, filteredAlpha=${Color.alpha(oldAlpha.getPixel(0,0))}, " +
             "layerCorner=${Integer.toHexString(oldLayer.getPixel(0,0))}; densities=${emptyHard.density}/${oldAlpha.density}/${oldLayer.density}/${full.density}")
+        val rgbaZero = Bitmap.createBitmap(533, 533, Bitmap.Config.ARGB_8888)
+        val rgbaLayer = Bitmap.createBitmap(533, 533, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        Canvas(rgbaLayer).drawBitmap(rgbaZero, null, Rect(0, 0, 533, 533), Paint().apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        })
+        assertEquals("A8 coverage behavior unexpectedly changed", Color.MAGENTA, oldLayer.getPixel(0, 0))
+        assertEquals("RGBA zero alpha must clear DST_IN", 0, rgbaLayer.getPixel(0, 0))
+        Log.i("PhotoQualityTest", "DST_IN: empty A8 keeps opaque magenta; empty RGBA clears to alpha=0")
+        rgbaZero.recycle(); rgbaLayer.recycle()
         emptyHard.recycle(); oldAlpha.recycle(); oldLayer.recycle()
         val state = PhotoEditState(annotations = listOf(a))
         val patches = mapOf("test" to patch)
@@ -116,6 +125,7 @@ class PhotoQualityTest {
         val saved = read(savedUri)
         assertEquals(4096, saved.width); assertEquals(3072, saved.height)
         assertTrue("PNG changed rendered pixels", comp.sameAs(saved))
+        assertEquals("Inside the hole the patch must actually be applied", Color.MAGENTA, saved.getPixel(2048, 1475))
         var outside = 0
         val beforeRow = IntArray(full.width); val afterRow = IntArray(full.width)
         for (y in 0 until full.height) {
@@ -134,6 +144,28 @@ class PhotoQualityTest {
         assertEquals("QualityFixture", resolver.openInputStream(savedUri)!!.use { ExifInterface(it).getAttribute(ExifInterface.TAG_MAKE) })
         Log.i("PhotoQualityTest", "4096x3072 PNG: outside hole $outside pixels exact; original bytes exact; identity buffer reused")
         listOf(source.preview, full, comp, saved, hard, patch).forEach { it.recycle() }
+    }
+
+    @Test fun tiledFeatherRespectsErasedHoleAndCrossesBothTileAxes() {
+        val full = pattern(1024, 1024)
+        val strokes = listOf(
+            MaskStroke(listOf(NPoint(.35f, .45f), NPoint(.65f, .55f)), .12f, false),
+            MaskStroke(listOf(NPoint(.5f, .5f)), .05f, true),
+        )
+        val patch = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
+        val annotation = Annotation.Inpaint(NRect.FULL, strokes, "erase")
+        val output = PhotoRenderer.composite(full, listOf(annotation), 1024, 1024, scale = 1f, patches = mapOf("erase" to patch))
+        val hard = PhotoRenderer.modelMask(strokes, NRect.FULL, 1024, 1024, 1024)
+        assertEquals("Erased centre was modified", full.getPixel(512, 512), output.getPixel(512, 512))
+        var changed = 0
+        for (y in 0 until 1024) for (x in 0 until 1024) {
+            val before = full.getPixel(x, y); val after = output.getPixel(x, y)
+            if (Color.alpha(hard.getPixel(x, y)) == 0 && before != after) fail("Mask/erase support violated at $x,$y")
+            if (before != after) changed++
+        }
+        assertTrue("Patch was not applied", changed > 20_000)
+        Log.i("PhotoQualityTest", "Two-axis tiled feather/erase: $changed edited pixels; all zero-alpha pixels exact")
+        listOf(full, output, hard, patch).forEach { it.recycle() }
     }
 
     @Test fun photographicLamaTwoMaskSizesSaveLosslessOutsideAndImproveJpegEncoding() {
@@ -162,15 +194,21 @@ class PhotoQualityTest {
         var nowError = 0L; var oldError = 0L; var count = 0
         val inpaints = annotations.filterIsInstance<Annotation.Inpaint>()
         for (y in 0 until full.height) for (x in 0 until full.width) {
-            if (inpaints.any {
-                x.toFloat() / full.width in it.region.left..it.region.right && y.toFloat() / full.height in it.region.top..it.region.bottom
+            // Both real-model masks are dots. Check outside their geometric support,
+            // including dilation and a two-pixel antialias margin, not just outside model rectangles.
+            if (inpaints.any { a ->
+                val side = maxOf(a.region.width * full.width, a.region.height * full.height)
+                a.strokes.any { stroke -> stroke.points.any { p ->
+                    kotlin.math.hypot(x - p.x * full.width, y - p.y * full.height) <=
+                        stroke.width * maxOf(full.width, full.height) / 2 + InpaintMath.dilationPx(side) + 2
+                } }
             }) continue
             assertEquals(full.getPixel(x, y), png.getPixel(x, y))
             nowError += diff(full.getPixel(x, y), jpg.getPixel(x, y))
             oldError += diff(full.getPixel(x, y), old.getPixel(x, y)); count++
         }
         assertTrue("JPEG100 error $nowError should improve on JPEG95 $oldError", nowError < oldError)
-        Log.i("PhotoQualityTest", "Photographic outside-region RGB MAE: JPEG100=${nowError.toDouble() / count / 3}, JPEG95=${oldError.toDouble() / count / 3}; PNG exact")
+        Log.i("PhotoQualityTest", "Photographic outside-mask RGB MAE: JPEG100=${nowError.toDouble() / count / 3}, JPEG95=${oldError.toDouble() / count / 3}; PNG exact")
         assertEquals(full.width, jpg.width); assertEquals(full.height, jpg.height)
         assertArrayEquals(originalBytes, bytes(uri))
         for ((name, bitmap) in listOf("original" to full, "lama-png" to png, "jpeg100" to jpg, "jpeg95" to old)) {

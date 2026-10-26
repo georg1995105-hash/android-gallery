@@ -13,6 +13,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import java.nio.ByteBuffer
 import io.personal.gallery.core.edit.Affine
 import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.EditGeometry
@@ -231,16 +232,22 @@ object PhotoRenderer {
                     true, out.colorSpace ?: android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                 val lc = Canvas(layer)
                 lc.drawBitmap(patch, null, RectF(r).apply { offset(-area.left.toFloat(), -area.top.toFloat()) }, Paint(Paint.FILTER_BITMAP_FLAG))
-                // extractAlpha may shrink/offset its image. DST_IN only affects its draw bounds:
-                // leaving any part of the patch outside them would keep unmasked model context.
-                // Normalize coverage to the entire tile, then intersect with the exact hard hole.
-                coverage = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ALPHA_8)
-                val mc = Canvas(coverage)
-                mc.drawBitmap(mask, null, RectF(offset[0].toFloat(), offset[1].toFloat(),
-                    (offset[0] + mask.width).toFloat(), (offset[1] + mask.height).toFloat()), null)
-                mc.drawBitmap(hard, null, Rect(0, 0, area.width(), area.height()), Paint().apply {
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-                })
+                // ALPHA_8 is a coverage mask in Canvas, not an RGBA source image:
+                // drawing it with DST_IN does not clear uncovered destination pixels.
+                // Materialize the alpha in RGBA and cover the whole tile, including alpha=0.
+                coverage = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ARGB_8888)
+                val hardBytes = ByteBuffer.allocate(hard.rowBytes * hard.height).also { hard.copyPixelsToBuffer(it) }
+                val softBytes = ByteBuffer.allocate(mask.rowBytes * mask.height).also { mask.copyPixelsToBuffer(it) }
+                val rgba = IntArray(area.width() * area.height())
+                for (y in 0 until area.height()) for (x in 0 until area.width()) {
+                    val mx = x - offset[0]
+                    val my = y - offset[1]
+                    val soft = if (mx in 0 until mask.width && my in 0 until mask.height)
+                        softBytes.get(my * mask.rowBytes + mx).toInt() and 255 else 0
+                    val alpha = minOf(hardBytes.get(y * hard.rowBytes + x).toInt() and 255, soft)
+                    rgba[y * area.width() + x] = (alpha shl 24) or 0x00FFFFFF
+                }
+                coverage.setPixels(rgba, 0, area.width(), 0, 0, area.width(), area.height())
                 lc.drawBitmap(coverage, null, Rect(0, 0, area.width(), area.height()), Paint().apply {
                     xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
                 })
@@ -264,7 +271,7 @@ object PhotoRenderer {
             val side = regionSide(it.region, srcW, srcH)
             val edge = 512 + 2 * ceil(InpaintMath.featherPx(side) * 3 + 2).toInt()
             minOf(edge, ceil(it.region.width * srcW).toInt()).toLong() *
-                minOf(edge, ceil(it.region.height * srcH).toInt()) * 15
+                minOf(edge, ceil(it.region.height * srcH).toInt()) * 24
         } ?: 0L
 
     private fun redact(bitmap: Bitmap, canvas: Canvas, rectF: RectF, r: Annotation.Redaction, maxSidePx: Float) {
