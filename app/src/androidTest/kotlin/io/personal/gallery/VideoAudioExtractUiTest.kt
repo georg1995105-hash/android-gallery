@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -60,10 +61,12 @@ class VideoAudioExtractUiTest {
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("media_$videoId").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("media_$videoId").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
-        // Панель просмотра видео скрывается через 3 с; касание по кадру показывает её снова.
+        // Панель просмотра видео скрывается через 3 с; одиночное касание по кадру показывает её снова.
+        // Не в центр (там кнопка воспроизведения) и с паузой больше окна двойного касания.
         for (attempt in 1..5) {
             if (compose.onAllNodesWithTag("viewer_edit").fetchSemanticsNodes().isNotEmpty()) break
-            compose.onNodeWithTag("viewer_pager").performTouchInput { click(center) }
+            compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .5f, height * .25f)) }
+            compose.mainClock.advanceTimeBy(600)
             compose.waitForIdle()
         }
         compose.onNodeWithTag("viewer_edit").performClick()
