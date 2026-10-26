@@ -3,6 +3,11 @@ name: Emulator tests
 # Эмулятор дорогой по минутам: запускается вручную перед выпуском этапа, а не на каждый пуш.
 on:
   workflow_dispatch:
+    inputs:
+      tests:
+        description: 'Классы/методы через запятую (io.personal.gallery.Класс#метод). Пусто — все тесты.'
+        required: false
+        default: ''
   push:
     tags: ['eraser-check-*', 'gesture-check-*', 'migration-check-*', 'quality-check-*', 'quality-pixel-*', 'quality-ui-*', 'touch-check-*']
 
@@ -68,6 +73,8 @@ jobs:
           disk-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: tools/run_emulator_tests.sh
+        env:
+          TESTS_FILTER: ${{ inputs.tests }}
 
       - name: Upload test reports
         if: always()
