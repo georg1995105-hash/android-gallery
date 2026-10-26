@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1230,8 +1229,7 @@ private fun CropPanel(
                 onValueChangeFinished = onStraightenDone,
                 valueRange = -45f..45f,
                 colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
-                // Как у SeekBar: перетаскивание ползунка у края экрана не перехватывается жестом «Назад».
-                modifier = Modifier.testTag("crop_straighten").systemGestureExclusion(),
+                modifier = Modifier.testTag("crop_straighten"),
             )
         }
     }
@@ -1330,7 +1328,7 @@ private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPoin
             onValueChangeFinished = { onCommit(draft) },
             valueRange = range,
             colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
-            modifier = Modifier.weight(1f).systemGestureExclusion(),
+            modifier = Modifier.weight(1f),
         )
     }
 }

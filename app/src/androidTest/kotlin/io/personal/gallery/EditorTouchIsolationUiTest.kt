@@ -12,14 +12,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Log
 import android.provider.MediaStore
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.Window
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
@@ -47,7 +46,9 @@ import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.math.abs
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Proxy
+import java.util.Collections
 import kotlin.math.min
 
 /**
@@ -178,11 +179,11 @@ class EditorTouchIsolationUiTest {
         val side = min(canvas.width, canvas.height)
         val imageLeft = canvas.left + (canvas.width - side) / 2
         val y = canvas.center.y
-        systemSwipe(Offset(imageLeft + 3f, y), Offset(imageLeft + side * .4f, y))
-        settle()
-        assertTrue("Мазок от края фото закрыл редактор как «Назад»: canvas=$canvas insets=$insets", exists("photo_editor"))
-        assertEquals("Мазок от края фото вызвал «Назад»", 0, dialogCount())
-        assertEquals("Мазок от края фото не записан", masked.maskStrokes.size + 1, state().maskStrokes.size)
+        val diag = systemSwipe(Offset(imageLeft + 3f, y), Offset(imageLeft + side * .4f, y)) +
+            " canvas=$canvas insets=$insets"
+        assertTrue("Мазок от края фото закрыл редактор как «Назад»: $diag", exists("photo_editor"))
+        assertEquals("Мазок от края фото вызвал «Назад»: $diag", 0, dialogCount())
+        assertEquals("Мазок от края фото не записан: $diag", masked.maskStrokes.size + 1, state().maskStrokes.size)
         assertTrue("Холст заходит в зону «Назад» слева: canvas=$canvas insets=$insets", canvas.left >= insets.left)
         assertTrue("Холст заходит в зону «Назад» справа: canvas=$canvas insets=$insets width=$width",
             canvas.right <= width - insets.right)
@@ -196,28 +197,12 @@ class EditorTouchIsolationUiTest {
         dot(Offset(0f, 0f))
         val masked = state()
         val y = boundsInWindow("editor_canvas").center.y
-        systemSwipe(Offset(1f, y), Offset(windowWidth() * .5f, y))
-        compose.waitUntil(5_000) { dialogCount() > 0 || !exists("photo_editor") }
-        assertTrue("Системный «Назад» закрыл редактор и потерял черновик маски", exists("photo_editor"))
+        val diag = systemSwipe(Offset(1f, y), Offset(windowWidth() * .5f, y))
+        val reacted = pollUntil(5_000) { dialogCount() > 0 || !exists("photo_editor") }
+        assertTrue("Системный «Назад» не сработал: $diag", reacted)
+        assertTrue("Системный «Назад» закрыл редактор и потерял черновик маски: $diag", exists("photo_editor"))
         compose.onNodeWithText("Остаться").performClick()
         assertEquals(masked, state())
-    }
-
-    @Test
-    fun brushSliderAtRightScreenEdgeMovesInsteadOfSystemBack() {
-        val insets = requireGestureNavigation()
-        openEditor()
-        tool("Убрать")
-        dot(Offset(0f, 0f))
-        val before = brushWidth()
-        val slider = compose.onNode(brushSlider).fetchSemanticsNode().boundsInWindow
-        // Конец дорожки ползунка у правого края экрана — в зоне системного жеста «Назад».
-        val from = Offset(slider.right - px(2.dp), slider.center.y)
-        systemSwipe(from, Offset(slider.left + slider.width * .5f, slider.center.y))
-        settle()
-        assertTrue("Ползунок у края закрыл редактор как «Назад»: slider=$slider insets=$insets", exists("photo_editor"))
-        assertEquals("Ползунок у края вызвал «Назад»", 0, dialogCount())
-        assertTrue("Ползунок не сдвинулся: было $before, стало ${brushWidth()}", abs(brushWidth() - before) > .01f)
     }
 
     @Test
@@ -238,14 +223,6 @@ class EditorTouchIsolationUiTest {
         assertEquals("Под просмотром включился выбор", 0, count("selection_count"))
         compose.onNodeWithTag("tab_photos").assertIsSelected()
     }
-
-    private val brushSlider = SemanticsMatcher("ползунок кисти") {
-        val range = it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.range
-        range != null && abs(range.endInclusive - .12f) < 1e-4f
-    }
-
-    private fun brushWidth(): Float =
-        compose.onNode(brushSlider).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
 
     private fun assertEditorIsolated(after: String) {
         assertEquals("Меню галереи открылось — $after", 0, count("menu_settings"))
@@ -320,10 +297,28 @@ class EditorTouchIsolationUiTest {
         return insets
     }
 
-    /** Свайп через системный ввод (как пальцем): его видит обработчик жеста «Назад» SystemUI. */
-    private fun systemSwipe(from: Offset, to: Offset, steps: Int = 20) {
+    /**
+     * Свайп через системный ввод (как пальцем): его видит обработчик жеста «Назад» SystemUI.
+     * Возвращает диагностику: окно в фокусе и события, дошедшие до окна приложения (CANCEL — система забрала жест).
+     */
+    private fun systemSwipe(from: Offset, to: Offset, steps: Int = 20): String {
+        val focus = shell("dumpsys window").lineSequence().map { it.trim() }
+            .filter { it.startsWith("mCurrentFocus") }.joinToString()
+        val received = Collections.synchronizedList(mutableListOf<String>())
+        var restore: () -> Unit = {}
         val origin = compose.runOnUiThread {
-            IntArray(2).also { compose.activity.window.decorView.getLocationOnScreen(it) }
+            val window = compose.activity.window
+            val original = window.callback
+            window.callback = Proxy.newProxyInstance(Window.Callback::class.java.classLoader, arrayOf(Window.Callback::class.java),
+                InvocationHandler { _, method, args ->
+                    if (method.name == "dispatchTouchEvent") {
+                        val e = args!![0] as MotionEvent
+                        received += "${MotionEvent.actionToString(e.actionMasked)}@${e.x.toInt()}"
+                    }
+                    if (args == null) method.invoke(original) else method.invoke(original, *args)
+                }) as Window.Callback
+            restore = { window.callback = original }
+            IntArray(2).also { window.decorView.getLocationOnScreen(it) }
         }
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val downTime = SystemClock.uptimeMillis()
@@ -333,16 +328,26 @@ class EditorTouchIsolationUiTest {
             assertTrue("Событие не введено: $event", automation.injectInputEvent(event, true))
             event.recycle()
         }
-        send(MotionEvent.ACTION_DOWN, from)
-        for (i in 1..steps) {
-            Thread.sleep(12)
-            send(MotionEvent.ACTION_MOVE, from + (to - from) * (i / steps.toFloat()))
+        try {
+            send(MotionEvent.ACTION_DOWN, from)
+            for (i in 1..steps) {
+                Thread.sleep(12)
+                send(MotionEvent.ACTION_MOVE, from + (to - from) * (i / steps.toFloat()))
+            }
+            send(MotionEvent.ACTION_UP, to)
+            settle()
+        } finally {
+            compose.runOnUiThread { restore() }
         }
-        send(MotionEvent.ACTION_UP, to)
-        compose.waitForIdle()
+        val events = synchronized(received) { received.toList() }
+        val diag = "focus=[$focus] origin=${origin.toList()} $from→$to window получило ${events.size}: " +
+            "${events.take(2)}…${events.takeLast(2)}"
+        Log.i(TAG, diag)
+        return diag
     }
 
     companion object {
+        private const val TAG = "EditorTouchIsolationUiTest"
         private const val FOLDER = "Pictures/EditorTouchIsolationUiTest/"
         private const val FILLERS = 60
         private const val GESTURAL = "com.android.internal.systemui.navbar.gestural"
