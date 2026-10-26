@@ -4,7 +4,7 @@ name: Emulator tests
 on:
   workflow_dispatch:
   push:
-    tags: ['eraser-check-*', 'gesture-check-*', 'migration-check-*', 'quality-check-*']
+    tags: ['eraser-check-*', 'gesture-check-*', 'migration-check-*', 'quality-check-*', 'quality-pixel-*', 'quality-ui-*']
 
 concurrency:
   group: emulator-${{ github.ref }}

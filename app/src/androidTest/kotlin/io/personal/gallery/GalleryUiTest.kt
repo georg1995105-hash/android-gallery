@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
@@ -80,6 +82,36 @@ class GalleryUiTest {
         assertTrue(grid.width > compose.activity.resources.displayMetrics.widthPixels * .95f)
         listOf("photos", "folders", "favorites", "trash").forEach { compose.onNodeWithTag("tab_$it").assertExists() }
         assertEquals(0, compose.onAllNodesWithTag("search").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun pinchGridChangesDensityBothWaysWithoutOpeningOrSelecting() {
+        waitForGrid()
+        val tag = if (compose.onAllNodesWithTag("media_${fixtureIds.first()}").fetchSemanticsNodes().isNotEmpty())
+            "media_${fixtureIds.first()}" else "media_${fixtureIds.last()}"
+        fun width() = compose.onNodeWithTag(tag).fetchSemanticsNode().size.width
+        fun pinch(expand: Boolean) {
+            compose.onNodeWithTag("media_grid").performTouchInput {
+                val from = width * if (expand) .12f else .32f
+                val to = width * if (expand) .32f else .12f
+                down(0, center - Offset(from, 0f)); down(1, center + Offset(from, 0f))
+                for (i in 0..12) {
+                    val radius = from + (to - from) * i / 12
+                    moveTo(0, center - Offset(radius, 0f), delayMillis = 20)
+                    moveTo(1, center + Offset(radius, 0f), delayMillis = 20)
+                }
+                up(0); up(1)
+            }
+            compose.waitForIdle()
+        }
+        val initial = width()
+        pinch(false)
+        compose.waitUntil(10_000) { width() < initial }
+        pinch(true)
+        compose.waitUntil(10_000) { width() == initial }
+        assertEquals(0, compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().size)
+        saveQualityEvidence("photo-grid.png", compose.onNodeWithTag("media_grid").captureToImage().asAndroidBitmap())
     }
 
     @Test
@@ -171,6 +203,7 @@ class GalleryUiTest {
         }
         compose.onNodeWithTag("folder_GalleryUiTest").assertTextContains(
             "${io.personal.gallery.core.RuFormats.plural(FIXTURES, "файл", "файла", "файлов")} · ${io.personal.gallery.core.RuFormats.size(total)}")
+        saveQualityEvidence("folders.png", compose.onNodeWithTag("folders_grid").captureToImage().asAndroidBitmap())
         compose.onNodeWithTag("folder_GalleryUiTest").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_grid").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tab_photos").performClick()

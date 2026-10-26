@@ -219,6 +219,7 @@ object PhotoRenderer {
             val hard = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ALPHA_8)
             var mask: Bitmap? = null
             var layer: Bitmap? = null
+            var coverage: Bitmap? = null
             try {
                 drawMaskStrokes(Canvas(hard), a.strokes, srcW, srcH, local, scale,
                     InpaintMath.dilationPx(side), 0f)
@@ -230,17 +231,29 @@ object PhotoRenderer {
                     true, out.colorSpace ?: android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                 val lc = Canvas(layer)
                 lc.drawBitmap(patch, null, RectF(r).apply { offset(-area.left.toFloat(), -area.top.toFloat()) }, Paint(Paint.FILTER_BITMAP_FLAG))
-                lc.drawBitmap(mask, offset[0].toFloat(), offset[1].toFloat(), Paint().apply {
+                // extractAlpha may shrink/offset its image. DST_IN only affects its draw bounds:
+                // leaving any part of the patch outside them would keep unmasked model context.
+                // Normalize coverage to the entire tile, then intersect with the exact hard hole.
+                coverage = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ALPHA_8)
+                val mc = Canvas(coverage)
+                mc.drawBitmap(mask, null, RectF(offset[0].toFloat(), offset[1].toFloat(),
+                    (offset[0] + mask.width).toFloat(), (offset[1] + mask.height).toFloat()), null)
+                mc.drawBitmap(hard, null, Rect(0, 0, area.width(), area.height()), Paint().apply {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                })
+                lc.drawBitmap(coverage, null, Rect(0, 0, area.width(), area.height()), Paint().apply {
                     xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
                 })
                 canvas.save()
                 canvas.clipRect(tile)
-                canvas.drawBitmap(layer, area.left.toFloat(), area.top.toFloat(), null)
+                // Explicit pixel bounds also prevent bitmap-density scaling.
+                canvas.drawBitmap(layer, null, area, null)
                 canvas.restore()
             } finally {
                 hard.recycle()
                 mask?.recycle()
                 layer?.recycle()
+                coverage?.recycle()
             }
         }
     }
@@ -251,7 +264,7 @@ object PhotoRenderer {
             val side = regionSide(it.region, srcW, srcH)
             val edge = 512 + 2 * ceil(InpaintMath.featherPx(side) * 3 + 2).toInt()
             minOf(edge, ceil(it.region.width * srcW).toInt()).toLong() *
-                minOf(edge, ceil(it.region.height * srcH).toInt()) * 14
+                minOf(edge, ceil(it.region.height * srcH).toInt()) * 15
         } ?: 0L
 
     private fun redact(bitmap: Bitmap, canvas: Canvas, rectF: RectF, r: Annotation.Redaction, maxSidePx: Float) {

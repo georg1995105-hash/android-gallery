@@ -36,7 +36,6 @@ class PhotoQualityTest {
     private val resolver = context.contentResolver
     private val media = mutableListOf<Uri>()
     private val files = mutableListOf<File>()
-    private val evidence = File(context.getExternalFilesDir(null), "quality-evidence").apply { mkdirs() }
     private fun read(uri: Uri) = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) {
         d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE; d.isMutableRequired = true
     }
@@ -93,6 +92,20 @@ class PhotoQualityTest {
         val strokes = listOf(MaskStroke(listOf(NPoint(.48f, .47f), NPoint(.52f, .49f)), .03f, false))
         val a = Annotation.Inpaint(region, strokes, "test")
         val patch = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        // Reproduce the old first tile independently; record exact bounds/alpha before the fix.
+        val emptyHard = Bitmap.createBitmap(533, 533, Bitmap.Config.ALPHA_8)
+        val alphaOffset = IntArray(2)
+        val oldAlpha = emptyHard.extractAlpha(Paint().apply {
+            maskFilter = BlurMaskFilter(6.144f, BlurMaskFilter.Blur.INNER)
+        }, alphaOffset)
+        val oldLayer = Bitmap.createBitmap(533, 533, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        Canvas(oldLayer).drawBitmap(oldAlpha, alphaOffset[0].toFloat(), alphaOffset[1].toFloat(), Paint().apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        })
+        Log.i("PhotoQualityTest", "Legacy empty tile: mask=${oldAlpha.width}x${oldAlpha.height}, offset=${alphaOffset.contentToString()}, " +
+            "hardAlpha=${Color.alpha(emptyHard.getPixel(0,0))}, filteredAlpha=${Color.alpha(oldAlpha.getPixel(0,0))}, " +
+            "layerCorner=${Integer.toHexString(oldLayer.getPixel(0,0))}; densities=${emptyHard.density}/${oldAlpha.density}/${oldLayer.density}/${full.density}")
+        emptyHard.recycle(); oldAlpha.recycle(); oldLayer.recycle()
         val state = PhotoEditState(annotations = listOf(a))
         val patches = mapOf("test" to patch)
         val comp = PhotoRenderer.composite(full, state.annotations, full.width, full.height, scale = 1f, patches = patches)
@@ -111,7 +124,7 @@ class PhotoQualityTest {
             for (x in 0 until full.width) {
                 val mx = x - 1536; val my = y - 768
                 if (mx !in 0 until 1024 || my !in 0 until 1024 || Color.alpha(hard.getPixel(mx, my)) == 0) {
-                    if (beforeRow[x] != afterRow[x]) fail("Outside model hole: $x,$y")
+                    if (beforeRow[x] != afterRow[x]) fail("Outside model hole: $x,$y; before=${Integer.toHexString(beforeRow[x])}, after=${Integer.toHexString(afterRow[x])}, hard=${if (mx in 0 until 1024 && my in 0 until 1024) Color.alpha(hard.getPixel(mx,my)) else -1}")
                     outside++
                 }
             }
@@ -161,7 +174,7 @@ class PhotoQualityTest {
         assertEquals(full.width, jpg.width); assertEquals(full.height, jpg.height)
         assertArrayEquals(originalBytes, bytes(uri))
         for ((name, bitmap) in listOf("original" to full, "lama-png" to png, "jpeg100" to jpg, "jpeg95" to old)) {
-            File(evidence, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            saveQualityEvidence("$name.png", bitmap)
         }
         listOf(source.preview, full, expected, png, jpg, old).forEach { it.recycle() }; patches.values.forEach { it.recycle() }
     }
@@ -190,15 +203,19 @@ class PhotoQualityTest {
     @Test fun wideColorPngRetainsProfileAndPixels() {
         val cs = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
         val bitmap = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888, false, cs)
-        Canvas(bitmap).drawColor(Color.valueOf(.95f, .12f, .1f, 1f, cs).toArgb())
+        Canvas(bitmap).drawRect(0f, 0f, 640f, 480f, Paint().apply {
+            setColor(Color.pack(.95f, .12f, .1f, 1f, cs))
+        })
         val (item, uri) = fixture(bitmap)
         val source = PhotoRenderer.loadPreview(context, uri, item.mimeType)
         val original = read(uri)
         val saved = read(export(item, source, PhotoEditState(), emptyMap(), PhotoExportFormat.PNG))
         assertEquals(original.colorSpace, saved.colorSpace)
         assertTrue(original.sameAs(saved))
-        Log.i("PhotoQualityTest", "PNG color space: ${saved.colorSpace}")
-        listOf(source.preview, original, saved).forEach { it.recycle() }
+        val jpeg = read(export(item, source, PhotoEditState(), emptyMap(), PhotoExportFormat.JPEG))
+        assertEquals(original.colorSpace, jpeg.colorSpace)
+        Log.i("PhotoQualityTest", "PNG/JPEG color space: ${saved.colorSpace} / ${jpeg.colorSpace}")
+        listOf(source.preview, original, saved, jpeg).forEach { it.recycle() }
     }
 
     @Test fun ultraHdrIsDetectedAndExportDoesNotReuseStaleGainmap() {

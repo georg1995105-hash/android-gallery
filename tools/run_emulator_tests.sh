@@ -2,6 +2,10 @@
 set -uo pipefail
 args=()
 case "${GITHUB_REF_NAME:-}" in
+  quality-pixel-*)
+    args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.PhotoQualityTest#fullResolutionPngKeepsEveryPixelOutsideModelHoleAndIdentityAvoidsResampling') ;;
+  quality-ui-*)
+    args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.GalleryUiTest,io.personal.gallery.PhotoQualityTest#wideColorPngRetainsProfileAndPixels') ;;
   gesture-check-*)
     args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.PhotoEraserUiTest#twoFingersZoomAndPanWithoutPaintingAndBrushCoordinatesStayAccurate') ;;
   migration-check-*)
@@ -24,6 +28,6 @@ for path in Path('app/build/outputs/androidTest-results').rglob('*.xml'):
 PY
 fi
 mkdir -p app/build/quality-evidence
-adb pull /sdcard/Android/data/io.personal.gallery/files/quality-evidence/. app/build/quality-evidence/ || true
+adb pull /sdcard/Download/GalleryQualityEvidence/. app/build/quality-evidence/ || true
 adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I PhotoQualityTest:I
 exit "$status"
