@@ -14,12 +14,14 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -57,7 +59,13 @@ class VideoAudioExtractUiTest {
         compose.onNodeWithTag("tab_photos").performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("media_$videoId").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("media_$videoId").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_edit").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
+        // Панель просмотра видео скрывается через 3 с; касание по кадру показывает её снова.
+        for (attempt in 1..5) {
+            if (compose.onAllNodesWithTag("viewer_edit").fetchSemanticsNodes().isNotEmpty()) break
+            compose.onNodeWithTag("viewer_pager").performTouchInput { click(center) }
+            compose.waitForIdle()
+        }
         compose.onNodeWithTag("viewer_edit").performClick()
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("tool_Звук").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tool_Звук").performClick()
