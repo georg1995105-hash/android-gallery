@@ -1,5 +1,6 @@
 package io.personal.gallery.ui.editor
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -20,6 +21,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Slider
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -29,7 +33,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -145,5 +151,77 @@ fun ColorSwatches(selected: Int, onSelect: (Int) -> Unit, colors: List<Int> = Ed
                     .semantics { contentDescription = paletteNames.getOrElse(i) { "Цвет" } },
             )
         }
+    }
+}
+
+/**
+ * Ползунок редакторов: круглый маркер и сплошная дорожка — без вертикальной черты, разрыва у маркера
+ * и точек-ограничителей стандартного Material 3.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null,
+    enabled: Boolean = true,
+) {
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = valueRange,
+        thumb = { SliderDot() },
+        track = { state ->
+            val span = (state.valueRange.endInclusive - state.valueRange.start).takeIf { it > 0f } ?: 1f
+            SliderLine(0f, ((state.value - state.valueRange.start) / span).coerceIn(0f, 1f))
+        },
+    )
+}
+
+/** Двойной ползунок (обрезка видео) в том же виде, что [EditorSlider]. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorRangeSlider(
+    value: ClosedFloatingPointRange<Float>,
+    onValueChange: (ClosedFloatingPointRange<Float>) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+) {
+    RangeSlider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        valueRange = valueRange,
+        startThumb = { SliderDot() },
+        endThumb = { SliderDot() },
+        track = { state ->
+            val start = state.valueRange.start
+            val span = (state.valueRange.endInclusive - start).takeIf { it > 0f } ?: 1f
+            SliderLine(
+                ((state.activeRangeStart - start) / span).coerceIn(0f, 1f),
+                ((state.activeRangeEnd - start) / span).coerceIn(0f, 1f),
+            )
+        },
+    )
+}
+
+@Composable
+private fun SliderDot() {
+    Box(Modifier.size(20.dp).background(GalleryColors.Accent, CircleShape))
+}
+
+/** Дорожка: неактивная часть приглушена, выбранный отрезок [from]..[to] (доли ширины) — акцентный. */
+@Composable
+private fun SliderLine(from: Float, to: Float) {
+    Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+        val y = size.height / 2
+        val w = size.height
+        drawLine(GalleryColors.MutedText.copy(alpha = .45f), Offset(0f, y), Offset(size.width, y), w, StrokeCap.Round)
+        if (to > from) drawLine(GalleryColors.Accent, Offset(size.width * from, y), Offset(size.width * to, y), w, StrokeCap.Round)
     }
 }

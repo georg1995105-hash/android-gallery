@@ -263,7 +263,9 @@ object VideoTools {
             val span = (endUs - actualStart).coerceAtLeast(1)
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val next = sources.filter { !it.done && it.extractor.sampleTime >= 0 }.minByOrNull { it.extractor.sampleTime }
+                // Конец дорожки — только -1. Отрицательные метки бывают у AAC с задержкой кодера (список правок MP4):
+                // раньше такая дорожка считалась пустой, и звук пропадал целиком.
+                val next = sources.filter { !it.done && it.extractor.sampleTime != -1L }.minByOrNull { it.extractor.sampleTime }
                     ?: break
                 val ex = next.extractor
                 val t = ex.sampleTime
@@ -293,6 +295,26 @@ object VideoTools {
             runCatching { if (started) muxer?.stop() }
             runCatching { muxer?.release() }
             extractors.forEach { runCatching { it.release() } }
+        }
+    }
+
+    /** Что фактически оказалось в готовом файле: длительность и наличие звука/видео. */
+    data class OutputCheck(val durationMs: Long, val hasAudio: Boolean, val hasVideo: Boolean)
+
+    fun checkOutput(file: File): OutputCheck {
+        if (!file.isFile || file.length() == 0L) return OutputCheck(0, hasAudio = false, hasVideo = false)
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            OutputCheck(
+                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
+                hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes",
+                hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes",
+            )
+        } catch (e: Exception) {
+            OutputCheck(0, hasAudio = false, hasVideo = false)
+        } finally {
+            retriever.release()
         }
     }
 

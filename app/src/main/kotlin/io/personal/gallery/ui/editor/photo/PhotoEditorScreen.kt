@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -45,8 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,6 +91,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -107,6 +108,7 @@ import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.core.edit.PhotoViewport
 import io.personal.gallery.core.edit.RedactMode
+import io.personal.gallery.core.edit.RotationSnap
 import io.personal.gallery.core.edit.StrokeKind
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
@@ -114,6 +116,7 @@ import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.editor.ChipRow
 import io.personal.gallery.ui.editor.ColorSwatches
+import io.personal.gallery.ui.editor.EditorSlider
 import io.personal.gallery.ui.editor.EditorTopBar
 import io.personal.gallery.ui.editor.ToolTabs
 import io.personal.gallery.ui.theme.GalleryColors
@@ -569,8 +572,13 @@ private fun EditorBody(
     val crop = draftCrop ?: state.crop
     val displayCrop = if (tool == Tool.CROP) crop.copy(crop = NRect.FULL) else crop
 
-    // Один запрос → один готовый кадр. Старый bitmap никогда не выдаётся за новое состояние истории.
-    val request = remember(source, state.annotations, displayCrop) { PreviewRequest(state.annotations, displayCrop) }
+    // Черновик надписи во время перетаскивания или ползунка: виден сразу, в историю попадает по отпусканию.
+    var textDraft by remember { mutableStateOf<Pair<Int, Annotation.Text>?>(null) }
+    LaunchedEffect(state.annotations) { textDraft = null }
+    val annotations = textDraft?.takeIf { (i, _) -> state.annotations.getOrNull(i) is Annotation.Text }
+        ?.let { (i, t) -> state.annotations.toMutableList().also { it[i] = t } } ?: state.annotations
+    // Один запрос → один готовый кадр; подпись semantics всегда описывает показанный кадр.
+    val request = remember(source, annotations, displayCrop) { PreviewRequest(annotations, displayCrop) }
     val rendered by produceState<PhotoPreview?>(null, source, request) {
         var pending: Bitmap? = null
         try {
@@ -617,7 +625,8 @@ private fun EditorBody(
             val density = LocalDensity.current
             val boxW = with(density) { maxWidth.toPx() }
             val boxH = with(density) { maxHeight.toPx() }
-            val shown = if (comparing) null else rendered?.takeIf { it.request == request }
+            // Пока готовится новый кадр, остаётся предыдущий (со своей геометрией) — без мигания и индикатора.
+            val shown = if (comparing) null else rendered
             val bitmap = if (comparing) source.preview else shown?.bitmap
             if (bitmap != null) {
                 Image(
@@ -697,6 +706,7 @@ private fun EditorBody(
                     fillColor = fillColor,
                     selectedText = selectedText,
                     onSelectText = { selectedText = it },
+                    onDraftText = { idx, t -> textDraft = t?.let { idx to it } },
                     maskStrokes = maskStrokes,
                     maskErase = maskErase,
                     maskWidth = maskWidth,
@@ -779,7 +789,9 @@ private fun EditorBody(
                         val list = state.annotations.toMutableList()
                         list[idx] = updated
                         controller.commit(state.copy(annotations = list))
+                        textDraft = null
                     },
+                    onPreview = { idx, draft -> textDraft = draft?.let { idx to it } },
                     onDelete = { idx ->
                         val list = state.annotations.toMutableList()
                         list.removeAt(idx)
@@ -850,6 +862,7 @@ private fun ToolOverlay(
     fillColor: Int,
     selectedText: Int?,
     onSelectText: (Int?) -> Unit,
+    onDraftText: (Int, Annotation.Text?) -> Unit,
     maskStrokes: List<MaskStroke>,
     maskErase: Boolean,
     maskWidth: Float,
@@ -987,11 +1000,20 @@ private fun ToolOverlay(
                             val list = state.annotations.toMutableList()
                             list[idx] = (list[idx] as Annotation.Text).copy(center = center)
                             controller.commit(state.copy(annotations = list))
+                            onDraftText(idx, null)
                         }
                         moving = null
                     },
-                    onDragCancel = { moving = null },
-                    onDrag = { change, _ -> if (moving != null) center = mapping.screenToNorm(change.position) },
+                    onDragCancel = {
+                        moving?.let { onDraftText(it, null) }
+                        moving = null
+                    },
+                    onDrag = { change, _ ->
+                        moving?.let { idx ->
+                            center = mapping.screenToNorm(change.position)
+                            onDraftText(idx, (state.annotations[idx] as Annotation.Text).copy(center = center))
+                        }
+                    },
                 )
             }
         Tool.CROP -> Modifier.pointerInput(mapping, aspect) {
@@ -1122,17 +1144,8 @@ private fun ToolOverlay(
                 drawRect(GalleryColors.Accent, topLeftOf(a, b), sizeOf(a, b), style = Stroke(2.dp.toPx()))
             }
             Tool.REMOVE -> Unit
-            Tool.TEXT -> selectedText?.let { idx ->
-                val t = state.annotations.getOrNull(idx) as? Annotation.Text ?: return@let
-                val b = PhotoRenderer.textBounds(t, maxSide)
-                val c = mapping.normToScreen(t.center)
-                drawRect(
-                    GalleryColors.Accent,
-                    Offset(c.x + b.left * k, c.y + b.top * k),
-                    Size(b.width() * k, b.height() * k),
-                    style = Stroke(2.dp.toPx()),
-                )
-            }
+            // Выбранная надпись не обводится рамкой: её параметры видны на панели под фото.
+            Tool.TEXT -> Unit
             Tool.CROP -> {
                 val r = crop.crop
                 val tl = mapping.frameToScreen(r.left, r.top)
@@ -1223,12 +1236,11 @@ private fun CropPanel(
                 color = GalleryColors.SecondaryText,
                 fontSize = 12.sp,
             )
-            Slider(
+            EditorSlider(
                 value = straighten,
                 onValueChange = onStraighten,
                 onValueChangeFinished = onStraightenDone,
                 valueRange = -45f..45f,
-                colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
                 modifier = Modifier.testTag("crop_straighten"),
             )
         }
@@ -1255,14 +1267,16 @@ private fun TextPanel(
     onAdd: () -> Unit,
     onEdit: (Int) -> Unit,
     onUpdate: (Int, Annotation.Text) -> Unit,
+    onPreview: (Int, Annotation.Text?) -> Unit,
     onDelete: (Int) -> Unit,
 ) {
     val selected = selectedIndex?.let { texts.getOrNull(it) as? Annotation.Text }
+    // Кнопки делят строку поровну и не переносят подпись по буквам ни при каком размере шрифта.
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onAdd, modifier = Modifier.testTag("text_add")) { Text("Добавить надпись") }
+        PanelButton(if (selected == null) "Добавить надпись" else "Добавить", onAdd, Modifier.weight(1f).testTag("text_add"))
         if (selected != null && selectedIndex != null) {
-            OutlinedButton(onClick = { onEdit(selectedIndex) }) { Text("Изменить") }
-            OutlinedButton(onClick = { onDelete(selectedIndex) }) { Text("Удалить", color = GalleryColors.Danger) }
+            PanelButton("Изменить", { onEdit(selectedIndex) }, Modifier.weight(1f).testTag("text_edit"))
+            PanelButton("Удалить", { onDelete(selectedIndex) }, Modifier.weight(1f).testTag("text_delete"), GalleryColors.Danger)
         }
     }
     if (selected == null || selectedIndex == null) {
@@ -1270,11 +1284,29 @@ private fun TextPanel(
         return
     }
     ColorSwatches(selected.color, { onUpdate(selectedIndex, selected.copy(color = it)) })
-    LabeledSlider("Размер", selected.size, 0.015f..0.2f, { onUpdate(selectedIndex, selected.copy(size = it)) })
-    LabeledSlider("Поворот", selected.rotationDeg, -180f..180f, { onUpdate(selectedIndex, selected.copy(rotationDeg = it)) })
+    LabeledSlider(
+        "Размер", selected.size, 0.015f..0.2f, { onUpdate(selectedIndex, selected.copy(size = it)) },
+        onDraft = { onPreview(selectedIndex, selected.copy(size = it)) },
+        tag = "text_size",
+    )
+    LabeledSlider(
+        "Поворот", selected.rotationDeg, -180f..180f, { onUpdate(selectedIndex, selected.copy(rotationDeg = it)) },
+        onDraft = { onPreview(selectedIndex, selected.copy(rotationDeg = it)) },
+        valueText = { "${it.roundToInt()}°" },
+        snap = RotationSnap::snap,
+        resetTo = 0f,
+        tag = "text_rotation",
+    )
     Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Подложка для читаемости", color = GalleryColors.PrimaryText, modifier = Modifier.weight(1f))
         Switch(checked = selected.background, onCheckedChange = { onUpdate(selectedIndex, selected.copy(background = it)) })
+    }
+}
+
+@Composable
+private fun PanelButton(text: String, onClick: () -> Unit, modifier: Modifier, color: Color = GalleryColors.Accent) {
+    OutlinedButton(onClick = onClick, modifier = modifier, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
+        Text(text, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1316,20 +1348,52 @@ private fun RemovePanel(
     )
 }
 
-/** Ползунок, который применяет значение один раз — по отпусканию (одна запись в истории отмены). */
+/**
+ * Ползунок, который применяет значение один раз — по отпусканию (одна запись в истории отмены).
+ * [onDraft] показывает промежуточное значение сразу; [resetTo] добавляет кнопку возврата.
+ */
 @Composable
-private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onCommit: (Float) -> Unit) {
+private fun LabeledSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onCommit: (Float) -> Unit,
+    onDraft: (Float) -> Unit = {},
+    valueText: ((Float) -> String)? = null,
+    snap: (Float) -> Float = { it },
+    resetTo: Float? = null,
+    tag: String? = null,
+) {
     var draft by remember(value) { mutableFloatStateOf(value) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
-        Slider(
+        Text(
+            if (valueText == null) label else "$label ${valueText(draft)}",
+            color = GalleryColors.SecondaryText,
+            fontSize = 12.sp,
+            maxLines = 1,
+            modifier = Modifier.padding(end = 8.dp).then(if (valueText != null) Modifier.widthIn(min = 92.dp) else Modifier)
+                .then(if (tag != null) Modifier.testTag("${tag}_value") else Modifier),
+        )
+        EditorSlider(
             value = draft,
-            onValueChange = { draft = it },
+            onValueChange = {
+                draft = snap(it)
+                onDraft(draft)
+            },
             onValueChangeFinished = { onCommit(draft) },
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         )
+        if (resetTo != null) {
+            TextButton(
+                onClick = {
+                    draft = resetTo
+                    onCommit(resetTo)
+                },
+                enabled = draft != resetTo,
+                modifier = if (tag != null) Modifier.testTag("${tag}_reset") else Modifier,
+            ) { Text("Сброс", maxLines = 1) }
+        }
     }
 }
 

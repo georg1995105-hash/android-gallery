@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,9 +43,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -88,6 +87,8 @@ import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.editor.ChipRow
 import io.personal.gallery.ui.editor.ColorSwatches
+import io.personal.gallery.ui.editor.EditorRangeSlider
+import io.personal.gallery.ui.editor.EditorSlider
 import io.personal.gallery.ui.editor.EditorTopBar
 import io.personal.gallery.ui.editor.ToolTabs
 import io.personal.gallery.ui.theme.GalleryColors
@@ -194,6 +195,15 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 }
                 withContext(Dispatchers.IO) {
                     VideoTools.verifyNoHiddenContent(out)
+                    val check = VideoTools.checkOutput(out)
+                    if (!check.hasVideo || check.durationMs <= 0) throw VideoExportError("Видео получилось пустым")
+                    val expectAudio = when (e.audioMode) {
+                        AudioMode.KEEP -> i.audioMime != null
+                        AudioMode.MIX -> i.audioMime != null || e.addedAudio != null
+                        AudioMode.REPLACE -> e.addedAudio != null
+                        AudioMode.MUTE -> false
+                    }
+                    if (expectAudio && !check.hasAudio) throw VideoExportError("В сохранённом видео пропал звук")
                     val start = if (mode is SaveMode.Lossless) mode.startUs / 1000 else e.startMs
                     val id = VideoTools.publish(context, out, VideoTools.Kind.VIDEO, item, item.sortTimeMs + start)
                     withContext(Dispatchers.Main) {
@@ -207,6 +217,10 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         }
     }
 
+    /**
+     * Звук отдельным файлом. Сначала копирование AAC без перекодирования; если копирование невозможно,
+     * упало или файл получился неполным — перекодирование в AAC. Публикуется только проверенный файл.
+     */
     fun extractAudio() {
         val e = edit ?: return
         val i = info ?: return
@@ -214,21 +228,38 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             ops.message("В видео нет звуковой дорожки")
             return
         }
+        val expectedMs = e.endMs - e.startMs
         runJob("Извлечение звука…") {
             var file: File? = null
             try {
-                file = VideoTools.extractAudioLossless(context, uri, i, e.startMs * 1000, e.endMs * 1000, tempDir()) { progress = it }
-                val copied = file != null
-                if (file == null) {
-                    // Копирование потока невозможно (например, AMR/FLAC/PCM) — честно перекодируем в AAC.
-                    file = File(tempDir(), "audio_${System.currentTimeMillis()}.m4a")
-                    VideoTools.exportWithTransformer(context, uri, i, e, file, false, { progress = it }, audioOnly = true)
+                var copied: File? = try {
+                    VideoTools.extractAudioLossless(context, uri, i, e.startMs * 1000, e.endMs * 1000, tempDir()) { progress = it }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Exception) {
+                    null
+                }
+                if (copied != null) {
+                    val check = withContext(Dispatchers.IO) { VideoTools.checkOutput(copied!!) }
+                    // Копия должна содержать звук почти всей выбранной длины, иначе — честное перекодирование.
+                    if (!check.hasAudio || check.durationMs < expectedMs * 8 / 10) {
+                        copied.delete()
+                        copied = null
+                    }
+                }
+                file = copied ?: File(tempDir(), "audio_${System.currentTimeMillis()}.m4a").also {
+                    progress = 0f
+                    progressTitle = "Перекодирование звука в AAC…"
+                    VideoTools.exportWithTransformer(context, uri, i, e, it, false, { p -> progress = p }, audioOnly = true)
                 }
                 val result = file
+                val check = withContext(Dispatchers.IO) { VideoTools.checkOutput(result) }
+                if (!check.hasAudio || check.durationMs <= 0) throw VideoExportError("Файл звука получился пустым")
                 withContext(Dispatchers.IO) { VideoTools.publish(context, result, VideoTools.Kind.AUDIO, item, null) }
+                val format = if (copied != null && result.extension != "m4a") result.extension.uppercase() else "M4A (AAC)"
                 ops.message(
-                    if (copied) "Звук сохранён без перекодирования (Music/Галерея)"
-                    else "Звук перекодирован в AAC и сохранён (Music/Галерея)",
+                    "Звук сохранён: Music/Галерея, $format, ${fmt(check.durationMs)}" +
+                        if (copied != null) ", без перекодирования" else ", перекодирован",
                 )
             } finally {
                 file?.delete()
@@ -356,6 +387,13 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     }
 
     if (job != null) {
+        var elapsed by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(1000)
+                elapsed++
+            }
+        }
         AlertDialog(
             onDismissRequest = {},
             confirmButton = {},
@@ -363,8 +401,16 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             title = { Text(progressTitle) },
             text = {
                 Column {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = GalleryColors.Accent)
-                    Text("${(progress * 100).roundToInt()}%", modifier = Modifier.padding(top = 8.dp))
+                    // Пока кодер не сообщил прогресс, полоса бежит: видно, что работа идёт, а не зависла.
+                    if (progress > 0f) {
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = GalleryColors.Accent)
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = GalleryColors.Accent)
+                    }
+                    Text(
+                        (if (progress > 0f) "${(progress * 100).roundToInt()}% · " else "Подготовка · ") + "прошло $elapsed с",
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
                     Text("Оригинал не изменяется. Незавершённый файл не появится в галерее.", fontSize = 12.sp, color = GalleryColors.SecondaryText)
                 }
             },
@@ -505,6 +551,10 @@ private fun VideoPreview(uri: Uri, info: VideoInfo, edit: VideoEditState, onPosi
     }
 
     val turns = Math.floorMod(edit.quarterTurns, 4)
+    // На паузе плеер не перерисует кадр в изменённую поверхность (поворот, пропорции): просим кадр заново.
+    LaunchedEffect(player, turns, edit.aspect) {
+        if (!player.isPlaying) player.seekTo(player.currentPosition)
+    }
     val baseRatio = info.displayWidth.toFloat() / info.displayHeight
     val shownRatio = if (turns % 2 == 1) 1f / baseRatio else baseRatio
     val density = LocalDensity.current
@@ -607,7 +657,7 @@ private fun TrimPanel(uri: Uri, info: VideoInfo, edit: VideoEditState, positionM
                 drawLine(Color.White, Offset(p, 0f), Offset(p, size.height), 3f)
             }
         }
-        RangeSlider(
+        EditorRangeSlider(
             value = edit.startMs.toFloat()..edit.endMs.toFloat(),
             onValueChange = { r ->
                 val start = r.start.toLong()
@@ -615,7 +665,6 @@ private fun TrimPanel(uri: Uri, info: VideoInfo, edit: VideoEditState, positionM
                 onEdit(edit.copy(startMs = start, endMs = end.coerceAtMost(edit.durationMs)))
             },
             valueRange = 0f..edit.durationMs.toFloat(),
-            colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
             modifier = Modifier.testTag("trim_range"),
         )
         Text(
@@ -675,7 +724,8 @@ private fun AudioPanel(
         Text("Извлечь звук в отдельный файл")
     }
     Text(
-        "AAC сохраняется как .m4a без перекодирования; другие форматы перекодируются в AAC. MP3 не создаётся.",
+        "Сохраняется в Music/Галерея как .m4a (AAC) — открывается на телефонах, компьютерах и в мессенджерах. " +
+            "AAC копируется без перекодирования, другие форматы перекодируются; файл проверяется перед сохранением.",
         color = GalleryColors.SecondaryText,
         fontSize = 12.sp,
         modifier = Modifier.padding(horizontal = 16.dp),
@@ -686,16 +736,11 @@ private fun AudioPanel(
 private fun VolumeSlider(label: String, value: Float, onChange: (Float) -> Unit) {
     Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("$label: ${(value * 100).roundToInt()}%", color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = 0f..1f,
-            colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
-            modifier = Modifier.weight(1f),
-        )
+        EditorSlider(value = value, onValueChange = onChange, valueRange = 0f..1f, modifier = Modifier.weight(1f))
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TextPanelVideo(edit: VideoEditState, positionMs: Long, onEdit: (VideoEditState) -> Unit) {
     var selected by remember { mutableStateOf<Int?>(null) }
@@ -718,19 +763,20 @@ private fun TextPanelVideo(edit: VideoEditState, positionMs: Long, onEdit: (Vide
     if (t != null && idx != null) {
         fun update(n: VideoText) = onEdit(edit.copy(texts = edit.texts.toMutableList().also { it[idx] = n }))
         ColorSwatches(t.color, { update(t.copy(color = it)) })
-        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TextButton(onClick = { update(t.copy(centerY = 0.12f)) }) { Text("Вверху") }
             TextButton(onClick = { update(t.copy(centerY = 0.5f)) }) { Text("В центре") }
             TextButton(onClick = { update(t.copy(centerY = 0.85f)) }) { Text("Внизу") }
         }
         VolumeSliderLike("Размер", t.size, 0.03f..0.2f) { update(t.copy(size = it)) }
-        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(onClick = { if (positionMs < t.endMs) update(t.copy(startMs = positionMs)) }) { Text("Показ с текущего") }
-            TextButton(onClick = { if (positionMs > t.startMs) update(t.copy(endMs = positionMs)) }) { Text("До текущего") }
+        // Кнопки переносятся целиком на следующую строку, а не по буквам.
+        FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = { if (positionMs < t.endMs) update(t.copy(startMs = positionMs)) }) { Text("Показ с текущего", maxLines = 1) }
+            TextButton(onClick = { if (positionMs > t.startMs) update(t.copy(endMs = positionMs)) }) { Text("До текущего", maxLines = 1) }
             TextButton(onClick = {
                 selected = null
                 onEdit(edit.copy(texts = edit.texts.toMutableList().also { it.removeAt(idx) }))
-            }) { Text("Удалить", color = GalleryColors.Danger) }
+            }) { Text("Удалить", color = GalleryColors.Danger, maxLines = 1) }
         }
     } else if (edit.texts.isNotEmpty()) {
         Text("Нажмите на надпись в списке, чтобы настроить её.", color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
@@ -762,12 +808,6 @@ private fun TextPanelVideo(edit: VideoEditState, positionMs: Long, onEdit: (Vide
 private fun VolumeSliderLike(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = GalleryColors.Accent, activeTrackColor = GalleryColors.Accent),
-            modifier = Modifier.weight(1f),
-        )
+        EditorSlider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f))
     }
 }

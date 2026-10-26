@@ -304,3 +304,14 @@ object ExportMemory {
         return kotlin.math.sqrt(budgetBytes.toDouble() / need).toFloat().coerceIn(0.05f, 1f)
     }
 }
+
+/** Поворот надписи: целые градусы; в пределах 4° от 0, ±90 и ±180 значение притягивается к ним. */
+object RotationSnap {
+    private val anchors = floatArrayOf(-180f, -90f, 0f, 90f, 180f)
+
+    fun snap(deg: Float): Float {
+        val whole = Math.round(deg).toFloat()
+        val nearest = anchors.minBy { kotlin.math.abs(it - whole) }
+        return if (kotlin.math.abs(nearest - whole) <= 4f) nearest else whole
+    }
+}

@@ -13,6 +13,9 @@ case "${GITHUB_REF_NAME:-}" in
   migration-check-*)
     args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.LocalDataBackupTest') ;;
 esac
+if [ -n "${TESTS_FILTER:-}" ]; then
+  args=("-Pandroid.testInstrumentationRunnerArguments.class=${TESTS_FILTER}")
+fi
 status=0
 ./gradlew --no-daemon -PgallerySigning=test :app:connectedDebugAndroidTest "${args[@]}" || status=$?
 if [ "$status" -ne 0 ]; then
@@ -31,5 +34,5 @@ PY
 fi
 mkdir -p app/build/quality-evidence
 adb pull /sdcard/Download/GalleryQualityEvidence/. app/build/quality-evidence/ || true
-adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I PhotoQualityTest:I EditorTouchIsolationUiTest:I
+adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I PhotoQualityTest:I EditorTouchIsolationUiTest:I VideoAudioExtractUiTest:I
 exit "$status"

@@ -21,6 +21,16 @@ class PhotoEditTest {
     }
 
     @Test
+    fun rotationSnapsToStraightAnglesAndWholeDegrees() {
+        assertEquals(0f, RotationSnap.snap(3.6f), 0f)
+        assertEquals(0f, RotationSnap.snap(-2.2f), 0f)
+        assertEquals(90f, RotationSnap.snap(86.4f), 0f)
+        assertEquals(-180f, RotationSnap.snap(-176.6f), 0f)
+        assertEquals(15f, RotationSnap.snap(14.6f), 0f)
+        assertEquals(-5f, RotationSnap.snap(-5.4f), 0f)
+    }
+
+    @Test
     fun identityGeometryKeepsSize() {
         val g = EditGeometry.of(4000, 3000, CropState())
         assertEquals(4000, g.outWidth)

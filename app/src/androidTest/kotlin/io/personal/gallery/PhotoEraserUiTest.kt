@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.graphics.toPixelMap
@@ -119,6 +120,52 @@ class PhotoEraserUiTest {
         down(from)
         for (i in 1..12) moveTo(from + (to - from) * (i / 12f), delayMillis = 20)
         up()
+    }
+
+    @Test
+    fun textPanelFitsOneRowRotationSnapsResetsAndPreviewNeverBlanks() {
+        openEditor()
+        tool("Текст")
+        compose.onNodeWithTag("text_add").performClick()
+        compose.onNodeWithTag("text_input").performTextInput("Поворот")
+        compose.onNodeWithText("Готово").performClick()
+        waitRendered(state())
+        val add = compose.onNodeWithTag("text_add").fetchSemanticsNode().boundsInRoot
+        val edit = compose.onNodeWithTag("text_edit").fetchSemanticsNode().boundsInRoot
+        val delete = compose.onNodeWithTag("text_delete").fetchSemanticsNode().boundsInRoot
+        // Три кнопки в одной строке одинаковой высоты: «Удалить» не переносится по буквам.
+        assertEquals("Изменить не в строке: $add $edit", add.top, edit.top, 1f)
+        assertEquals("Удалить не в строке: $add $delete", add.top, delete.top, 1f)
+        assertEquals("Удалить выше соседей: $add $delete", add.height, delete.height, 1f)
+        fun text() = state().annotations.filterIsInstance<Annotation.Text>().single()
+        fun previewShown() = compose.onAllNodesWithTag("editor_preview").fetchSemanticsNodes().isNotEmpty()
+
+        compose.onNodeWithTag("text_rotation").performTouchInput {
+            down(center)
+            for (i in 1..10) moveTo(center + Offset(width * .01f * i, 0f), delayMillis = 20)
+            up()
+        }
+        // Пока готовится новый кадр, на экране остаётся предыдущий — без мигания.
+        assertTrue("Предпросмотр пропал во время перерисовки", previewShown())
+        val turned = text().rotationDeg
+        assertTrue("Поворот не применился: $turned", turned >= 20f)
+        assertEquals("Поворот не в целых градусах", Math.round(turned).toFloat(), turned, 0f)
+        compose.onNodeWithTag("text_rotation_value").assertTextContains("${Math.round(turned)}°", substring = true)
+        waitRendered(state())
+
+        compose.onNodeWithTag("text_rotation_reset").performClick()
+        assertEquals(0f, text().rotationDeg, 0f)
+        assertTrue("Предпросмотр пропал после сброса", previewShown())
+        // Касание в 3° от центра притягивается к 0°.
+        compose.onNodeWithTag("text_rotation").performTouchInput { click(center + Offset(width * .008f, 0f)) }
+        assertEquals(0f, text().rotationDeg, 0f)
+        compose.onNodeWithTag("text_rotation").performTouchInput { click(center + Offset(width * .06f, 0f)) }
+        assertTrue("Поворот касанием не применился: ${text().rotationDeg}", text().rotationDeg >= 10f)
+        waitRendered(state())
+
+        compose.onNodeWithTag("text_delete").performClick()
+        assertTrue(state().annotations.none { it is Annotation.Text })
+        waitRendered(state())
     }
 
     @Test
