@@ -137,10 +137,11 @@ object PhotoRenderer {
         pxPerSrc: Float,
         grow: Float,
         blurPx: Float,
+        antiAlias: Boolean = true,
     ) {
         val maxSide = max(srcW, srcH).toFloat()
         val blur = if (blurPx >= 0.5f) BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL) else null
-        val draw = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val draw = Paint(if (antiAlias) Paint.ANTI_ALIAS_FLAG else 0).apply {
             color = 0xFFFFFFFF.toInt()
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
@@ -222,8 +223,11 @@ object PhotoRenderer {
             var layer: Bitmap? = null
             var coverage: Bitmap? = null
             try {
+                // Binary hole: a pixel belongs to it only if its centre is inside the dilated strokes.
+                // Antialiased edge pixels (partial coverage) are outside the hole and must stay exact;
+                // their coverage also depends on float rounding of the region→tile transform.
                 drawMaskStrokes(Canvas(hard), a.strokes, srcW, srcH, local, scale,
-                    InpaintMath.dilationPx(side), 0f)
+                    InpaintMath.dilationPx(side), 0f, antiAlias = false)
                 val offset = IntArray(2)
                 mask = hard.extractAlpha(Paint().apply {
                     maskFilter = BlurMaskFilter(max(0.5f, feather * scale), BlurMaskFilter.Blur.INNER)
@@ -244,7 +248,10 @@ object PhotoRenderer {
                     val my = y - offset[1]
                     val soft = if (mx in 0 until mask.width && my in 0 until mask.height)
                         softBytes.get(my * mask.rowBytes + mx).toInt() and 255 else 0
-                    val alpha = minOf(hardBytes.get(y * hard.rowBytes + x).toInt() and 255, soft)
+                    // The inner blur is ~50% at the hole boundary; rescale 50..100% to 0..100% so the
+                    // feather reaches zero exactly at the binary edge (no step, no change outside).
+                    val inside = (hardBytes.get(y * hard.rowBytes + x).toInt() and 255) != 0
+                    val alpha = if (inside) ((soft - 128) * 255 + 63).div(127).coerceIn(0, 255) else 0
                     rgba[y * area.width() + x] = (alpha shl 24) or 0x00FFFFFF
                 }
                 coverage.setPixels(rgba, 0, area.width(), 0, 0, area.width(), area.height())
