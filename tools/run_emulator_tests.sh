@@ -8,6 +8,8 @@ case "${GITHUB_REF_NAME:-}" in
     args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.GalleryUiTest,io.personal.gallery.PhotoQualityTest#wideColorPngRetainsProfileAndPixels') ;;
   gesture-check-*)
     args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.PhotoEraserUiTest#twoFingersZoomAndPanWithoutPaintingAndBrushCoordinatesStayAccurate') ;;
+  touch-check-*)
+    args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.EditorTouchIsolationUiTest') ;;
   migration-check-*)
     args+=('-Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.LocalDataBackupTest') ;;
 esac
@@ -29,5 +31,5 @@ PY
 fi
 mkdir -p app/build/quality-evidence
 adb pull /sdcard/Download/GalleryQualityEvidence/. app/build/quality-evidence/ || true
-adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I PhotoQualityTest:I
+adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I PhotoQualityTest:I EditorTouchIsolationUiTest:I
 exit "$status"

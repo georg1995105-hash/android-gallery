@@ -19,10 +19,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -74,6 +80,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
@@ -258,7 +265,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
 
     fun requestExit() {
         if (saving != null || removing != null) return
-        if (controller.state.isUnchanged) onClose(null) else confirmExit = true
+        if (controller.state.hasUnsavedWork) confirmExit = true else onClose(null)
     }
     BackHandler { requestExit() }
 
@@ -601,8 +608,12 @@ private fun EditorBody(
     var maskWidth by remember { mutableFloatStateOf(0.03f) }
 
     Column(modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp).clipToBounds()
-            .testTag("editor_viewport").semantics { photoViewport = activeViewport }, contentAlignment = Alignment.Center) {
+        // Края холста — вне боковых зон системного жеста «Назад»: мазок от края фото остаётся мазком.
+        // При кнопочной навигации таких зон нет, и отступ прежний — 12 dp.
+        val canvasInsets = WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal)
+            .union(WindowInsets(left = 12.dp, right = 12.dp))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(canvasInsets).padding(vertical = 12.dp)
+            .clipToBounds().testTag("editor_viewport").semantics { photoViewport = activeViewport }, contentAlignment = Alignment.Center) {
             val density = LocalDensity.current
             val boxW = with(density) { maxWidth.toPx() }
             val boxH = with(density) { maxHeight.toPx() }
@@ -918,6 +929,9 @@ private fun ToolOverlay(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 down.consume()
                 var multiTouch = false
+                // Система отобрала касание (например, распознала жест «Назад»): Compose присылает
+                // отпускание, уже помеченное потреблённым. Такой мазок не записывается.
+                var cancelled = false
                 val first = currentMapping.screenToNorm(down.position)
                 val startedOnImage = first.x in 0f..1f && first.y in 0f..1f
                 livePoints.clear()
@@ -940,9 +954,10 @@ private fun ToolOverlay(
                                 if (livePoints.lastOrNull() != point) livePoints += point
                             }
                         }
+                        if (event.changes.any { it.changedToUpIgnoreConsumed() && it.isConsumed }) cancelled = true
                         event.changes.forEach { it.consume() }
                     } while (event.changes.any { it.pressed })
-                    if (!multiTouch && livePoints.isNotEmpty()) {
+                    if (!multiTouch && !cancelled && livePoints.isNotEmpty()) {
                         val stroke = MaskStroke(livePoints.toList(), maskWidth, maskErase)
                         controller.commit(controller.state.copy(maskStrokes = controller.state.maskStrokes + stroke))
                     }
