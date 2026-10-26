@@ -84,6 +84,14 @@ class PhotoEraserUiTest {
         val id = android.content.ContentUris.parseId(uri)
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("media_$id").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
+        // На медленном эмуляторе панель просмотра успевает скрыться (3 с); одиночное касание показывает её.
+        for (attempt in 1..5) {
+            if (compose.onAllNodesWithTag("viewer_edit").fetchSemanticsNodes().isNotEmpty()) break
+            compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .5f, height * .25f)) }
+            compose.mainClock.advanceTimeBy(600)
+            compose.waitForIdle()
+        }
         compose.onNodeWithTag("viewer_edit").performClick()
         waitRendered(PhotoEditState())
     }
