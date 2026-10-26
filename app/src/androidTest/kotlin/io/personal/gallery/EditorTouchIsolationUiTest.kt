@@ -138,9 +138,11 @@ class EditorTouchIsolationUiTest {
         dot(Offset(0f, 0f))
         val masked = state()
         compose.onNodeWithTag("editor_canvas").performTouchInput {
-            val from = center + Offset(-width * .2f, height * .1f)
+            // В долях стороны фото: на широком холсте планшета мазок тоже начинается на снимке.
+            val side = min(width, height).toFloat()
+            val from = center + Offset(-side * .2f, side * .1f)
             down(from)
-            for (i in 1..8) moveTo(from + Offset(width * .05f * i, 0f), delayMillis = 20)
+            for (i in 1..8) moveTo(from + Offset(side * .05f * i, 0f), delayMillis = 20)
             // Так Android отбирает касание у окна, когда распознал системный жест.
             cancel()
         }
