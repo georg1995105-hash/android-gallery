@@ -2,6 +2,7 @@ package io.personal.gallery.data.inpaint
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.ImageDecoder
@@ -24,14 +25,15 @@ object RegionReader {
      * Фрагмент [rect] в пикселях исходника после поворота по EXIF ([srcW]×[srcH] — размеры после поворота).
      * Уменьшается кратно двум, пока большая сторона не меньше [minSide]. Результат изменяемый.
      */
-    fun read(context: Context, uri: Uri, rect: Rect, srcW: Int, srcH: Int, minSide: Int): Bitmap {
+    fun read(context: Context, uri: Uri, rect: Rect, srcW: Int, srcH: Int, minSide: Int, colorSpace: ColorSpace? = null, maxSide: Int = Int.MAX_VALUE): Bitmap {
         var sample = 1
         while (max(rect.width(), rect.height()) / (sample * 2) >= minSide) sample *= 2
-        val viaRegion = runCatching { readRegion(context, uri, rect, srcW, srcH, sample) }
+        while ((max(rect.width(), rect.height()) + sample - 1) / sample > maxSide) sample *= 2
+        val viaRegion = runCatching { readRegion(context, uri, rect, srcW, srcH, sample, colorSpace) }
         viaRegion.exceptionOrNull()?.let { if (it is OutOfMemoryError) throw InpaintException("Недостаточно памяти, чтобы прочитать фрагмент фото") }
         viaRegion.getOrNull()?.let { return it }
         return try {
-            readWithImageDecoder(context, uri, rect, srcW, srcH, sample)
+            readWithImageDecoder(context, uri, rect, srcW, srcH, sample, colorSpace)
         } catch (e: OutOfMemoryError) {
             throw InpaintException("Недостаточно памяти, чтобы прочитать фрагмент фото")
         }
@@ -66,7 +68,7 @@ object RegionReader {
         ExifInterface.ORIENTATION_TRANSVERSE, ExifInterface.ORIENTATION_ROTATE_270,
     )
 
-    private fun readRegion(context: Context, uri: Uri, rect: Rect, srcW: Int, srcH: Int, sample: Int): Bitmap? {
+    private fun readRegion(context: Context, uri: Uri, rect: Rect, srcW: Int, srcH: Int, sample: Int, colorSpace: ColorSpace?): Bitmap? {
         val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
         pfd.use {
             val decoder = if (Build.VERSION.SDK_INT >= 31) {
@@ -93,6 +95,7 @@ object RegionReader {
                     inSampleSize = sample
                     inMutable = true
                     inPreferredConfig = Bitmap.Config.ARGB_8888
+                    if (colorSpace != null) inPreferredColorSpace = colorSpace
                 }
                 val raw = decoder.decodeRegion(rawRect, options) ?: return null
                 if (orientation == ExifInterface.ORIENTATION_NORMAL) return raw
@@ -112,7 +115,7 @@ object RegionReader {
         }
     }
 
-    private fun readWithImageDecoder(context: Context, uri: Uri, rect: Rect, srcW: Int, srcH: Int, sample: Int): Bitmap {
+    private fun readWithImageDecoder(context: Context, uri: Uri, rect: Rect, srcW: Int, srcH: Int, sample: Int, colorSpace: ColorSpace?): Bitmap {
         val s = 1f / sample
         val targetW = max(1, (srcW * s).roundToInt())
         val targetH = max(1, (srcH * s).roundToInt())
@@ -125,6 +128,7 @@ object RegionReader {
         return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, _, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired = true
+            if (colorSpace != null) decoder.setTargetColorSpace(colorSpace)
             if (sample > 1) decoder.setTargetSize(targetW, targetH)
             decoder.crop = crop
         }

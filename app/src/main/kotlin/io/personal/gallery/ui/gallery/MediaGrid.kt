@@ -129,7 +129,7 @@ fun MediaGrid(
         onRevealHandled()
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
         val cellPx = with(density) { ((maxWidth - GAP * (columns - 1)) / columns).toPx() }.toInt()
         val thumbPx = ThumbnailSize.bucket(cellPx)
         val zone = remember { ZoneId.systemDefault() }
@@ -182,7 +182,7 @@ private fun MonthHeader(label: String) {
         color = GalleryColors.PrimaryText,
         fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
-        modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
     )
 }
 

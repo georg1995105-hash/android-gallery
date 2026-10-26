@@ -7,7 +7,10 @@ data class FolderInfo(
     val count: Int,
     val cover: MediaItem,
     val latestMs: Long,
+    val sizeBytes: Long = 0,
 )
+
+data class MediaTotals(val count: Int = 0, val sizeBytes: Long = 0, val cover: MediaItem? = null)
 
 object Folders {
     /**
@@ -15,19 +18,31 @@ object Folders {
      * Порядок — по свежести последнего файла. [items] отсортированы от новых к старым.
      */
     fun build(items: List<MediaItem>): List<FolderInfo> {
-        val byBucket = LinkedHashMap<Long, MutableList<MediaItem>>()
-        for (item in items) byBucket.getOrPut(item.bucketId) { ArrayList() }.add(item)
-        return byBucket.map { (bucketId, list) ->
-            val cover = list.first()
-            FolderInfo(
-                bucketId = bucketId,
-                name = displayName(cover.bucketName, cover.relativePath),
-                relativePath = cover.relativePath,
-                count = list.size,
-                cover = cover,
-                latestMs = cover.sortTimeMs,
-            )
+        class Bucket(val cover: MediaItem, var count: Int = 0, var bytes: Long = 0)
+        val byBucket = LinkedHashMap<Long, Bucket>()
+        for (item in items) {
+            val bucket = byBucket.getOrPut(item.bucketId) { Bucket(item) }
+            bucket.count++
+            bucket.bytes += item.sizeBytes.coerceAtLeast(0)
+        }
+        return byBucket.map { (id, bucket) ->
+            val cover = bucket.cover
+            FolderInfo(id, displayName(cover.bucketName, cover.relativePath), cover.relativePath,
+                bucket.count, cover, cover.sortTimeMs, bucket.bytes)
         }.sortedByDescending { it.latestMs }
+    }
+
+    /** Virtual totals contain only the supplied accessible snapshot; no physical-file reads. */
+    fun totals(items: List<MediaItem>, video: Boolean): MediaTotals {
+        var count = 0
+        var bytes = 0L
+        var cover: MediaItem? = null
+        for (item in items) if (item.isVideo == video) {
+            count++
+            bytes += item.sizeBytes.coerceAtLeast(0)
+            if (cover == null) cover = item
+        }
+        return MediaTotals(count, bytes, cover)
     }
 
     /** Человекочитаемые названия для типичных папок; остальные — как есть. */

@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import io.personal.gallery.core.FolderInfo
 import io.personal.gallery.core.Folders
 import io.personal.gallery.core.GridModel
+import io.personal.gallery.core.MediaTotals
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.data.FavoritesStore
 import io.personal.gallery.data.MediaAccess
@@ -35,6 +36,8 @@ data class Library(
     val trashError: String?,
     val error: String?,
     val loadMs: Long,
+    val photosInfo: MediaTotals = MediaTotals(),
+    val videosInfo: MediaTotals = MediaTotals(),
 ) {
     companion object {
         val EMPTY = Library(false, emptyList(), emptyMap(), GridModel.EMPTY, emptyList(), emptyList(), null, null, 0)
@@ -150,6 +153,8 @@ class MediaRepository(
             trashError = trashResult.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
             error = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
             loadMs = SystemClock.elapsedRealtime() - started,
+            photosInfo = Folders.totals(items, video = false),
+            videosInfo = Folders.totals(items, video = true),
         )
         if (result.isSuccess) lastStamp = stamp
     }

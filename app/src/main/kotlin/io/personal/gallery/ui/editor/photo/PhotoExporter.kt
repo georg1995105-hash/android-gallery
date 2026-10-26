@@ -14,7 +14,6 @@ import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.edit.EditGeometry
-import io.personal.gallery.core.edit.ExportMemory
 import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.data.Permissions
 import io.personal.gallery.data.media.MediaStoreSource
@@ -45,6 +44,8 @@ data class ExportPlan(
     val reduced: Boolean get() = memoryScale < 1f
 }
 
+enum class PhotoExportFormat { JPEG, PNG }
+
 class ExportException(message: String) : Exception(message)
 
 /**
@@ -58,11 +59,17 @@ object PhotoExporter {
         val region = sourceRegion(source.srcWidth, source.srcHeight, geometry)
         val am = context.getSystemService(ActivityManager::class.java)
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        // Не больше половины свободной памяти и не больше 1,5 ГБ: оставляем запас системе и интерфейсу.
-        val budget = min(info.availMem / 2, 1_536L * 1024 * 1024)
+        // Leave memory for the process, encoder and UI; free system RAM alone is not the app budget.
+        val runtime = Runtime.getRuntime()
+        val heapHeadroom = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+        val budget = min(info.availMem / 2, (heapHeadroom - 32L * 1024 * 1024).coerceAtLeast(16L * 1024 * 1024))
         val extra = PhotoRenderer.inpaintTempBytes(state.annotations, source.srcWidth, source.srcHeight)
-        val scale = ExportMemory.maxScale(region.width(), region.height(), geometry.outWidth, geometry.outHeight, budget, extra)
-        val needed = ExportMemory.bytes(region.width(), region.height()) + ExportMemory.bytes(geometry.outWidth, geometry.outHeight) + extra
+        val identity = geometry.transform == io.personal.gallery.core.edit.Affine.IDENTITY
+        // F16/wide-range sources can require eight bytes per pixel. Identity edits reuse the decode.
+        val bytesPerPixel = if (source.preview.config == Bitmap.Config.RGBA_F16) 8 else 4
+        val needed = (region.width().toLong() * region.height() +
+            if (identity) 0L else geometry.outWidth.toLong() * geometry.outHeight) * bytesPerPixel + extra
+        val scale = if (needed <= budget) 1f else kotlin.math.sqrt(budget.toDouble() / needed).toFloat().coerceIn(0.05f, 1f)
         return ExportPlan(geometry.outWidth, geometry.outHeight, scale, needed / (1024 * 1024), budget / (1024 * 1024))
     }
 
@@ -90,13 +97,14 @@ object PhotoExporter {
         state: PhotoEditState,
         memoryScale: Float,
         patches: Map<String, Bitmap> = emptyMap(),
+        format: PhotoExportFormat = if (source.mimeType == "image/png") PhotoExportFormat.PNG else PhotoExportFormat.JPEG,
     ): Long {
         val resolver = context.contentResolver
         val uri = MediaStoreSource.uriOf(item)
         val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop, state.outputScale)
         val region = sourceRegion(source.srcWidth, source.srcHeight, geometry)
         val ds = memoryScale.coerceIn(0.05f, 1f)
-        val png = source.mimeType == "image/png"
+        val png = format == PhotoExportFormat.PNG
 
         // 1. Декодируем только нужную область исходника (в полном разрешении, если позволяет память).
         val targetW = max(1, (source.srcWidth * ds).roundToInt())
@@ -111,6 +119,7 @@ object PhotoExporter {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, _, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.isMutableRequired = true
+                if (source.hdrTransfer) decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                 if (ds < 1f) decoder.setTargetSize(targetW, targetH)
                 decoder.crop = cropRect
             }
@@ -121,17 +130,23 @@ object PhotoExporter {
         // 2. Правки на пикселях области (в том же буфере), затем геометрия.
         val regionLeft = cropRect.left / ds
         val regionTop = cropRect.top / ds
-        val output = try {
+        var output: Bitmap? = null
+        val rendered = try {
             currentCoroutineContext().ensureActive()
             val comp = PhotoRenderer.composite(
                 decoded, state.annotations, source.srcWidth, source.srcHeight,
                 regionLeft = regionLeft, regionTop = regionTop, scale = ds, inPlace = true, patches = patches,
             )
-            PhotoRenderer.transform(comp, geometry, regionLeft, regionTop, ds, withAlpha = png)
+            // JPEG has no alpha; flatten in the owned decode without another full-size allocation.
+            if (!png && comp.hasAlpha()) {
+                android.graphics.Canvas(comp).drawColor(android.graphics.Color.BLACK, android.graphics.PorterDuff.Mode.DST_OVER)
+                comp.setHasAlpha(false)
+            }
+            PhotoRenderer.transform(comp, geometry, regionLeft, regionTop, ds, withAlpha = png).also { output = it }
         } catch (e: OutOfMemoryError) {
             throw ExportException("Не хватило памяти для сборки результата")
         } finally {
-            decoded.recycle()
+            if (output !== decoded) decoded.recycle()
         }
 
         // 3. Кодирование во временный файл с проверкой свободного места.
@@ -139,15 +154,15 @@ object PhotoExporter {
         val temp = File(tempDir, "edit_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")
         try {
             currentCoroutineContext().ensureActive()
-            val estimate = output.width.toLong() * output.height * (if (png) 4 else 1)
+            val estimate = rendered.width.toLong() * rendered.height * (if (png) 4 else 1)
             ensureSpace(tempDir, estimate)
             FileOutputStream(temp).use { out ->
-                val ok = output.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 95, out)
+                val ok = rendered.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 100, out)
                 if (!ok) throw ExportException("Кодировщик изображения вернул ошибку")
             }
-            val outW = output.width
-            val outH = output.height
-            output.recycle()
+            val outW = rendered.width
+            val outH = rendered.height
+            rendered.recycle()
             currentCoroutineContext().ensureActive()
 
             copyExif(context, uri, temp, outW, outH, item.sortTimeMs)
@@ -161,7 +176,7 @@ object PhotoExporter {
             ensureSpace(Environment.getExternalStorageDirectory(), temp.length())
             return publish(context, item, temp, png)
         } finally {
-            if (!output.isRecycled) output.recycle()
+            if (!rendered.isRecycled) rendered.recycle()
             temp.delete()
         }
     }

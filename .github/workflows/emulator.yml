@@ -4,7 +4,7 @@ name: Emulator tests
 on:
   workflow_dispatch:
   push:
-    tags: ['eraser-check-*', 'gesture-check-*', 'migration-check-*']
+    tags: ['eraser-check-*', 'gesture-check-*', 'migration-check-*', 'quality-check-*']
 
 concurrency:
   group: emulator-${{ github.ref }}
@@ -77,4 +77,5 @@ jobs:
           path: |
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
+            app/build/quality-evidence/
           retention-days: 14

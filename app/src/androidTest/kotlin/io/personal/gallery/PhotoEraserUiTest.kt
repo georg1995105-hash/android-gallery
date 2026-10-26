@@ -295,6 +295,7 @@ class PhotoEraserUiTest {
         waitRendered(expected)
         val pixels = compose.onNodeWithTag("editor_preview").captureToImage().toPixelMap()
         compose.onNodeWithTag("editor_save").performClick()
+        compose.onNodeWithTag("export_confirm").performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("photo_editor").fetchSemanticsNodes().isEmpty() }
         val copy = copies().single()
         val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, copy)) { d, _, _ ->

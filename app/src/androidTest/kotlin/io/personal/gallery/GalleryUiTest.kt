@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -73,6 +74,10 @@ class GalleryUiTest {
     fun mainScreenHasFourTabsAndNoSearch() {
         waitForGrid()
         compose.onNodeWithText("Галерея").assertExists()
+        val grid = compose.onNodeWithTag("media_grid").fetchSemanticsNode().boundsInRoot
+        val tab = compose.onNodeWithTag("tab_photos").fetchSemanticsNode().boundsInRoot
+        assertTrue("Photo grid retains a left gutter: $grid", grid.left <= tab.left + 1f)
+        assertTrue(grid.width > compose.activity.resources.displayMetrics.widthPixels * .95f)
         listOf("photos", "folders", "favorites", "trash").forEach { compose.onNodeWithTag("tab_$it").assertExists() }
         assertEquals(0, compose.onAllNodesWithTag("search").fetchSemanticsNodes().size)
     }
@@ -159,6 +164,13 @@ class GalleryUiTest {
         waitForGrid()
         compose.onNodeWithTag("tab_folders").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("folder_GalleryUiTest").fetchSemanticsNodes().isNotEmpty() }
+        var total = 0L
+        resolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.MediaColumns.SIZE), "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(FOLDER), null)!!.use { c ->
+            while (c.moveToNext()) total += c.getLong(0)
+        }
+        compose.onNodeWithTag("folder_GalleryUiTest").assertTextContains(
+            "${io.personal.gallery.core.RuFormats.plural(FIXTURES, "файл", "файла", "файлов")} · ${io.personal.gallery.core.RuFormats.size(total)}")
         compose.onNodeWithTag("folder_GalleryUiTest").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_grid").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tab_photos").performClick()

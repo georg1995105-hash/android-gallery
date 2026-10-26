@@ -69,6 +69,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -108,6 +110,7 @@ import io.personal.gallery.ui.editor.ColorSwatches
 import io.personal.gallery.ui.editor.EditorTopBar
 import io.personal.gallery.ui.editor.ToolTabs
 import io.personal.gallery.ui.theme.GalleryColors
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -132,6 +135,9 @@ internal val PhotoRenderedStateKey = SemanticsPropertyKey<PhotoEditState>("Photo
 internal var SemanticsPropertyReceiver.photoRenderedState by PhotoRenderedStateKey
 
 private data class PreviewRequest(val annotations: List<Annotation>, val crop: CropState)
+private data class DetailRequest(val preview: PreviewRequest, val viewport: PhotoViewport, val width: Float, val height: Float, val comparing: Boolean)
+private data class PhotoDetail(val request: DetailRequest, val image: PhotoDetailPreview)
+
 private data class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap)
 
 private enum class Tool(val label: String) { CROP("Обрезка"), DRAW("Наброски"), REDACT("Замазать"), TEXT("Текст"), REMOVE("Убрать") }
@@ -229,14 +235,21 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     val uri = remember(item.id) { MediaStoreSource.uriOf(item) }
 
     val loaded by produceState<Result<EditorSource>?>(null, item.id) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { PhotoRenderer.loadPreview(context, uri, item.mimeType) }
-        }
+        var pending: EditorSource? = null
+        try {
+            val ready = withContext(Dispatchers.IO) {
+                runCatching { PhotoRenderer.loadPreview(context, uri, item.mimeType).also { pending = it } }
+            }
+            value = ready
+            pending = null
+        } finally { pending?.preview?.recycle() }
     }
     val controller = remember(item.id) { EditorController() }
     var tool by remember { mutableStateOf(Tool.CROP) }
     var confirmExit by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<Job?>(null) }
+    var saveState by remember { mutableStateOf<PhotoEditState?>(null) }
+    var exportFormat by remember(item.id) { mutableStateOf(if (item.mimeType == "image/png") PhotoExportFormat.PNG else PhotoExportFormat.JPEG) }
     var reducedPlan by remember { mutableStateOf<ExportPlan?>(null) }
     var reducedState by remember { mutableStateOf<PhotoEditState?>(null) }
     var removing by remember { mutableStateOf<Job?>(null) }
@@ -250,13 +263,28 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     BackHandler { requestExit() }
 
     val source = loaded?.getOrNull()
+    val activeJobs by rememberUpdatedState(listOfNotNull(saving, removing))
+    DisposableEffect(source, controller) {
+        onDispose {
+            val jobs = activeJobs
+            val src = source
+            CoroutineScope(Dispatchers.Default).launch {
+                jobs.forEach { it.join() }
+                if (src != null) synchronized(src) {
+                    src.preview.recycle()
+                    controller.patches.values.forEach { it.recycle() }
+                    controller.patches.clear()
+                }
+            }
+        }
+    }
 
     fun startExport(scale: Float, exportState: PhotoEditState = controller.state) {
         val src = source ?: return
         saving = scope.launch {
             try {
                 val id = withContext(Dispatchers.Default) {
-                    PhotoExporter.export(context, item, src, exportState, scale, controller.patches)
+                    PhotoExporter.export(context, item, src, exportState, scale, controller.patches, exportFormat)
                 }
                 ops.message("Копия сохранена")
                 saving = null
@@ -318,14 +346,44 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             ops.message("Нет изменений")
             return
         }
-        val exportState = controller.state
-        scope.launch {
-            val plan = withContext(Dispatchers.Default) { PhotoExporter.plan(context, src, exportState) }
-            if (plan.reduced) {
-                reducedState = exportState
-                reducedPlan = plan
-            } else startExport(1f, exportState)
-        }
+        saveState = controller.state
+    }
+
+    saveState?.let { frozen ->
+        AlertDialog(
+            onDismissRequest = { saveState = null },
+            title = { Text("Сохранить копию") },
+            text = {
+                Column {
+                    Text("Исходное разрешение по умолчанию. JPEG повторно кодируется; PNG сохраняет пиксели без потерь, но файл больше.")
+                    ChipRow(PhotoExportFormat.entries, exportFormat,
+                        { if (it == PhotoExportFormat.PNG) "PNG без потерь" else "JPEG максимум" },
+                        { exportFormat = it })
+                    if (source?.hasGainmap == true) {
+                        Text("HDR / Ultra HDR: правки сохранятся в SDR без HDR-слоя. Оригинал с HDR останется нетронутым.",
+                            color = GalleryColors.SecondaryText)
+                    }
+                    if (source?.mimeType !in listOf("image/jpeg", "image/png")) {
+                        Text("Исходный формат ${source?.mimeType ?: "неизвестен"} будет преобразован в выбранный формат.")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(modifier = Modifier.testTag("export_confirm"), onClick = {
+                    saveState = null
+                    val src = source ?: return@TextButton
+                    scope.launch {
+                        val plan = withContext(Dispatchers.Default) { PhotoExporter.plan(context, src, frozen) }
+                        if (plan.reduced) {
+                            reducedState = frozen
+                            reducedPlan = plan
+                        } else startExport(1f, frozen)
+                    }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { saveState = null }) { Text("Отмена") } },
+            containerColor = GalleryColors.SurfaceElevated,
+        )
     }
 
     Column(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("photo_editor").semantics { photoEditorState = controller.state }) {
@@ -366,6 +424,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 )
             }
             else -> EditorBody(
+                uri = uri,
                 source = source,
                 controller = controller,
                 tool = tool,
@@ -488,6 +547,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
 
 @Composable
 private fun EditorBody(
+    uri: android.net.Uri,
     source: EditorSource,
     controller: EditorController,
     tool: Tool,
@@ -505,10 +565,22 @@ private fun EditorBody(
     // Один запрос → один готовый кадр. Старый bitmap никогда не выдаётся за новое состояние истории.
     val request = remember(source, state.annotations, displayCrop) { PreviewRequest(state.annotations, displayCrop) }
     val rendered by produceState<PhotoPreview?>(null, source, request) {
-        value = withContext(Dispatchers.Default) {
-            PhotoPreview(request, PhotoRenderer.renderPreview(source,
-                PhotoEditState(crop = request.crop, annotations = request.annotations), patches = controller.patches))
-        }
+        var pending: Bitmap? = null
+        try {
+            val ready = withContext(Dispatchers.Default) {
+                synchronized(source) {
+                    PhotoRenderer.renderPreview(source,
+                        PhotoEditState(crop = request.crop, annotations = request.annotations), patches = controller.patches)
+                        .also { pending = it }
+                }
+            }
+            value = PhotoPreview(request, ready)
+            pending = null
+        } finally { pending?.recycle() }
+    }
+    DisposableEffect(rendered) {
+        val bitmap = rendered?.bitmap
+        onDispose { bitmap?.recycle() }
     }
     LaunchedEffect(state.crop) { draftCrop = null }
     var viewport by remember(source, state.crop) { mutableStateOf(PhotoViewport()) }
@@ -553,6 +625,42 @@ private fun EditorBody(
                 )
             } else {
                 CircularProgressIndicator(color = GalleryColors.Accent)
+            }
+            val detailRequest = remember(request, activeViewport, boxW, boxH, comparing) {
+                DetailRequest(if (comparing) PreviewRequest(emptyList(), CropState()) else request,
+                    activeViewport, boxW, boxH, comparing)
+            }
+            val detail by produceState<PhotoDetail?>(null, source, detailRequest, tool) {
+                if (tool != Tool.REMOVE) return@produceState
+                // Coalesce pinch frames: decode only after the viewport settles briefly.
+                delay(90)
+                var pending: PhotoDetailPreview? = null
+                try {
+                    val ready = withContext(Dispatchers.Default) {
+                        runCatching {
+                            synchronized(source) {
+                                PhotoDetailPreview.read(context, uri, source,
+                                    PhotoEditState(crop = detailRequest.preview.crop, annotations = detailRequest.preview.annotations),
+                                    detailRequest.viewport, boxW, boxH, controller.patches)
+                            }
+                        }.getOrNull().also { pending = it }
+                    }
+                    value = ready?.let { PhotoDetail(detailRequest, it) }
+                    pending = null
+                } finally { pending?.bitmap?.recycle() }
+            }
+            DisposableEffect(detail) {
+                val bitmap = detail?.image?.bitmap
+                onDispose { bitmap?.recycle() }
+            }
+            detail?.takeIf { tool == Tool.REMOVE && it.request == detailRequest && bitmap != null }?.let { high ->
+                Canvas(Modifier.fillMaxSize().testTag("editor_detail")) {
+                    drawIntoCanvas {
+                        high.image.draw(it.nativeCanvas, source,
+                            PhotoEditState(crop = high.request.preview.crop, annotations = high.request.preview.annotations),
+                            activeViewport, size.width, size.height)
+                    }
+                }
             }
             val shownCrop = shown?.request?.crop
             if (!comparing && bitmap != null && shownCrop != null) {

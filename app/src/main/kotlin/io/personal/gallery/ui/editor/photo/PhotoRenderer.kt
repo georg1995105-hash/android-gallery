@@ -38,6 +38,7 @@ class EditorSource(
     val preview: Bitmap,
     val mimeType: String?,
     val hasGainmap: Boolean,
+    val hdrTransfer: Boolean = false,
 ) {
     /** Пикселей превью на пиксель исходника. */
     val previewScale: Float get() = preview.width.toFloat() / srcWidth
@@ -53,17 +54,23 @@ object PhotoRenderer {
     fun loadPreview(context: Context, uri: Uri, mimeType: String?): EditorSource {
         var srcW = 0
         var srcH = 0
+        var hdrTransfer = false
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             srcW = info.size.width
             srcH = info.size.height
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                hdrTransfer = info.colorSpace == android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.BT2020_HLG) ||
+                    info.colorSpace == android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.BT2020_PQ)
+                if (hdrTransfer) decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
+            }
             val scale = minOf(1f, PREVIEW_MAX_SIDE.toFloat() / max(srcW, srcH))
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.isMutableRequired = true
+            // Keep gainmap metadata for the explicit SDR export warning.
             decoder.setTargetSize((srcW * scale).roundToInt().coerceAtLeast(1), (srcH * scale).roundToInt().coerceAtLeast(1))
         }
         val gainmap = android.os.Build.VERSION.SDK_INT >= 34 && bitmap.hasGainmap()
-        return EditorSource(srcW, srcH, bitmap, mimeType, gainmap)
+        return EditorSource(srcW, srcH, bitmap, mimeType, gainmap || hdrTransfer, hdrTransfer)
     }
 
     /**
@@ -81,7 +88,8 @@ object PhotoRenderer {
         inPlace: Boolean = false,
         patches: Map<String, Bitmap> = emptyMap(),
     ): Bitmap {
-        val out = if (inPlace && base.isMutable) base else base.copy(Bitmap.Config.ARGB_8888, true)
+        val out = if (inPlace && base.isMutable) base else base.copy(base.config ?: Bitmap.Config.ARGB_8888, true)
+        if (android.os.Build.VERSION.SDK_INT >= 34 && out.hasGainmap()) out.setGainmap(null)
         if (annotations.isEmpty()) return out
         val canvas = Canvas(out)
         val srcToBmp = Matrix().apply {
@@ -197,24 +205,53 @@ object PhotoRenderer {
         if (!c.intersect(0, 0, out.width, out.height)) return
         val side = regionSide(a.region, srcW, srcH)
         val feather = InpaintMath.featherPx(side)
-        val toLocal = Matrix(srcToBmp).apply { postTranslate(-c.left.toFloat(), -c.top.toFloat()) }
 
-        val mask = Bitmap.createBitmap(c.width(), c.height(), Bitmap.Config.ALPHA_8)
-        // Край смешивания центрирован на границе дыры, которую видела модель.
-        drawMaskStrokes(Canvas(mask), a.strokes, srcW, srcH, toLocal, scale, InpaintMath.dilationPx(side) + feather / 2, max(0.5f, feather * scale))
-        val layer = Bitmap.createBitmap(c.width(), c.height(), Bitmap.Config.ARGB_8888)
-        val lc = Canvas(layer)
-        lc.drawBitmap(patch, null, RectF(r).apply { offset(-c.left.toFloat(), -c.top.toFloat()) }, Paint(Paint.FILTER_BITMAP_FLAG))
-        lc.drawBitmap(mask, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
-        canvas.drawBitmap(layer, c.left.toFloat(), c.top.toFloat(), null)
-        mask.recycle()
-        layer.recycle()
+        // Bounded tiles: a large mask must not allocate another full-resolution region.
+        // Blur the union inward; never blend low-resolution model context outside its hole.
+        val padding = ceil(max(0.5f, feather * scale) * 3 + 2).toInt()
+        for (top in c.top until c.bottom step 512) for (left in c.left until c.right step 512) {
+            val tile = Rect(left, top, minOf(left + 512, c.right), minOf(top + 512, c.bottom))
+            val area = Rect(tile).apply {
+                inset(-padding, -padding)
+                intersect(c)
+            }
+            val local = Matrix(srcToBmp).apply { postTranslate(-area.left.toFloat(), -area.top.toFloat()) }
+            val hard = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ALPHA_8)
+            var mask: Bitmap? = null
+            var layer: Bitmap? = null
+            try {
+                drawMaskStrokes(Canvas(hard), a.strokes, srcW, srcH, local, scale,
+                    InpaintMath.dilationPx(side), 0f)
+                val offset = IntArray(2)
+                mask = hard.extractAlpha(Paint().apply {
+                    maskFilter = BlurMaskFilter(max(0.5f, feather * scale), BlurMaskFilter.Blur.INNER)
+                }, offset)
+                layer = Bitmap.createBitmap(area.width(), area.height(), out.config ?: Bitmap.Config.ARGB_8888,
+                    true, out.colorSpace ?: android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
+                val lc = Canvas(layer)
+                lc.drawBitmap(patch, null, RectF(r).apply { offset(-area.left.toFloat(), -area.top.toFloat()) }, Paint(Paint.FILTER_BITMAP_FLAG))
+                lc.drawBitmap(mask, offset[0].toFloat(), offset[1].toFloat(), Paint().apply {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                })
+                canvas.save()
+                canvas.clipRect(tile)
+                canvas.drawBitmap(layer, area.left.toFloat(), area.top.toFloat(), null)
+                canvas.restore()
+            } finally {
+                hard.recycle()
+                mask?.recycle()
+                layer?.recycle()
+            }
+        }
     }
 
-    /** Байт временных буферов ластика при экспорте в масштабе 1 (наибольший из слоёв). */
+    /** Peak bounded mask + layer buffers, including inward feather overlap. */
     fun inpaintTempBytes(annotations: List<Annotation>, srcW: Int, srcH: Int): Long =
         annotations.filterIsInstance<Annotation.Inpaint>().maxOfOrNull {
-            (it.region.width * srcW).toLong() * (it.region.height * srcH).toLong() * 5
+            val side = regionSide(it.region, srcW, srcH)
+            val edge = 512 + 2 * ceil(InpaintMath.featherPx(side) * 3 + 2).toInt()
+            minOf(edge, ceil(it.region.width * srcW).toInt()).toLong() *
+                minOf(edge, ceil(it.region.height * srcH).toInt()) * 14
         } ?: 0L
 
     private fun redact(bitmap: Bitmap, canvas: Canvas, rectF: RectF, r: Annotation.Redaction, maxSidePx: Float) {
@@ -355,8 +392,10 @@ object PhotoRenderer {
     ): Bitmap {
         val outW = max(1, (geometry.outWidth * scale).roundToInt())
         val outH = max(1, (geometry.outHeight * scale).roundToInt())
+        if (geometry.transform == Affine.IDENTITY && regionLeft == 0f && regionTop == 0f &&
+            outW == composite.width && outH == composite.height && (withAlpha || !composite.hasAlpha())) return composite
         val colorSpace = composite.colorSpace ?: android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)
-        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888, withAlpha, colorSpace)
+        val out = Bitmap.createBitmap(outW, outH, composite.config ?: Bitmap.Config.ARGB_8888, withAlpha, colorSpace)
         if (!withAlpha) out.eraseColor(0xFF000000.toInt())
         val bmpToSrc = Affine.scale(1f / scale).then(Affine.translate(regionLeft, regionTop))
         val full = bmpToSrc.then(geometry.transform).then(Affine.scale(scale))
@@ -370,10 +409,11 @@ object PhotoRenderer {
         val ps = source.previewScale
         val comp = composite ?: composite(source.preview, state.annotations, source.srcWidth, source.srcHeight, scale = ps, patches = patches)
         val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
+        var result: Bitmap? = null
         return try {
-            transform(comp, geometry, 0f, 0f, ps, withAlpha = false)
+            transform(comp, geometry, 0f, 0f, ps, withAlpha = false).also { result = it }
         } finally {
-            if (composite == null) comp.recycle()
+            if (composite == null && result !== comp) comp.recycle()
         }
     }
 }

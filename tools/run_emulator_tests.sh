@@ -23,5 +23,7 @@ for path in Path('app/build/outputs/androidTest-results').rglob('*.xml'):
             print(case.get('classname'), case.get('name'), failure.text or failure.get('message', ''))
 PY
 fi
-adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I
+mkdir -p app/build/quality-evidence
+adb pull /sdcard/Android/data/io.personal.gallery/files/quality-evidence/. app/build/quality-evidence/ || true
+adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I PhotoQualityTest:I
 exit "$status"

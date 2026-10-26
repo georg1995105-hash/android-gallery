@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import io.personal.gallery.core.RuFormats
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.ThumbnailSize
 import io.personal.gallery.data.media.MediaStoreSource
@@ -54,9 +55,8 @@ import io.personal.gallery.ui.gallery.MediaCollectionScreen
 import io.personal.gallery.ui.gallery.RevealState
 import io.personal.gallery.ui.nav.MediaSource
 import io.personal.gallery.ui.theme.GalleryColors
-import java.util.Locale
 
-private data class FolderCard(val source: MediaSource, val title: String, val count: Int, val cover: MediaItem)
+private data class FolderCard(val source: MediaSource, val title: String, val count: Int, val sizeBytes: Long, val cover: MediaItem)
 
 /** Раздел «Папки»: обзор папок и открытая папка (та же сетка, просмотр и выделение). */
 @Composable
@@ -97,14 +97,14 @@ private fun titleOf(source: MediaSource): String = when (source) {
 private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) -> Unit) {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
-    val cards = remember(library) {
+    val cards = remember(library.folders, library.photosInfo, library.videosInfo) {
         buildList {
-            val photos = library.items.filter { !it.isVideo }
-            val videos = library.items.filter { it.isVideo }
-            if (photos.isNotEmpty()) add(FolderCard(MediaSource.AllPhotos, "Все фото", photos.size, photos.first()))
-            if (videos.isNotEmpty()) add(FolderCard(MediaSource.AllVideos, "Все видео", videos.size, videos.first()))
+            val photos = library.photosInfo
+            val videos = library.videosInfo
+            photos.cover?.let { add(FolderCard(MediaSource.AllPhotos, "Все фото", photos.count, photos.sizeBytes, it)) }
+            videos.cover?.let { add(FolderCard(MediaSource.AllVideos, "Все видео", videos.count, videos.sizeBytes, it)) }
             library.folders.forEach { f ->
-                add(FolderCard(MediaSource.Bucket(f.bucketId, f.name), f.name, f.count, f.cover))
+                add(FolderCard(MediaSource.Bucket(f.bucketId, f.name), f.name, f.count, f.sizeBytes, f.cover))
             }
         }
     }
@@ -123,8 +123,8 @@ private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) 
                 else -> LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     state = state,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize().testTag("folders_grid"),
                 ) {
@@ -139,7 +139,9 @@ private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) 
 
 @Composable
 private fun FolderCardView(card: FolderCard, thumbPx: Int, onClick: () -> Unit) {
-    val countText = String.format(Locale.ROOT, "%,d", card.count).replace(',', ' ')
+    val countText = remember(card.count, card.sizeBytes) {
+        "${RuFormats.plural(card.count, "файл", "файла", "файлов")} · ${RuFormats.size(card.sizeBytes)}"
+    }
     Column(
         Modifier
             .clip(RoundedCornerShape(12.dp))
@@ -148,7 +150,7 @@ private fun FolderCardView(card: FolderCard, thumbPx: Int, onClick: () -> Unit) 
             .testTag("folder_${card.title}"),
     ) {
         AsyncImage(
-            model = remember(card.cover.id, thumbPx) {
+            model = remember(card.cover.id, card.cover.dateModifiedSec, thumbPx) {
                 ThumbRequest(MediaStoreSource.uriOf(card.cover), card.cover.dateModifiedSec, thumbPx)
             },
             contentDescription = null,
@@ -161,6 +163,6 @@ private fun FolderCardView(card: FolderCard, thumbPx: Int, onClick: () -> Unit) 
         )
         Spacer(Modifier.height(6.dp))
         Text(card.title, color = GalleryColors.PrimaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(countText, color = GalleryColors.MutedText, fontSize = 12.sp)
+        Text(countText, color = GalleryColors.MutedText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
