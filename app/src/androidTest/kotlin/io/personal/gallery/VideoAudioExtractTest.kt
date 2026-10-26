@@ -8,24 +8,17 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
-import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import io.personal.gallery.core.edit.VideoEditState
+import io.personal.gallery.ui.editor.video.VideoTools
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertArrayEquals
@@ -41,86 +34,69 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Извлечение звука из настоящего MP4 (H.264 + AAC), записанного кодерами устройства.
+ * Звук из настоящего MP4 (H.264 + AAC), записанного кодерами устройства.
  * Звуковая дорожка начинается с отрицательной метки (задержка кодера AAC, как в файлах с телефонов),
  * если MediaMuxer устройства умеет её записать.
  */
 @RunWith(AndroidJUnit4::class)
-class VideoAudioExtractUiTest {
+class VideoAudioExtractTest {
     @get:Rule(order = 0)
     val permissions: GrantPermissionRule = if (Build.VERSION.SDK_INT >= 33) {
         GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
     } else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
 
-    @get:Rule(order = 1)
-    val compose = createAndroidComposeRule<MainActivity>()
+    private val workDir get() = File(context.cacheDir, "audio-extract-test").apply { mkdirs() }
 
+    @After
+    fun cleanWorkDir() {
+        workDir.deleteRecursively()
+    }
+
+    /** Раньше дорожка с отрицательной первой меткой считалась пустой: «В выбранном диапазоне нет данных». */
     @Test
-    fun extractedAudioIsVerifiedPlayableM4aOfFullLength() {
-        compose.onNodeWithTag("tab_photos").performClick()
-        compose.waitUntil(30_000) { compose.onAllNodesWithTag("media_$videoId").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("media_$videoId").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
-        // Панель просмотра видео скрывается через 3 с; одиночное касание по кадру показывает её снова.
-        // Не в центр (там кнопка воспроизведения) и с паузой больше окна двойного касания.
-        for (attempt in 1..5) {
-            if (compose.onAllNodesWithTag("viewer_edit").fetchSemanticsNodes().isNotEmpty()) break
-            compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .5f, height * .25f)) }
-            // Одиночное касание срабатывает после окна двойного (реальное время): ждём, а не касаемся снова.
-            runCatching {
-                compose.waitUntil(1_500) { compose.onAllNodesWithTag("viewer_edit").fetchSemanticsNodes().isNotEmpty() }
-            }
-        }
-        compose.onNodeWithTag("viewer_edit").performClick()
-        compose.waitUntil(20_000) { compose.onAllNodesWithTag("tool_Звук").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("tool_Звук").performClick()
-        compose.waitUntil(20_000) { compose.onAllNodesWithText("Извлечь звук в отдельный файл").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Извлечь звук в отдельный файл").performClick()
+    fun losslessAudioCopyKeepsTrackStartingBeforeZero() = runBlocking {
+        val info = VideoTools.probe(context, videoUri)
+        assertEquals(MediaFormat.MIMETYPE_AUDIO_AAC, info.audioMime)
+        val out = VideoTools.extractAudioLossless(context, videoUri, info, 0, info.durationUs, workDir) {}
+        val check = VideoTools.checkOutput(requireNotNull(out) { "AAC должен копироваться без перекодирования" })
+        Log.i(TAG, "lossless audio: $check, first source audio us=$firstAudioUs, file=${out.length()}")
+        assertTrue("Нет звука: $check", check.hasAudio)
+        assertTrue("Звук короче исходного: $check", check.durationMs >= DURATION_US / 1000 * 8 / 10)
+        assertEquals("m4a", out.extension)
+    }
 
-        compose.waitUntil(90_000) { audioCopies().isNotEmpty() }
-        compose.waitUntil(30_000) {
-            compose.onAllNodesWithText("Звук сохранён", substring = true).fetchSemanticsNodes().isNotEmpty()
-        }
-        val copy = audioCopies().single()
-        val retriever = MediaMetadataRetriever()
-        val (duration, hasAudio, mime) = try {
-            retriever.setDataSource(context, copy)
-            Triple(
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO),
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE),
-            )
-        } finally {
-            retriever.release()
-        }
-        Log.i(TAG, "audio copy: duration=$duration hasAudio=$hasAudio mime=$mime; source first audio us=$firstAudioUs")
-        assertEquals("yes", hasAudio)
-        assertTrue("Звук короче исходного: $duration мс", duration >= DURATION_US / 1000 * 8 / 10)
-        val name = context.contentResolver.query(copy, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)!!
-            .use { it.moveToFirst(); it.getString(0) }
-        assertTrue("Не .m4a: $name", name.endsWith(".m4a"))
+    /** Резервный путь, если копирование невозможно: перекодирование в AAC через Media3 Transformer. */
+    @Test
+    fun audioTranscodeFallbackProducesFullAac() = runBlocking {
+        val info = VideoTools.probe(context, videoUri)
+        val state = VideoEditState(startMs = 0, endMs = info.durationUs / 1000, durationMs = info.durationUs / 1000)
+        val out = File(workDir, "fallback.m4a")
+        VideoTools.exportWithTransformer(context, videoUri, info, state, out, false, {}, audioOnly = true)
+        val check = VideoTools.checkOutput(out)
+        Log.i(TAG, "transcoded audio: $check, file=${out.length()}")
+        assertTrue("Нет звука: $check", check.hasAudio)
+        assertTrue("Есть видео в аудиофайле: $check", !check.hasVideo)
+        assertTrue("Звук короче исходного: $check", check.durationMs >= DURATION_US / 1000 * 8 / 10)
+    }
+
+    /** Та же ошибка при «без потерь» давала видео без звука. */
+    @Test
+    fun losslessVideoTrimKeepsAudio() = runBlocking {
+        val info = VideoTools.probe(context, videoUri)
+        val out = File(workDir, "trim.mp4")
+        VideoTools.trimLossless(context, videoUri, info, 0, info.durationUs, out) {}
+        val check = VideoTools.checkOutput(out)
+        Log.i(TAG, "lossless video: $check, file=${out.length()}")
+        assertTrue("Нет видео: $check", check.hasVideo)
+        assertTrue("Пропал звук: $check", check.hasAudio)
+        VideoTools.verifyNoHiddenContent(out)
         assertArrayEquals("Оригинал изменён", original, context.contentResolver.openInputStream(videoUri)!!.use { it.readBytes() })
     }
 
-    @After
-    fun removeAudio() {
-        audioCopies().forEach { context.contentResolver.delete(it, null, null) }
-    }
-
-    private fun audioCopies(): List<Uri> {
-        val list = mutableListOf<Uri>()
-        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID),
-            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?", arrayOf("${BASE}_audio_%"), null)!!.use { c ->
-            while (c.moveToNext()) list += ContentUris.withAppendedId(collection, c.getLong(0))
-        }
-        return list
-    }
-
     companion object {
-        private const val TAG = "VideoAudioExtractUiTest"
+        private const val TAG = "VideoAudioExtractTest"
         private const val BASE = "videoaudio_fixture"
-        private const val FOLDER = "Movies/VideoAudioExtractUiTest/"
+        private const val FOLDER = "Movies/VideoAudioExtractTest/"
         private const val DURATION_US = 3_000_000L
         private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
         private lateinit var videoUri: Uri
