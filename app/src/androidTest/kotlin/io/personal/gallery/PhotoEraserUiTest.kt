@@ -89,8 +89,10 @@ class PhotoEraserUiTest {
         for (attempt in 1..5) {
             if (compose.onAllNodesWithTag("viewer_edit").fetchSemanticsNodes().isNotEmpty()) break
             compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .5f, height * .25f)) }
-            compose.mainClock.advanceTimeBy(600)
-            compose.waitForIdle()
+            // Одиночное касание срабатывает после окна двойного (реальное время): ждём, а не касаемся снова.
+            runCatching {
+                compose.waitUntil(1_500) { compose.onAllNodesWithTag("viewer_edit").fetchSemanticsNodes().isNotEmpty() }
+            }
         }
         compose.onNodeWithTag("viewer_edit").performClick()
         waitRendered(PhotoEditState())
