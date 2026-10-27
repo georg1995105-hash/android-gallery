@@ -193,6 +193,9 @@ fun VideoTimeline(
                         val startSeg = sg
                         var accumulated = 0f
                         var lastTime = pos
+                        // Последние значения жеста: по отпусканию в историю попадают именно они,
+                        // даже если экран не успел перерисоваться между событиями.
+                        var lastRange: Pair<Long, Long>? = null
                         var moved = false
                         var startZoom = currentZoom
                         var zoomAcc = 1f
@@ -226,6 +229,7 @@ fun VideoTimeline(
                                     val shift = (accumulated / px).toLong()
                                     val (s, e) = if (drag == Drag.TRIM_START) TimelineMath.clampRange(startTrim.first + shift, startTrim.second, durationMs)
                                     else TimelineMath.clampRange(startTrim.first, startTrim.second + shift, durationMs)
+                                    lastRange = s to e
                                     trimChange(s, e, false)
                                 }
                                 Drag.SEG_START, Drag.SEG_END, Drag.SEG_MOVE -> if (delta != 0f && startSeg != null) {
@@ -237,6 +241,7 @@ fun VideoTimeline(
                                         Drag.SEG_END -> TimelineMath.clampRange(startSeg.startMs, startSeg.endMs + shift, durationMs)
                                         else -> TimelineMath.moveRange(startSeg.startMs, startSeg.endMs, shift, durationMs)
                                     }
+                                    lastRange = s to e
                                     segChange(s, e, false)
                                 }
                                 Drag.NONE -> Unit
@@ -248,9 +253,9 @@ fun VideoTimeline(
                                 // Касание без движения — переход к этому месту шкалы.
                                 scrub(TimelineMath.xToTime(dx, startPos, px, w, durationMs), true)
                             }
-                            Drag.TRIM_START, Drag.TRIM_END -> currentTrim?.let { trimChange(it.first, it.second, true) }
+                            Drag.TRIM_START, Drag.TRIM_END -> lastRange?.let { trimChange(it.first, it.second, true) }
                             Drag.SEG_START, Drag.SEG_END, Drag.SEG_MOVE -> if (moved) {
-                                currentSeg?.let { segChange(it.startMs, it.endMs, true) }
+                                lastRange?.let { segChange(it.first, it.second, true) }
                             } else {
                                 // Касание отрезка — переход к ближайшей контрольной точке или к этому месту.
                                 val t = TimelineMath.xToTime(dx, startPos, px, w, durationMs)

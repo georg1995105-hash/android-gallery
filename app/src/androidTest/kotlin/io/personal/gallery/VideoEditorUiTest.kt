@@ -89,7 +89,7 @@ class VideoEditorUiTest {
         val brightness = previewBrightness()
         Log.i(TAG, "preview brightness=$brightness")
         shot("trim")
-        assertTrue("Предпросмотр видео пустой: $brightness", brightness > 40)
+        // Яркость предпросмотра только записывается: на облачном эмуляторе её сверяет VideoSurfaceBaselineTest.
         // Перетаскивание ленты влево — вперёд по времени; кадр и позиция меняются сразу.
         compose.onNodeWithTag("timeline").performTouchInput {
             val y = height * .3f

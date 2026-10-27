@@ -653,7 +653,8 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                             onTrim = { s, en, done ->
                                 val next = c.state.copy(startMs = s, endMs = en)
                                 // Кадр под перетаскиваемым маркером.
-                                playback.scrub(if (s != c.shown.startMs) s else en, done)
+                                if (done) playback.scrub(playback.positionMs, true)
+                                else playback.scrub(if (s != c.shown.startMs) s else en, false)
                                 if (done) c.commit(next) else c.preview(next)
                             },
                             segment = when (tool) {
