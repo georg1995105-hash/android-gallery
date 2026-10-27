@@ -17,7 +17,8 @@
 | `app/data` | Избранное (SQLite), настройки, разрешения |
 | `app/selection` | Жест сетки: тап, удержание + протягивание + автопрокрутка, щипок |
 | `app/ui/gallery`, `ui/folders`, `ui/viewer`, `ui/settings` | Экраны |
-| `app/ui/editor/photo`, `ui/editor/video` | Фото- и видеоредактор |
+| `app/ui/editor` | Общее для редакторов: каркас, панель инструментов, слой надписей и их отрисовка (`TextRenderer`), размытый фон |
+| `app/ui/editor/photo`, `ui/editor/video` | Фото- и видеоредактор; `VideoComposer` — GL-эффект Media3 для холста, надписей и мозаики в экспорте |
 | `app/data/inpaint` | Умный ластик: LaMa через ONNX Runtime, чтение фрагмента фото без загрузки всего снимка |
 
 ## Сборка
