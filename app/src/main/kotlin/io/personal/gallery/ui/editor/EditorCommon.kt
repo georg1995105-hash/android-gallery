@@ -160,12 +160,13 @@ fun EditorScaffold(
 ) {
     BoxWithConstraints(modifier.fillMaxSize().background(GalleryColors.Background)) {
         val side = maxWidth > maxHeight && maxHeight < 520.dp
+        val sideWidth = minOf(360.dp, maxWidth * 0.42f)
         if (side) {
             Column(Modifier.fillMaxSize()) {
                 topBar()
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     stage(Modifier.weight(1f).fillMaxHeight())
-                    Column(Modifier.width(minOf(360.dp, maxWidth * 0.42f)).fillMaxHeight().navigationBarsPadding()) {
+                    Column(Modifier.width(sideWidth).fillMaxHeight().navigationBarsPadding()) {
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { panel() }
                         tools()
                     }

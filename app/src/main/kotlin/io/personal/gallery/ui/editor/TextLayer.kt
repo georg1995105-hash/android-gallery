@@ -210,8 +210,9 @@ fun TextLayer(
         }
     }
 
-    Box(modifier.fillMaxSize().then(gestures).semantics { textDraft = draft?.second }) {
-        Canvas(Modifier.fillMaxSize().testTag("text_layer")) {
+    val shownDraft = draft?.second
+    Box(modifier.fillMaxSize().then(gestures).semantics { textDraft = shownDraft }.testTag("text_layer")) {
+        Canvas(Modifier.fillMaxSize()) {
             val all = shown()
             val timeMs = time?.invoke()
             drawIntoCanvas { c ->
