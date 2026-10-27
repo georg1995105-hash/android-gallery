@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +27,7 @@ import io.personal.gallery.core.edit.VideoEditState
 import io.personal.gallery.ui.editor.video.TimelineZoomKey
 import io.personal.gallery.ui.editor.video.VideoEditKey
 import io.personal.gallery.ui.editor.video.VideoEditorScreen
+import io.personal.gallery.ui.editor.video.VideoFramesKey
 import io.personal.gallery.ui.editor.video.VideoPositionKey
 import io.personal.gallery.ui.editor.video.VideoTools
 import org.junit.AfterClass
@@ -54,6 +56,24 @@ class VideoEditorUiTest {
         compose.setContent { EditorHost { VideoEditorScreen(item) {} } }
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("video_stage").fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("timeline").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onNodeWithTag("video_time").fetchSemanticsNode().config[VideoFramesKey] > 0 }
+    }
+
+    /** Предпросмотр показывает кадр: средняя яркость TextureView не нулевая (шахматка ~130). */
+    private fun previewBrightness(): Int = compose.runOnUiThread {
+        fun find(v: android.view.View): android.view.TextureView? = when (v) {
+            is android.view.TextureView -> v
+            is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
+            else -> null
+        }
+        val tv = find(compose.activity.window.decorView) ?: return@runOnUiThread -1
+        val b = tv.getBitmap(64, 48) ?: return@runOnUiThread -2
+        var sum = 0L
+        for (y in 0 until b.height) for (x in 0 until b.width) {
+            val c = b.getPixel(x, y)
+            sum += (android.graphics.Color.red(c) + android.graphics.Color.green(c) + android.graphics.Color.blue(c)) / 3
+        }
+        (sum / (b.width * b.height)).toInt()
     }
 
     private fun edit(): VideoEditState = compose.onNodeWithTag("video_editor").fetchSemanticsNode().config[VideoEditKey]
@@ -65,7 +85,11 @@ class VideoEditorUiTest {
 
     @Test
     fun timelineScrubsZoomsStepsFramesAndTrimHandlesAreSeparate() {
+        Thread.sleep(500)
+        val brightness = previewBrightness()
+        Log.i(TAG, "preview brightness=$brightness")
         shot("trim")
+        assertTrue("Предпросмотр видео пустой: $brightness", brightness > 40)
         // Перетаскивание ленты влево — вперёд по времени; кадр и позиция меняются сразу.
         compose.onNodeWithTag("timeline").performTouchInput {
             val y = height * .3f
@@ -119,14 +143,19 @@ class VideoEditorUiTest {
         assertEquals(0L, t.startMs)
         assertEquals(edit().endMs, t.endMs)
         shot("text")
+        // Касание ленты справа — переход к середине: конец отрезка надписи виден на шкале.
+        compose.onNodeWithTag("timeline").performTouchInput { click(Offset(width * .95f, height * .2f)) }
+        compose.waitForIdle()
+        assertTrue("Касание шкалы не перешло к месту: ${position()}", position() > 1000)
         // Край отрезка надписи — под шкалой миниатюр; тянем правый край влево.
         val node = compose.onNodeWithTag("timeline").fetchSemanticsNode()
         val strip = px(48f)
         val segY = strip + px(12f)
         // Отрезок до конца видео; при позиции 0 конец — справа от центра на duration × масштаб.
         val endX = node.size.width / 2f + (t.endMs - position()) * zoom()
-        val grab = minOf(endX, node.size.width - 2f)
-        if (endX <= node.size.width - 2f) {
+        val grab = endX
+        assertTrue("Конец отрезка вне шкалы: $endX из ${node.size.width}", endX <= node.size.width - 2f)
+        run {
             compose.onNodeWithTag("timeline").performTouchInput {
                 down(Offset(grab, segY))
                 for (i in 1..8) moveTo(Offset(grab - width * .04f * i, segY), delayMillis = 16)

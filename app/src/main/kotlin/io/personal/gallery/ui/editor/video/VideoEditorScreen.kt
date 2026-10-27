@@ -164,6 +164,9 @@ internal val VideoEditKey = SemanticsPropertyKey<VideoEditState>("VideoEdit")
 internal var SemanticsPropertyReceiver.videoEdit by VideoEditKey
 internal val VideoPositionKey = SemanticsPropertyKey<Long>("VideoPosition")
 internal var SemanticsPropertyReceiver.videoPosition by VideoPositionKey
+/** Сколько кадров показал проигрыватель (для тестов: предпросмотр не пустой). */
+internal val VideoFramesKey = SemanticsPropertyKey<Int>("VideoFrames")
+internal var SemanticsPropertyReceiver.videoFrames by VideoFramesKey
 
 private enum class VTool(val label: String) {
     TRIM("Обрезка"), CANVAS("Холст"), TEXT("Текст"), MOSAIC("Мозаика"), AUDIO("Звук"), FRAME("Кадр"),
@@ -911,6 +914,9 @@ private fun VideoStage(
         player.setVideoFrameMetadataListener(listener)
         val playerListener = object : Player.Listener {
             override fun onRenderedFirstFrame() { playback.frameVersion++ }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                android.util.Log.w("VideoEditor", "Ошибка предпросмотра: ${error.errorCodeName}", error)
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playback.playing = isPlaying
                 if (!isPlaying) playback.positionMs = player.currentPosition
@@ -1117,6 +1123,7 @@ private fun VideoStage(
 @Composable
 private fun TimeLabel(playback: Playback, modifier: Modifier) {
     val position = playback.positionMs
+    val frames = playback.frameVersion
     Text(
         fmt(position),
         color = Color.White,
@@ -1127,7 +1134,10 @@ private fun TimeLabel(playback: Playback, modifier: Modifier) {
             .background(Color(0x99000000))
             .padding(horizontal = 6.dp, vertical = 2.dp)
             .testTag("video_time")
-            .semantics { videoPosition = position },
+            .semantics {
+                videoPosition = position
+                videoFrames = frames
+            },
     )
 }
 

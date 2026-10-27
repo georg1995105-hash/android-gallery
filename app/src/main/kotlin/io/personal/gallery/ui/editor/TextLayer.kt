@@ -73,6 +73,8 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -266,6 +268,8 @@ fun TextLayer(
 @Composable
 fun TextEditOverlay(initial: TextItem, onDone: (TextItem) -> Unit) {
     var item by remember { mutableStateOf(initial) }
+    // Курсор — в конце существующего текста, как в Instagram.
+    var field by remember { mutableStateOf(TextFieldValue(initial.text, TextRange(initial.text.length))) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val done = {
@@ -325,8 +329,11 @@ fun TextEditOverlay(initial: TextItem, onDone: (TextItem) -> Unit) {
                     TextFill.WHITE -> Color.White
                 }
                 BasicTextField(
-                    value = item.text,
-                    onValueChange = { item = item.copy(text = it) },
+                    value = field,
+                    onValueChange = {
+                        field = it
+                        item = item.copy(text = it.text)
+                    },
                     textStyle = TextStyle(
                         color = Color(item.color),
                         fontSize = 30.sp,
