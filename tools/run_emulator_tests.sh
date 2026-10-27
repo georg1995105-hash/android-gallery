@@ -16,6 +16,9 @@ esac
 if [ -n "${TESTS_FILTER:-}" ]; then
   args=("-Pandroid.testInstrumentationRunnerArguments.class=${TESTS_FILTER}")
 fi
+# Снимки экрана тестов идут в журнал (тег UiShot): буфер побольше, чтобы они не вытеснялись.
+adb logcat -G 16M || true
+adb logcat -c || true
 status=0
 ./gradlew --no-daemon -PgallerySigning=test :app:connectedDebugAndroidTest "${args[@]}" || status=$?
 if [ "$status" -ne 0 ]; then
@@ -34,5 +37,6 @@ PY
 fi
 mkdir -p app/build/quality-evidence
 adb pull /sdcard/Download/GalleryQualityEvidence/. app/build/quality-evidence/ || true
-adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I PhotoQualityTest:I EditorTouchIsolationUiTest:I VideoAudioExtractTest:I
+adb logcat -d -s InpaintTest:I PhotoEraserUiTest:I PhotoQualityTest:I EditorTouchIsolationUiTest:I VideoAudioExtractTest:I \
+  PhotoTextCanvasUiTest:I VideoComposerExportTest:I VideoEditorUiTest:I UiShot:I
 exit "$status"

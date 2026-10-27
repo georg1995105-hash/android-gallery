@@ -78,6 +78,7 @@ class EditorTouchIsolationUiTest {
     @Test
     fun editorMarginsAndPanelGapsDoNotReachGalleryUnderneath() {
         openEditor()
+        tool("Обрезка")
         val width = windowWidth()
         val save = bounds("editor_save")
         val canvas = bounds("editor_canvas")

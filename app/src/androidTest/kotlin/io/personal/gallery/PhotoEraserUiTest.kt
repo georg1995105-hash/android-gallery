@@ -14,7 +14,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.graphics.toPixelMap
@@ -70,7 +69,7 @@ class PhotoEraserUiTest {
         assertTrue("Отменённый результат попал в историю", state().annotations.isEmpty())
         assertTrue("Отмена удалила маску", state().maskStrokes.isNotEmpty())
         // Черновик маски требует подтверждения выхода; без него выход сразу — значит, правок в истории нет.
-        compose.onNodeWithTag("remove_clear").performClick()
+        compose.onNodeWithTag("editor_undo").performClick()
         compose.onNodeWithTag("editor_cancel").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("photo_editor").fetchSemanticsNodes().isEmpty() }
         assertArrayEquals(original, context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
@@ -133,54 +132,9 @@ class PhotoEraserUiTest {
     }
 
     @Test
-    fun textPanelFitsOneRowRotationSnapsResetsAndPreviewNeverBlanks() {
-        openEditor()
-        tool("Текст")
-        compose.onNodeWithTag("text_add").performClick()
-        compose.onNodeWithTag("text_input").performTextInput("Поворот")
-        compose.onNodeWithText("Готово").performClick()
-        waitRendered(state())
-        val add = compose.onNodeWithTag("text_add").fetchSemanticsNode().boundsInRoot
-        val edit = compose.onNodeWithTag("text_edit").fetchSemanticsNode().boundsInRoot
-        val delete = compose.onNodeWithTag("text_delete").fetchSemanticsNode().boundsInRoot
-        // Три кнопки в одной строке одинаковой высоты: «Удалить» не переносится по буквам.
-        assertEquals("Изменить не в строке: $add $edit", add.top, edit.top, 1f)
-        assertEquals("Удалить не в строке: $add $delete", add.top, delete.top, 1f)
-        assertEquals("Удалить выше соседей: $add $delete", add.height, delete.height, 1f)
-        fun text() = state().annotations.filterIsInstance<Annotation.Text>().single()
-        fun previewShown() = compose.onAllNodesWithTag("editor_preview").fetchSemanticsNodes().isNotEmpty()
-
-        compose.onNodeWithTag("text_rotation").performTouchInput {
-            down(center)
-            for (i in 1..10) moveTo(center + Offset(width * .01f * i, 0f), delayMillis = 20)
-            up()
-        }
-        // Пока готовится новый кадр, на экране остаётся предыдущий — без мигания.
-        assertTrue("Предпросмотр пропал во время перерисовки", previewShown())
-        val turned = text().rotationDeg
-        assertTrue("Поворот не применился: $turned", turned >= 20f)
-        assertEquals("Поворот не в целых градусах", Math.round(turned).toFloat(), turned, 0f)
-        compose.onNodeWithTag("text_rotation_value").assertTextContains("${Math.round(turned)}°", substring = true)
-        waitRendered(state())
-
-        compose.onNodeWithTag("text_rotation_reset").performClick()
-        assertEquals(0f, text().rotationDeg, 0f)
-        assertTrue("Предпросмотр пропал после сброса", previewShown())
-        // Касание в 3° от центра притягивается к 0°.
-        compose.onNodeWithTag("text_rotation").performTouchInput { click(center + Offset(width * .008f, 0f)) }
-        assertEquals(0f, text().rotationDeg, 0f)
-        compose.onNodeWithTag("text_rotation").performTouchInput { click(center + Offset(width * .06f, 0f)) }
-        assertTrue("Поворот касанием не применился: ${text().rotationDeg}", text().rotationDeg >= 10f)
-        waitRendered(state())
-
-        compose.onNodeWithTag("text_delete").performClick()
-        assertTrue(state().annotations.none { it is Annotation.Text })
-        waitRendered(state())
-    }
-
-    @Test
     fun cropAspectControlsFollowSequentialUndoRedo() {
         openEditor()
+        tool("Обрезка")
         compose.onNodeWithText("1:1").performClick()
         compose.onNodeWithText("1:1").assertIsSelected()
         assertEquals(AspectPreset.SQUARE, state().crop.aspect)
@@ -197,30 +151,27 @@ class PhotoEraserUiTest {
     }
 
     @Test
-    fun maskEraseAndClearAreSequentialTopBarUndoSteps() {
+    fun maskBrushAndEraserAreSequentialTopBarUndoSteps() {
         openEditor()
         tool("Убрать")
         compose.onNodeWithTag("editor_undo").assertIsNotEnabled()
         dot()
         val paint = state()
         assertEquals(1, paint.maskStrokes.size)
-        compose.onNodeWithText("Стереть маску").performClick()
+        compose.onNodeWithTag("toggle_Ластик").performClick()
         dot()
         val erase = state()
         assertTrue(erase.maskStrokes.last().erase)
-        compose.onNodeWithTag("remove_clear").performClick()
-        val clear = state()
-        assertTrue(clear.maskStrokes.isEmpty())
-        undo(erase)
         undo(paint)
         undo(PhotoEditState())
         compose.onNodeWithTag("editor_undo").assertIsNotEnabled()
         redo(paint)
         redo(erase)
-        redo(clear)
-        undo(erase)
+        undo(paint)
+        compose.onNodeWithTag("toggle_Кисть").performClick()
         dot()
-        assertEquals(3, state().maskStrokes.size)
+        assertEquals(2, state().maskStrokes.size)
+        assertTrue(!state().maskStrokes.last().erase)
         compose.onNodeWithTag("editor_redo").assertIsNotEnabled()
     }
 
@@ -272,7 +223,7 @@ class PhotoEraserUiTest {
         val painted = state().maskStrokes.last().points.single()
         assertEquals(expected.x, painted.x, .005f)
         assertEquals(expected.y, painted.y, .005f)
-        compose.onNodeWithText("Стереть маску").performClick()
+        compose.onNodeWithTag("toggle_Ластик").performClick()
         canvas.performTouchInput { click(target) }
         assertTrue("Касание не записало стирание маски", state().maskStrokes.last().erase)
         assertEquals(painted, state().maskStrokes.last().points.single())
@@ -287,7 +238,6 @@ class PhotoEraserUiTest {
         line(.8f); snapshots += state()
         tool("Убрать")
         dot(); snapshots += state()
-        compose.onNodeWithTag("remove_clear").performClick(); snapshots += state()
         tool("Замазать")
         compose.onNodeWithTag("editor_canvas").performTouchInput {
             val side = minOf(width, height).toFloat()
@@ -298,10 +248,11 @@ class PhotoEraserUiTest {
             up()
         }
         snapshots += state()
+        // «Текст» сразу открывает ввод поверх фото.
         tool("Текст")
-        compose.onNodeWithTag("text_add").performClick()
         compose.onNodeWithTag("text_input").performTextInput("История")
-        compose.onNodeWithText("Готово").performClick(); snapshots += state()
+        compose.onNodeWithTag("text_done").performClick(); snapshots += state()
+        assertEquals("История", state().texts.single().text)
         tool("Обрезка")
         compose.onNodeWithTag("crop_rotate").performClick(); snapshots += state()
         for (expected in snapshots.dropLast(1).asReversed()) undo(expected)
