@@ -1301,6 +1301,16 @@ private fun MosaicGestures(
 @Composable
 private fun TrimRow(info: VideoInfo, controller: VideoController, playback: Playback) {
     val e = controller.shown
+    // Итог обрезки — отдельной короткой строкой, чтобы кнопки всегда помещались целиком.
+    Text(
+        "${fmt(e.startMs)} – ${fmt(e.endMs)} · ${fmt(e.endMs - e.startMs)}",
+        color = GalleryColors.SecondaryText,
+        fontSize = 12.sp,
+        maxLines = 1,
+        softWrap = false,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().testTag("trim_range_text"),
+    )
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = {
             playback.pause()
@@ -1323,15 +1333,7 @@ private fun TrimRow(info: VideoInfo, controller: VideoController, playback: Play
         }, modifier = Modifier.testTag("frame_next")) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Следующий кадр", tint = GalleryColors.PrimaryText)
         }
-        Text(
-            "${fmt(e.startMs)} – ${fmt(e.endMs)}",
-            color = GalleryColors.SecondaryText,
-            fontSize = 12.sp,
-            maxLines = 1,
-            softWrap = false,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f).testTag("trim_range_text"),
-        )
+        Box(Modifier.weight(1f))
         IconButton(onClick = {
             val p = playback.positionMs
             if (p < e.endMs - 100) controller.commit(controller.state.copy(startMs = p))

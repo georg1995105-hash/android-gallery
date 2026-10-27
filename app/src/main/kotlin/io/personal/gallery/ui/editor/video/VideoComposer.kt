@@ -296,17 +296,18 @@ private class ComposerProgram(private val spec: ComposerSpec, useHdr: Boolean) :
         val pos = floats(nx(l), ny(b), nx(r), ny(b), nx(l), ny(t), nx(r), ny(t))
         val uv = floats(u0, v1, u1, v1, u0, v0, u1, v0)
         val px = floats(l, b, r, b, l, t, r, t)
-        attribute(program, "aPos", pos)
-        attribute(program, "aUv", uv)
-        attribute(program, "aPx", px)
+        val enabled = listOf(attribute(program, "aPos", pos), attribute(program, "aUv", uv), attribute(program, "aPx", px))
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        // Массивы вершин из памяти приложения не должны оставаться включёнными для программ Media3.
+        for (loc in enabled) if (loc >= 0) GLES20.glDisableVertexAttribArray(loc)
     }
 
-    private fun attribute(program: Int, name: String, data: FloatBuffer) {
+    private fun attribute(program: Int, name: String, data: FloatBuffer): Int {
         val loc = GLES20.glGetAttribLocation(program, name)
-        if (loc < 0) return
+        if (loc < 0) return loc
         GLES20.glEnableVertexAttribArray(loc)
         GLES20.glVertexAttribPointer(loc, 2, GLES20.GL_FLOAT, false, 0, data)
+        return loc
     }
 
     private fun bindTexture(program: Int, name: String, tex: Int, unit: Int) {
