@@ -77,7 +77,7 @@ internal fun deleteFolder(folder: String) {
  * Снимок экрана в журнал (logcat, тег UiShot): JPEG в base64 частями — облачный эмулятор не отдаёт файлы,
  * а журнал задания доступен. Только для визуальной проверки раскладки.
  */
-internal fun logShot(name: String, bitmap: Bitmap, maxWidth: Int = 270) {
+internal fun logShot(name: String, bitmap: Bitmap, maxWidth: Int = 270) = runCatching {
     val k = minOf(1f, maxWidth.toFloat() / bitmap.width)
     val small = if (k < 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * k).roundToInt(), (bitmap.height * k).roundToInt(), true) else bitmap
     val out = ByteArrayOutputStream()

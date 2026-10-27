@@ -176,7 +176,10 @@ fun EditorScaffold(
             Column(Modifier.fillMaxSize()) {
                 topBar()
                 stage(Modifier.weight(1f).fillMaxWidth())
-                Column(Modifier.fillMaxWidth().animateContentSize()) { panel() }
+                // На планшете параметры не растягиваются на всю ширину: компактная колонка по центру.
+                Column(Modifier.fillMaxWidth().animateContentSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.widthIn(max = 720.dp).fillMaxWidth()) { panel() }
+                }
                 tools()
                 Box(Modifier.navigationBarsPadding())
             }

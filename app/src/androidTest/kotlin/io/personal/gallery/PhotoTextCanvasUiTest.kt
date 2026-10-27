@@ -111,7 +111,7 @@ class PhotoTextCanvasUiTest {
         return Offset(f.left + t.x * f.width, f.top + t.y * f.height) - layerOrigin()
     }
 
-    private fun shot(name: String) = logShot("photo_$name", compose.onRoot().captureToImage().asAndroidBitmap())
+    private fun shot(name: String) { runCatching { logShot("photo_$name", compose.onRoot().captureToImage().asAndroidBitmap()) } }
 
     @Test
     fun textTypedOverPhotoMovesScalesRotatesSnapsEditsAndDeletes() {

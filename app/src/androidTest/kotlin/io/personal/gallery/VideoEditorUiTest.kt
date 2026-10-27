@@ -60,7 +60,7 @@ class VideoEditorUiTest {
     private fun position(): Long = compose.onNodeWithTag("video_time").fetchSemanticsNode().config[VideoPositionKey]
     private fun zoom(): Float = compose.onNodeWithTag("timeline").fetchSemanticsNode().config[TimelineZoomKey]
     private fun px(v: Float) = with(compose.density) { v.dp.toPx() }
-    private fun shot(name: String) = logShot("video_$name", compose.onRoot().captureToImage().asAndroidBitmap())
+    private fun shot(name: String) { runCatching { logShot("video_$name", compose.onRoot().captureToImage().asAndroidBitmap()) } }
     private fun tool(label: String) = compose.onNodeWithTag("tool_$label").performClick()
 
     @Test

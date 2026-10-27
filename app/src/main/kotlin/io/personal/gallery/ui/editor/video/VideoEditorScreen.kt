@@ -890,11 +890,11 @@ private fun VideoStage(
     val sampler = remember { FrameSampler() }
     DisposableEffect(sampler) { onDispose { sampler.release() } }
 
-    // Позиция каждый кадр во время показа; конец выбранного диапазона возвращает к началу.
-    LaunchedEffect(player) {
-        while (true) {
+    // Позиция каждый кадр — только во время показа (на паузе кадры экрана не запрашиваются);
+    // конец выбранного диапазона возвращает к началу.
+    LaunchedEffect(player, playback.playing) {
+        while (playback.playing) {
             withFrameNanos { }
-            playback.playing = player.isPlaying
             if (player.isPlaying && !playback.isScrubbing) {
                 val p = player.currentPosition
                 val s = controller.shown
@@ -911,6 +911,10 @@ private fun VideoStage(
         player.setVideoFrameMetadataListener(listener)
         val playerListener = object : Player.Listener {
             override fun onRenderedFirstFrame() { playback.frameVersion++ }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playback.playing = isPlaying
+                if (!isPlaying) playback.positionMs = player.currentPosition
+            }
         }
         player.addListener(playerListener)
         onDispose {

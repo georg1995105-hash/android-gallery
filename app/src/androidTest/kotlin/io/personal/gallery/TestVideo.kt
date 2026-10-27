@@ -37,10 +37,12 @@ object TestVideo {
             val v = muxer.addTrack(video.first)
             val a = muxer.addTrack(audio.first)
             muxer.start()
-            val v0 = video.second.first().timeUs
+            // Метки поверхности кодера — время отправки и неравномерны; кадр i получает ровно i × 33,333 мс,
+            // чтобы положение квадрата однозначно определялось временем.
+            val order = video.second.map { it.timeUs }.sorted()
             val info = MediaCodec.BufferInfo()
             for (s in video.second) {
-                info.set(0, s.data.size, s.timeUs - v0, if (s.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                info.set(0, s.data.size, order.indexOf(s.timeUs) * 1_000_000L / 30, if (s.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                 muxer.writeSampleData(v, ByteBuffer.wrap(s.data), info)
             }
             for (s in audio.second) {

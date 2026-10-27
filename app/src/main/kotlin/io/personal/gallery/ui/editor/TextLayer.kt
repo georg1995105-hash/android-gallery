@@ -145,6 +145,7 @@ fun TextLayer(
             down.consume()
             if (hit != null) selectText(hit)
             var moved = 0f
+            var slopPan = Offset.Zero
             var pastSlop = false
             var multi = false
             var cancelled = false
@@ -162,14 +163,20 @@ fun TextLayer(
                 val pan = event.calculatePan()
                 val z = event.calculateZoom()
                 val r = event.calculateRotation()
+                var step = pan
                 if (!pastSlop) {
+                    slopPan += pan
                     moved += pan.getDistance()
-                    if (moved > viewConfiguration.touchSlop || multi) pastSlop = true
+                    if (moved > viewConfiguration.touchSlop || multi) {
+                        pastSlop = true
+                        // Надпись догоняет палец целиком, без «потерянного» порога касания.
+                        step = slopPan
+                    }
                 }
                 event.changes.firstOrNull { it.pressed }?.let { last = it.position }
                 if (pastSlop && start != null && hit != null) {
-                    dx += pan.x / f.width
-                    dy += pan.y / f.height
+                    dx += step.x / f.width
+                    dy += step.y / f.height
                     zoom *= z
                     rotation += r
                     val raw = TextMath.transform(start, dx, dy, zoom, rotation)
