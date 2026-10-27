@@ -4,8 +4,6 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.media.MediaExtractor
@@ -21,16 +19,10 @@ import android.provider.MediaStore
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
-import androidx.media3.effect.BitmapOverlay
-import androidx.media3.effect.Crop
-import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.ScaleAndRotateTransformation
-import androidx.media3.effect.StaticOverlaySettings
-import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -41,13 +33,10 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
-import com.google.common.collect.ImmutableList
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.edit.AudioMode
-import io.personal.gallery.core.edit.KeyframeMath
 import io.personal.gallery.core.edit.Mp4Inspector
 import io.personal.gallery.core.edit.VideoEditState
-import io.personal.gallery.core.edit.VideoText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -61,7 +50,6 @@ import java.nio.ByteBuffer
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 /** Сведения о видео для редактора и выбора режима экспорта. */
 data class VideoInfo(
@@ -75,6 +63,8 @@ data class VideoInfo(
     val bitrate: Int,
     val isHdr: Boolean,
     val keyframesUs: List<Long>,
+    /** Метки времени всех кадров по возрастанию — для покадрового перехода. */
+    val framesUs: LongArray = LongArray(0),
 ) {
     /** Размер кадра так, как его видит зритель (с учётом поворота). */
     val displayWidth: Int get() = if (rotation % 180 != 0) height else width
@@ -106,13 +96,19 @@ object VideoTools {
             }
             val vf = videoFormat ?: throw VideoExportError("В файле нет видеодорожки")
             val keyframes = ArrayList<Long>()
+            var frames = LongArray(1024)
+            var frameCount = 0
             extractor.selectTrack(videoIndex)
             while (true) {
                 val t = extractor.sampleTime
                 if (t < 0) break
                 if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) keyframes += t
+                if (frameCount == frames.size) frames = frames.copyOf(frames.size * 2)
+                frames[frameCount++] = t
                 if (!extractor.advance()) break
             }
+            // Порядок декодирования (B-кадры) отличается от порядка показа.
+            val framesUs = frames.copyOf(frameCount).also { it.sort() }
             val retriever = MediaMetadataRetriever()
             val (rotation, bitrate, durationMs) = try {
                 retriever.setDataSource(context, uri)
@@ -138,6 +134,7 @@ object VideoTools {
                 bitrate = bitrate,
                 isHdr = transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG,
                 keyframesUs = keyframes,
+                framesUs = framesUs,
             )
         } finally {
             extractor.release()
@@ -374,21 +371,8 @@ object VideoTools {
             // Media3 поворачивает против часовой; пользователь поворачивает по часовой.
             videoEffects += ScaleAndRotateTransformation.Builder().setRotationDegrees(360f - 90f * turns).build()
         }
-        var frameW = if (turns % 2 == 1) info.displayHeight else info.displayWidth
-        var frameH = if (turns % 2 == 1) info.displayWidth else info.displayHeight
-        state.aspect.ratio?.let { ratio ->
-            val (x, y, w, h) = KeyframeMath.cropRect(frameW, frameH, ratio).let { Quad(it[0], it[1], it[2], it[3]) }
-            val left = -1f + 2f * x / frameW
-            val right = -1f + 2f * (x + w) / frameW
-            val top = 1f - 2f * y / frameH
-            val bottom = 1f - 2f * (y + h) / frameH
-            videoEffects += Crop(left, right, bottom, top)
-            frameW = w
-            frameH = h
-        }
-        if (state.texts.isNotEmpty()) {
-            val overlays = state.texts.map { TimedTextOverlay(it, state.startMs, frameW, frameH) as TextureOverlay }
-            videoEffects += OverlayEffect(ImmutableList.copyOf(overlays))
+        if (state.needsComposer) {
+            videoEffects += ComposerEffect(ComposerSpec(state.canvas, state.texts, state.mosaics, state.startMs))
         }
 
         val originalAudio = mutableListOf<AudioProcessor>()
@@ -419,7 +403,9 @@ object VideoTools {
             )
         }
         val composition = Composition.Builder(sequences)
-            .setHdrMode(if (toneMapToSdr) Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL else Composition.HDR_MODE_KEEP_HDR)
+            // Холст, надписи и мозаика обрабатываются в SDR: HDR-исходник в этом случае переводится в SDR.
+            .setHdrMode(if (toneMapToSdr || (info.isHdr && state.needsComposer)) Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
+            else Composition.HDR_MODE_KEEP_HDR)
             .build()
 
         val videoMime = if (hasHevcEncoder()) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
@@ -476,51 +462,10 @@ object VideoTools {
         }
     }
 
-    private data class Quad(val a: Int, val b: Int, val c: Int, val d: Int)
-
     private fun gain(volume: Float): AudioProcessor = ChannelMixingAudioProcessor().apply {
         for (channels in 1..2) {
             putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(channels, channels).scaleBy(volume))
         }
-    }
-
-    /** Надпись, видимая только в своём интервале (время — от начала обрезанного видео). */
-    private class TimedTextOverlay(
-        private val text: VideoText,
-        trimStartMs: Long,
-        frameW: Int,
-        frameH: Int,
-    ) : BitmapOverlay() {
-        private val fromUs = (text.startMs - trimStartMs) * 1000
-        private val toUs = (text.endMs - trimStartMs) * 1000
-        private val empty = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-        private val rendered: Bitmap = renderText(text.text, text.size * frameH, text.color)
-        private val settings: OverlaySettings = StaticOverlaySettings.Builder()
-            .setBackgroundFrameAnchor(text.centerX * 2f - 1f, 1f - text.centerY * 2f)
-            .build()
-
-        override fun getBitmap(presentationTimeUs: Long): Bitmap =
-            if (presentationTimeUs in fromUs until toUs) rendered else empty
-
-        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
-    }
-
-    fun renderText(text: String, sizePx: Float, color: Int): Bitmap {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
-            textSize = sizePx.coerceAtLeast(8f)
-            textAlign = Paint.Align.LEFT
-            setShadowLayer(sizePx * 0.08f, 0f, sizePx * 0.04f, 0xAA000000.toInt())
-        }
-        val lines = text.split('\n')
-        val pad = (sizePx * 0.3f).roundToInt()
-        val w = (lines.maxOf { paint.measureText(it) } + pad * 2).roundToInt().coerceAtLeast(2)
-        val lineH = paint.fontSpacing
-        val h = (lineH * lines.size + pad * 2).roundToInt().coerceAtLeast(2)
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        lines.forEachIndexed { i, line -> canvas.drawText(line, pad.toFloat(), pad - paint.ascent() + i * lineH, paint) }
-        return bitmap
     }
 
     // --- Публикация в MediaStore ---
