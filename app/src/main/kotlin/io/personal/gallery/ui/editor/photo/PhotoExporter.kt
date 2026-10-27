@@ -13,6 +13,7 @@ import android.os.StatFs
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.edit.CanvasMath
 import io.personal.gallery.core.edit.EditGeometry
 import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.data.Permissions
@@ -67,10 +68,17 @@ object PhotoExporter {
         val identity = geometry.transform == io.personal.gallery.core.edit.Affine.IDENTITY
         // F16/wide-range sources can require eight bytes per pixel. Identity edits reuse the decode.
         val bytesPerPixel = if (source.preview.config == Bitmap.Config.RGBA_F16) 8 else 4
-        val needed = (region.width().toLong() * region.height() +
-            if (identity) 0L else geometry.outWidth.toLong() * geometry.outHeight) * bytesPerPixel + extra
+        val output = if (state.canvas.isIdentity) {
+            if (identity) 0L else geometry.outWidth.toLong() * geometry.outHeight
+        } else {
+            val (fw, fh) = CanvasMath.frameSize(geometry.outWidth, geometry.outHeight, state.canvas.aspect)
+            fw.toLong() * fh
+        }
+        val needed = (region.width().toLong() * region.height() + output) * bytesPerPixel + extra
         val scale = if (needed <= budget) 1f else kotlin.math.sqrt(budget.toDouble() / needed).toFloat().coerceIn(0.05f, 1f)
-        return ExportPlan(geometry.outWidth, geometry.outHeight, scale, needed / (1024 * 1024), budget / (1024 * 1024))
+        val (fullW, fullH) = if (state.canvas.isIdentity) geometry.outWidth to geometry.outHeight
+        else CanvasMath.frameSize(geometry.outWidth, geometry.outHeight, state.canvas.aspect)
+        return ExportPlan(fullW, fullH, scale, needed / (1024 * 1024), budget / (1024 * 1024))
     }
 
     /** Область исходника (в его пикселях), которая попадает в результат. */
@@ -105,6 +113,9 @@ object PhotoExporter {
         val region = sourceRegion(source.srcWidth, source.srcHeight, geometry)
         val ds = memoryScale.coerceIn(0.05f, 1f)
         val png = format == PhotoExportFormat.PNG
+
+        // 0. Размытый фон холста — из того же уменьшенного кадра, что на экране: предпросмотр совпадает с файлом.
+        val blur = if (state.canvas.isIdentity) null else synchronized(source) { PhotoRenderer.canvasBlur(source, state, patches) }
 
         // 1. Декодируем только нужную область исходника (в полном разрешении, если позволяет память).
         val targetW = max(1, (source.srcWidth * ds).roundToInt())
@@ -142,11 +153,13 @@ object PhotoExporter {
                 android.graphics.Canvas(comp).drawColor(android.graphics.Color.BLACK, android.graphics.PorterDuff.Mode.DST_OVER)
                 comp.setHasAlpha(false)
             }
-            PhotoRenderer.transform(comp, geometry, regionLeft, regionTop, ds, withAlpha = png).also { output = it }
+            PhotoRenderer.composeFrame(comp, geometry, regionLeft, regionTop, ds, state.canvas, state.texts, blur, withAlpha = png)
+                .also { output = it }
         } catch (e: OutOfMemoryError) {
             throw ExportException("Не хватило памяти для сборки результата")
         } finally {
             if (output !== decoded) decoded.recycle()
+            blur?.recycle()
         }
 
         // 3. Кодирование во временный файл с проверкой свободного места.

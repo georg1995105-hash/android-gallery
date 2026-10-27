@@ -1,6 +1,20 @@
 package io.personal.gallery.ui.editor
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -53,7 +67,7 @@ val EditorPalette: List<Int> = listOf(
 
 private val paletteNames = listOf("Белый", "Чёрный", "Красный", "Жёлтый", "Зелёный", "Синий", "Фиолетовый", "Розовый")
 
-/** Верхняя строка редактора: «Отмена» слева, «Сохранить» справа. Панель не скрывается автоматически. */
+/** Верхняя строка редактора: закрыть слева, история и сравнение в центре, «Сохранить» справа. */
 @Composable
 fun EditorTopBar(onCancel: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean, actions: @Composable RowScope.() -> Unit) {
     Row(
@@ -61,12 +75,12 @@ fun EditorTopBar(onCancel: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean,
             .fillMaxWidth()
             .background(GalleryColors.Background)
             .statusBarsPadding()
-            .height(56.dp)
-            .padding(horizontal = 8.dp),
+            .height(52.dp)
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = onCancel, modifier = Modifier.testTag("editor_cancel")) {
-            Text("Отмена", color = GalleryColors.PrimaryText)
+        IconButton(onClick = onCancel, modifier = Modifier.testTag("editor_cancel")) {
+            Icon(Icons.Outlined.Close, "Закрыть без сохранения", tint = GalleryColors.PrimaryText)
         }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             actions()
@@ -76,38 +90,141 @@ fun EditorTopBar(onCancel: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean,
             enabled = saveEnabled,
             colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.AccentStrong, contentColor = Color.White),
             shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.testTag("editor_save"),
-        ) { Text("Сохранить") }
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.padding(end = 4.dp).testTag("editor_save"),
+        ) { Text("Сохранить", maxLines = 1, softWrap = false) }
     }
 }
 
-/** Нижние вкладки инструментов редактора. */
+/** Отменить / повторить — общие для всех инструментов. */
 @Composable
-fun <T> ToolTabs(items: List<T>, current: T, label: (T) -> String, icon: (T) -> ImageVector, onSelect: (T) -> Unit) {
+fun UndoRedoButtons(canUndo: Boolean, canRedo: Boolean, enabled: Boolean, onUndo: () -> Unit, onRedo: () -> Unit) {
+    IconButton(onClick = onUndo, enabled = canUndo && enabled, modifier = Modifier.testTag("editor_undo")) {
+        Icon(Icons.AutoMirrored.Outlined.Undo, "Отменить", tint = if (canUndo) GalleryColors.PrimaryText else GalleryColors.MutedText)
+    }
+    IconButton(onClick = onRedo, enabled = canRedo && enabled, modifier = Modifier.testTag("editor_redo")) {
+        Icon(Icons.AutoMirrored.Outlined.Redo, "Повторить", tint = if (canRedo) GalleryColors.PrimaryText else GalleryColors.MutedText)
+    }
+}
+
+/**
+ * Нижняя панель инструментов: значок и короткое название, прокрутка по горизонтали,
+ * если инструменты не помещаются. Подписи всегда в одну строку и не обрезаются.
+ */
+@Composable
+fun <T : Any> ToolTabs(items: List<T>, current: T?, label: (T) -> String, icon: (T) -> ImageVector, onSelect: (T) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(GalleryColors.Navigation)) {
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .widthIn(min = maxWidth)
+                .heightIn(min = 60.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEach { item ->
+                val selected = item == current
+                val color = if (selected) GalleryColors.Accent else GalleryColors.SecondaryText
+                Column(
+                    Modifier
+                        .widthIn(min = 68.dp)
+                        .heightIn(min = 60.dp)
+                        .selectable(selected = selected, role = Role.Tab) { onSelect(item) }
+                        .semantics { contentDescription = label(item) }
+                        .testTag("tool_${label(item)}")
+                        .padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(icon(item), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.height(3.dp))
+                    Text(label(item), color = color, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Каркас редактора: сцена (фото или видео) занимает всё свободное место.
+ * На узком по высоте экране (телефон горизонтально) параметры и инструменты уходят в колонку справа,
+ * чтобы не сжимать сцену; на телефоне вертикально и планшете — снизу.
+ */
+@Composable
+fun EditorScaffold(
+    topBar: @Composable () -> Unit,
+    stage: @Composable (Modifier) -> Unit,
+    panel: @Composable () -> Unit,
+    tools: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier.fillMaxSize().background(GalleryColors.Background)) {
+        val side = maxWidth > maxHeight && maxHeight < 520.dp
+        if (side) {
+            Column(Modifier.fillMaxSize()) {
+                topBar()
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    stage(Modifier.weight(1f).fillMaxHeight())
+                    Column(Modifier.width(minOf(360.dp, maxWidth * 0.42f)).fillMaxHeight().navigationBarsPadding()) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { panel() }
+                        tools()
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                topBar()
+                stage(Modifier.weight(1f).fillMaxWidth())
+                Column(Modifier.fillMaxWidth().animateContentSize()) { panel() }
+                tools()
+                Box(Modifier.navigationBarsPadding())
+            }
+        }
+    }
+}
+
+/** Компактная строка параметра: короткая подпись и ползунок во всю оставшуюся ширину. */
+@Composable
+fun ParamSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+    onDone: () -> Unit = {},
+    tag: String? = null,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = GalleryColors.SecondaryText, fontSize = 12.sp, maxLines = 1, softWrap = false,
+            modifier = Modifier.widthIn(min = 56.dp).padding(end = 8.dp))
+        EditorSlider(
+            value = value,
+            onValueChange = onChange,
+            onValueChangeFinished = onDone,
+            valueRange = range,
+            modifier = Modifier.weight(1f).height(36.dp).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        )
+    }
+}
+
+/** Переключатель из нескольких значков (кисть/ластик, прямоугольник/кисть). */
+@Composable
+fun <T> IconToggle(items: List<T>, selected: T, icon: (T) -> ImageVector, label: (T) -> String, onSelect: (T) -> Unit) {
     Row(
-        Modifier
-            .fillMaxWidth()
-            .background(GalleryColors.Navigation)
-            .heightIn(min = 64.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        Modifier.background(GalleryColors.SurfaceElevated, RoundedCornerShape(20.dp)).padding(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEach { item ->
-            val selected = item == current
-            val color = if (selected) GalleryColors.Accent else GalleryColors.SecondaryText
-            Column(
+            val isSelected = item == selected
+            Box(
                 Modifier
-                    .weight(1f)
-                    .heightIn(min = 64.dp)
-                    .selectable(selected = selected, role = Role.Tab) { onSelect(item) }
+                    .size(width = 48.dp, height = 36.dp)
+                    .background(if (isSelected) GalleryColors.Accent else Color.Transparent, RoundedCornerShape(18.dp))
+                    .selectable(isSelected, role = Role.RadioButton) { onSelect(item) }
                     .semantics { contentDescription = label(item) }
-                    .testTag("tool_${label(item)}"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                    .testTag("toggle_${label(item)}"),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(icon(item), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.height(4.dp))
-                Text(label(item), color = color, fontSize = 11.sp, maxLines = 1)
+                Icon(icon(item), null, tint = if (isSelected) GalleryColors.Background else GalleryColors.PrimaryText, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -123,7 +240,7 @@ fun <T> ChipRow(items: List<T>, selected: T, label: (T) -> String, onSelect: (T)
             FilterChip(
                 selected = item == selected,
                 onClick = { onSelect(item) },
-                label = { Text(label(item)) },
+                label = { Text(label(item), maxLines = 1, softWrap = false) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = GalleryColors.Accent,
                     selectedLabelColor = GalleryColors.Background,

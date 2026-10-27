@@ -1,6 +1,7 @@
 package io.personal.gallery.ui.editor.photo
 
 import android.graphics.Bitmap
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -11,8 +12,6 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,38 +22,41 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BlurOn
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.outlined.FormatColorReset
+import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,37 +69,46 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.AspectPreset
+import io.personal.gallery.core.edit.CanvasAspect
+import io.personal.gallery.core.edit.CanvasMath
+import io.personal.gallery.core.edit.CanvasState
 import io.personal.gallery.core.edit.CropMath
 import io.personal.gallery.core.edit.CropState
 import io.personal.gallery.core.edit.EditGeometry
@@ -108,25 +119,33 @@ import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.core.edit.PhotoViewport
 import io.personal.gallery.core.edit.RedactMode
-import io.personal.gallery.core.edit.RotationSnap
 import io.personal.gallery.core.edit.StrokeKind
+import io.personal.gallery.core.edit.TextItem
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.ui.common.LocalMediaOps
+import io.personal.gallery.ui.editor.BlurBackground
 import io.personal.gallery.ui.editor.ChipRow
 import io.personal.gallery.ui.editor.ColorSwatches
+import io.personal.gallery.ui.editor.EditorScaffold
 import io.personal.gallery.ui.editor.EditorSlider
 import io.personal.gallery.ui.editor.EditorTopBar
+import io.personal.gallery.ui.editor.IconToggle
+import io.personal.gallery.ui.editor.ParamSlider
+import io.personal.gallery.ui.editor.TextEditOverlay
+import io.personal.gallery.ui.editor.TextLayer
 import io.personal.gallery.ui.editor.ToolTabs
+import io.personal.gallery.ui.editor.UndoRedoButtons
+import io.personal.gallery.ui.editor.newTextItem
 import io.personal.gallery.ui.theme.GalleryColors
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -143,19 +162,35 @@ internal val PhotoViewportKey = SemanticsPropertyKey<PhotoViewport>("PhotoViewpo
 internal var SemanticsPropertyReceiver.photoViewport by PhotoViewportKey
 internal val PhotoRenderedStateKey = SemanticsPropertyKey<PhotoEditState>("PhotoRenderedState")
 internal var SemanticsPropertyReceiver.photoRenderedState by PhotoRenderedStateKey
+/** Холст, который сейчас показан (с черновиком жеста). */
+internal val PhotoCanvasKey = SemanticsPropertyKey<CanvasState>("PhotoCanvas")
+internal var SemanticsPropertyReceiver.photoCanvas by PhotoCanvasKey
+/** Кадр холста на экране (координаты корня) — для проверки соответствия экспорту. */
+internal val PhotoFrameKey = SemanticsPropertyKey<Rect>("PhotoFrame")
+internal var SemanticsPropertyReceiver.photoFrame by PhotoFrameKey
 
 private data class PreviewRequest(val annotations: List<Annotation>, val crop: CropState)
 private data class DetailRequest(val preview: PreviewRequest, val viewport: PhotoViewport, val width: Float, val height: Float, val comparing: Boolean)
 private data class PhotoDetail(val request: DetailRequest, val image: PhotoDetailPreview)
 
-private data class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap)
+/** Готовый кадр предпросмотра (без надписей) и размытый фон холста из него же. */
+private class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap, val blur: Bitmap) {
+    fun recycle() {
+        bitmap.recycle()
+        blur.recycle()
+    }
+}
 
-private enum class Tool(val label: String) { CROP("Обрезка"), DRAW("Наброски"), REDACT("Замазать"), TEXT("Текст"), REMOVE("Убрать") }
+private enum class Tool(val label: String) {
+    CROP("Обрезка"), CANVAS("Холст"), TEXT("Текст"), REDACT("Замазать"), REMOVE("Убрать"), DRAW("Наброски"),
+}
 
 private enum class DrawMode(val label: String, val kind: StrokeKind?) {
     FREE("Кисть", StrokeKind.FREE), LINE("Линия", StrokeKind.LINE), ARROW("Стрелка", StrokeKind.ARROW),
     OVAL("Овал", StrokeKind.OVAL), RECT("Прямоугольник", StrokeKind.RECT), ERASER("Ластик", null),
 }
+
+private enum class RedactShape(val label: String) { RECT("Прямоугольник"), BRUSH("Кисть") }
 
 private val redactLabels = mapOf(RedactMode.BLUR to "Размытие", RedactMode.PIXELATE to "Мозаика", RedactMode.FILL to "Заливка")
 
@@ -192,6 +227,26 @@ private class EditorController {
         canUndo = history.canUndo
         canRedo = history.canRedo
     }
+}
+
+/** Параметры инструментов и черновики жестов, общие для сцены и панели. */
+@Stable
+private class ToolSettings {
+    var drawMode by mutableStateOf(DrawMode.FREE)
+    var drawColor by mutableIntStateOf(0xFFE53935.toInt())
+    var drawWidth by mutableFloatStateOf(0.006f)
+    var redactMode by mutableStateOf(RedactMode.PIXELATE)
+    var redactShape by mutableStateOf(RedactShape.RECT)
+    var redactStrength by mutableFloatStateOf(0.5f)
+    var redactWidth by mutableFloatStateOf(0.04f)
+    var fillColor by mutableIntStateOf(0xFF000000.toInt())
+    var maskErase by mutableStateOf(false)
+    var maskWidth by mutableFloatStateOf(0.03f)
+    /** Черновик геометрии во время жеста кадрирования или ползунка горизонта. */
+    var draftCrop by mutableStateOf<CropState?>(null)
+    /** Черновик холста во время жеста или ползунка. */
+    var draftCanvas by mutableStateOf<CanvasState?>(null)
+    var showResize by mutableStateOf(false)
 }
 
 /** Отображение: пиксели экрана ↔ пиксели исходника для показанного кадра. */
@@ -232,8 +287,11 @@ private class ViewMapping(
     val screenPerSource: Float get() = viewport.zoom * k * hypot(geometry.transform.a, geometry.transform.d)
 }
 
+/** Правка надписи поверх кадра: индекс существующей (null — новая) и её текущий вид. */
+private data class TextEditing(val index: Int?, val item: TextItem)
+
 /**
- * Фоторедактор: обрезка (пропорции, поворот, горизонт, размер), наброски, замазывание, текст.
+ * Фоторедактор: обрезка, холст с размытым фоном, надписи, замазывание, удаление объектов, наброски.
  * Работает на уменьшенной копии; при сохранении правки применяются к полному разрешению.
  * Оригинал не меняется — сохраняется копия.
  */
@@ -255,7 +313,9 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         } finally { pending?.preview?.recycle() }
     }
     val controller = remember(item.id) { EditorController() }
-    var tool by remember { mutableStateOf(Tool.CROP) }
+    val settings = remember(item.id) { ToolSettings() }
+    var tool by remember { mutableStateOf<Tool?>(null) }
+    var textEditing by remember { mutableStateOf<TextEditing?>(null) }
     var confirmExit by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<Job?>(null) }
     var saveState by remember { mutableStateOf<PhotoEditState?>(null) }
@@ -263,6 +323,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     var reducedPlan by remember { mutableStateOf<ExportPlan?>(null) }
     var reducedState by remember { mutableStateOf<PhotoEditState?>(null) }
     var removing by remember { mutableStateOf<Job?>(null) }
+    var comparing by remember { mutableStateOf(false) }
     val inpainter = remember { LamaInpainter(context.applicationContext) }
     DisposableEffect(inpainter) { onDispose { inpainter.close() } }
 
@@ -270,7 +331,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         if (saving != null || removing != null) return
         if (controller.state.hasUnsavedWork) confirmExit = true else onClose(null)
     }
-    BackHandler { requestExit() }
+    BackHandler(enabled = textEditing == null) { requestExit() }
 
     val source = loaded?.getOrNull()
     val activeJobs by rememberUpdatedState(listOfNotNull(saving, removing))
@@ -334,7 +395,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 controller.commit(before.copy(annotations = before.annotations + result.annotation, maskStrokes = emptyList()))
                 uncommitted = null
                 val seconds = String.format(Locale.ROOT, "%.1f", result.totalMs / 1000f).replace('.', ',')
-                ops.message("Готово за $seconds с. Удерживайте «Сравнить», чтобы увидеть оригинал")
+                ops.message("Готово за $seconds с")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: InpaintException) {
@@ -351,12 +412,32 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     }
 
     fun save() {
-        val src = source ?: return
+        source ?: return
         if (controller.state.isUnchanged) {
             ops.message("Нет изменений")
             return
         }
         saveState = controller.state
+    }
+
+    fun startText(index: Int?, x: Float = 0.5f, y: Float = 0.5f) {
+        val texts = controller.state.texts
+        textEditing = if (index != null) texts.getOrNull(index)?.let { TextEditing(index, it) }
+        else TextEditing(null, newTextItem(texts.lastOrNull(), x, y))
+    }
+
+    fun finishText(edit: TextEditing, result: TextItem) {
+        textEditing = null
+        val state = controller.state
+        val list = state.texts.toMutableList()
+        val index = edit.index
+        when {
+            result.text.isBlank() && index != null && index < list.size -> list.removeAt(index)
+            result.text.isBlank() -> return
+            index != null && index < list.size -> list[index] = result
+            else -> list += result
+        }
+        if (list != state.texts) controller.commit(state.copy(texts = list))
     }
 
     saveState?.let { frozen ->
@@ -365,16 +446,15 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             title = { Text("Сохранить копию") },
             text = {
                 Column {
-                    Text("Исходное разрешение по умолчанию. JPEG повторно кодируется; PNG сохраняет пиксели без потерь, но файл больше.")
                     ChipRow(PhotoExportFormat.entries, exportFormat,
                         { if (it == PhotoExportFormat.PNG) "PNG без потерь" else "JPEG максимум" },
                         { exportFormat = it })
                     if (source?.hasGainmap == true) {
-                        Text("HDR / Ultra HDR: правки сохранятся в SDR без HDR-слоя. Оригинал с HDR останется нетронутым.",
-                            color = GalleryColors.SecondaryText)
+                        Text("HDR-слой не сохраняется: копия будет в SDR. Оригинал не меняется.",
+                            color = GalleryColors.SecondaryText, fontSize = 13.sp)
                     }
                     if (source?.mimeType !in listOf("image/jpeg", "image/png")) {
-                        Text("Исходный формат ${source?.mimeType ?: "неизвестен"} будет преобразован в выбранный формат.")
+                        Text("Формат ${source?.mimeType ?: "неизвестен"} будет преобразован.", fontSize = 13.sp)
                     }
                 }
             },
@@ -396,92 +476,99 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         )
     }
 
-    Column(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("photo_editor").semantics { photoEditorState = controller.state }) {
-        var comparing by remember { mutableStateOf(false) }
-        EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null && removing == null) {
-            IconButton(onClick = controller::undo, enabled = controller.canUndo && saving == null && removing == null,
-                modifier = Modifier.testTag("editor_undo")) {
-                Icon(Icons.AutoMirrored.Outlined.Undo, "Отменить", tint = if (controller.canUndo) GalleryColors.PrimaryText else GalleryColors.MutedText)
-            }
-            IconButton(onClick = controller::redo, enabled = controller.canRedo && saving == null && removing == null,
-                modifier = Modifier.testTag("editor_redo")) {
-                Icon(Icons.AutoMirrored.Outlined.Redo, "Повторить", tint = if (controller.canRedo) GalleryColors.PrimaryText else GalleryColors.MutedText)
-            }
-            Box(
-                Modifier
-                    .padding(8.dp)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onPress = {
-                            comparing = true
-                            tryAwaitRelease()
-                            comparing = false
-                        })
+    Box(Modifier.fillMaxSize().testTag("photo_editor").semantics { photoEditorState = controller.state }) {
+        EditorScaffold(
+            topBar = {
+                EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null && removing == null) {
+                    UndoRedoButtons(controller.canUndo, controller.canRedo, saving == null && removing == null,
+                        controller::undo, controller::redo)
+                    Box(
+                        Modifier
+                            .padding(8.dp)
+                            .pointerInput(Unit) {
+                                detectTapGestures(onPress = {
+                                    comparing = true
+                                    tryAwaitRelease()
+                                    comparing = false
+                                })
+                            }
+                            .testTag("editor_compare"),
+                    ) {
+                        Icon(Icons.Outlined.Compare, "Удерживайте, чтобы сравнить с оригиналом", tint = GalleryColors.PrimaryText)
                     }
-                    .testTag("editor_compare"),
-            ) {
-                Icon(Icons.Outlined.Compare, "Удерживайте, чтобы сравнить с оригиналом", tint = GalleryColors.PrimaryText)
-            }
-        }
-
-        when {
-            loaded == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = GalleryColors.Accent)
-            }
-            source == null -> Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    "Не удалось открыть фото для редактирования: формат не поддерживается или файл повреждён.",
-                    color = GalleryColors.PrimaryText,
-                )
-            }
-            else -> EditorBody(
-                uri = uri,
-                source = source,
-                controller = controller,
-                tool = tool,
-                comparing = comparing,
-                onRemove = ::removeObject,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        if (source?.hasGainmap == true) {
-            Text(
-                "HDR-снимок: копия сохранится без HDR-слоя (обычный динамический диапазон).",
-                color = GalleryColors.SecondaryText,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-            )
-        }
-        ToolTabs(
-            items = Tool.entries,
-            current = tool,
-            label = { it.label },
-            icon = {
-                when (it) {
-                    Tool.CROP -> Icons.Outlined.Crop
-                    Tool.DRAW -> Icons.Outlined.Draw
-                    Tool.REDACT -> Icons.Outlined.BlurOn
-                    Tool.TEXT -> Icons.Outlined.TextFields
-                    Tool.REMOVE -> Icons.Outlined.AutoFixHigh
                 }
             },
-            onSelect = { tool = it },
+            stage = { modifier ->
+                when {
+                    loaded == null -> Box(modifier, contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = GalleryColors.Accent)
+                    }
+                    source == null -> Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text("Не удалось открыть фото: формат не поддерживается или файл повреждён.", color = GalleryColors.PrimaryText)
+                    }
+                    else -> PhotoStage(
+                        uri = uri,
+                        source = source,
+                        controller = controller,
+                        settings = settings,
+                        tool = tool,
+                        comparing = comparing,
+                        editingIndex = textEditing?.index,
+                        onEditText = { startText(it) },
+                        onCreateText = { x, y -> startText(null, x, y) },
+                        modifier = modifier,
+                    )
+                }
+            },
+            panel = {
+                if (source != null) {
+                    PhotoPanel(tool, source, controller, settings, onRemove = ::removeObject, onAddText = { startText(null) })
+                }
+            },
+            tools = {
+                ToolTabs(
+                    items = Tool.entries,
+                    current = tool,
+                    label = { it.label },
+                    icon = {
+                        when (it) {
+                            Tool.CROP -> Icons.Outlined.Crop
+                            Tool.CANVAS -> Icons.Outlined.AspectRatio
+                            Tool.TEXT -> Icons.Outlined.TextFields
+                            Tool.REDACT -> Icons.Outlined.BlurOn
+                            Tool.REMOVE -> Icons.Outlined.AutoFixHigh
+                            Tool.DRAW -> Icons.Outlined.Draw
+                        }
+                    },
+                    onSelect = {
+                        when {
+                            it == Tool.TEXT -> {
+                                // «Текст» сразу открывает ввод поверх фото.
+                                tool = Tool.TEXT
+                                if (source != null) startText(null)
+                            }
+                            it == tool -> tool = null
+                            else -> tool = it
+                        }
+                    },
+                )
+            },
         )
-        Box(Modifier.navigationBarsPadding())
+        textEditing?.let { edit ->
+            TextEditOverlay(edit.item) { finishText(edit, it) }
+        }
     }
 
     if (saving != null) {
         AlertDialog(
             onDismissRequest = {},
             confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { saving?.cancel() }) { Text("Отменить") }
-            },
+            dismissButton = { TextButton(onClick = { saving?.cancel() }) { Text("Отменить") } },
             title = { Text("Сохранение копии…") },
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = GalleryColors.Accent)
-                    Text("Применяем правки к полному разрешению", modifier = Modifier.padding(start = 16.dp))
+                    Text("Полное разрешение", modifier = Modifier.padding(start = 16.dp))
                 }
             },
             containerColor = GalleryColors.SurfaceElevated,
@@ -508,10 +595,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = GalleryColors.Accent)
-                    Text(
-                        "Восстанавливаем фон на устройстве. Прошло $elapsed с",
-                        modifier = Modifier.padding(start = 16.dp).testTag("remove_progress"),
-                    )
+                    Text("Прошло $elapsed с", modifier = Modifier.padding(start = 16.dp).testTag("remove_progress"))
                 }
             },
             containerColor = GalleryColors.SurfaceElevated,
@@ -523,9 +607,8 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             title = { Text("Не хватает памяти для полного размера") },
             text = {
                 Text(
-                    "Полное разрешение ${plan.fullWidth}×${plan.fullHeight} требует около ${plan.neededMb} МБ памяти, " +
-                        "доступно около ${plan.budgetMb} МБ. Можно сохранить уменьшенную копию ${plan.width}×${plan.height}. " +
-                        "Оригинал в любом случае не изменится.",
+                    "Полный размер ${plan.fullWidth}×${plan.fullHeight} требует около ${plan.neededMb} МБ, " +
+                        "доступно около ${plan.budgetMb} МБ. Можно сохранить копию ${plan.width}×${plan.height}.",
                 )
             },
             confirmButton = {
@@ -553,295 +636,290 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             containerColor = GalleryColors.SurfaceElevated,
         )
     }
+    if (settings.showResize && source != null) {
+        val state = controller.state
+        ResizeDialog(
+            source = source,
+            state = state,
+            onDismiss = { settings.showResize = false },
+            onApply = { scale ->
+                settings.showResize = false
+                controller.commit(state.copy(outputScale = scale))
+            },
+        )
+    }
 }
 
+/** Сцена: фото на всю доступную площадь. Итоговый кадр (холст и надписи) или само фото для пиксельных инструментов. */
 @Composable
-private fun EditorBody(
+private fun PhotoStage(
     uri: android.net.Uri,
     source: EditorSource,
     controller: EditorController,
-    tool: Tool,
+    settings: ToolSettings,
+    tool: Tool?,
     comparing: Boolean,
-    onRemove: (List<MaskStroke>) -> Unit,
+    editingIndex: Int?,
+    onEditText: (Int) -> Unit,
+    onCreateText: (Float, Float) -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
     val state = controller.state
-    // Черновик геометрии во время жеста кадрирования или ползунка горизонта.
-    var draftCrop by remember { mutableStateOf<CropState?>(null) }
-    val crop = draftCrop ?: state.crop
+    val crop = settings.draftCrop ?: state.crop
     val displayCrop = if (tool == Tool.CROP) crop.copy(crop = NRect.FULL) else crop
+    LaunchedEffect(state.crop) { settings.draftCrop = null }
+    LaunchedEffect(state.canvas) { settings.draftCanvas = null }
 
-    // Черновик надписи во время перетаскивания или ползунка: виден сразу, в историю попадает по отпусканию.
-    var textDraft by remember { mutableStateOf<Pair<Int, Annotation.Text>?>(null) }
-    LaunchedEffect(state.annotations) { textDraft = null }
-    val annotations = textDraft?.takeIf { (i, _) -> state.annotations.getOrNull(i) is Annotation.Text }
-        ?.let { (i, t) -> state.annotations.toMutableList().also { it[i] = t } } ?: state.annotations
     // Один запрос → один готовый кадр; подпись semantics всегда описывает показанный кадр.
-    val request = remember(source, annotations, displayCrop) { PreviewRequest(annotations, displayCrop) }
+    val request = remember(source, state.annotations, displayCrop) { PreviewRequest(state.annotations, displayCrop) }
     val rendered by produceState<PhotoPreview?>(null, source, request) {
-        var pending: Bitmap? = null
+        var pending: PhotoPreview? = null
         try {
             val ready = withContext(Dispatchers.Default) {
                 synchronized(source) {
-                    PhotoRenderer.renderPreview(source,
-                        PhotoEditState(crop = request.crop, annotations = request.annotations), patches = controller.patches)
-                        .also { pending = it }
+                    val bitmap = PhotoRenderer.renderPreview(source, PhotoEditState(crop = request.crop, annotations = request.annotations),
+                        patches = controller.patches)
+                    PhotoPreview(request, bitmap, BlurBackground.fromBitmap(bitmap)).also { pending = it }
                 }
             }
-            value = PhotoPreview(request, ready)
+            value = ready
             pending = null
         } finally { pending?.recycle() }
     }
     DisposableEffect(rendered) {
-        val bitmap = rendered?.bitmap
-        onDispose { bitmap?.recycle() }
+        val shown = rendered
+        onDispose { shown?.recycle() }
     }
-    LaunchedEffect(state.crop) { draftCrop = null }
     var viewport by remember(source, state.crop) { mutableStateOf(PhotoViewport()) }
     val activeViewport = if (tool == Tool.REMOVE) viewport else PhotoViewport()
+    val composition = tool == null || tool == Tool.CANVAS || tool == Tool.TEXT
 
-    var drawMode by remember { mutableStateOf(DrawMode.FREE) }
-    var drawColor by remember { mutableIntStateOf(0xFFE53935.toInt()) }
-    var drawWidth by remember { mutableFloatStateOf(0.006f) }
-    var redactMode by remember { mutableStateOf(RedactMode.PIXELATE) }
-    var fillColor by remember { mutableIntStateOf(0xFF000000.toInt()) }
-    val aspect = state.crop.aspect
-    var selectedText by remember { mutableStateOf<Int?>(null) }
-    var editText by remember { mutableStateOf<Pair<Int?, String>?>(null) }
-    var showResize by remember { mutableStateOf(false) }
-    // Черновик маски умного ластика (до нажатия «Удалить»).
-    val maskStrokes = state.maskStrokes
-    var maskErase by remember { mutableStateOf(false) }
-    var maskWidth by remember { mutableFloatStateOf(0.03f) }
-
-    Column(modifier.fillMaxWidth()) {
-        // Края холста — вне боковых зон системного жеста «Назад»: мазок от края фото остаётся мазком.
-        // При кнопочной навигации таких зон нет, и отступ прежний — 12 dp.
-        val canvasInsets = WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal)
-            .union(WindowInsets(left = 12.dp, right = 12.dp))
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(canvasInsets).padding(vertical = 12.dp)
-            .clipToBounds().testTag("editor_viewport").semantics { photoViewport = activeViewport }, contentAlignment = Alignment.Center) {
-            val density = LocalDensity.current
-            val boxW = with(density) { maxWidth.toPx() }
-            val boxH = with(density) { maxHeight.toPx() }
-            // Пока готовится новый кадр, остаётся предыдущий (со своей геометрией) — без мигания и индикатора.
-            val shown = if (comparing) null else rendered
-            val bitmap = if (comparing) source.preview else shown?.bitmap
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = if (comparing) "Оригинал" else "Результат правки",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().testTag("editor_preview").semantics {
-                        photoRenderedState = if (comparing) PhotoEditState() else
-                            PhotoEditState(crop = request.crop, annotations = request.annotations)
-                    }.graphicsLayer {
-                        scaleX = activeViewport.zoom
-                        scaleY = activeViewport.zoom
-                        translationX = activeViewport.panX
-                        translationY = activeViewport.panY
-                    },
-                )
-            } else {
-                CircularProgressIndicator(color = GalleryColors.Accent)
-            }
-            val detailRequest = remember(request, activeViewport, boxW, boxH, comparing) {
-                DetailRequest(if (comparing) PreviewRequest(emptyList(), CropState()) else request,
-                    activeViewport, boxW, boxH, comparing)
-            }
-            val detail by produceState<PhotoDetail?>(null, source, detailRequest, tool) {
-                if (tool != Tool.REMOVE) return@produceState
-                // Coalesce pinch frames: decode only after the viewport settles briefly.
-                delay(90)
-                var pending: PhotoDetailPreview? = null
-                try {
-                    val ready = withContext(Dispatchers.Default) {
-                        runCatching {
-                            synchronized(source) {
-                                PhotoDetailPreview.read(context, uri, source,
-                                    PhotoEditState(crop = detailRequest.preview.crop, annotations = detailRequest.preview.annotations),
-                                    detailRequest.viewport, boxW, boxH, controller.patches)
-                            }
-                        }.getOrNull().also { pending = it }
-                    }
-                    value = ready?.let { PhotoDetail(detailRequest, it) }
-                    pending = null
-                } finally { pending?.bitmap?.recycle() }
-            }
-            DisposableEffect(detail) {
-                val bitmap = detail?.image?.bitmap
-                onDispose { bitmap?.recycle() }
-            }
-            detail?.takeIf { tool == Tool.REMOVE && it.request == detailRequest && bitmap != null }?.let { high ->
-                Canvas(Modifier.fillMaxSize().testTag("editor_detail")) {
-                    drawIntoCanvas {
-                        high.image.draw(it.nativeCanvas, source,
-                            PhotoEditState(crop = high.request.preview.crop, annotations = high.request.preview.annotations),
-                            activeViewport, size.width, size.height)
-                    }
-                }
-            }
-            val shownCrop = shown?.request?.crop
-            if (!comparing && bitmap != null && shownCrop != null) {
-                val geometry = remember(shownCrop, source) { EditGeometry.of(source.srcWidth, source.srcHeight, shownCrop) }
-                val fit = min(boxW / bitmap.width, boxH / bitmap.height)
-                val offset = Offset((boxW - bitmap.width * fit) / 2, (boxH - bitmap.height * fit) / 2)
-                val mapping = remember(geometry, fit, offset, source, activeViewport, boxW, boxH) {
-                    ViewMapping(geometry, source.previewScale, fit, offset, source.srcWidth, source.srcHeight,
-                        activeViewport, boxW, boxH)
-                }
-                ToolOverlay(
-                    tool = tool,
-                    mapping = mapping,
-                    source = source,
-                    controller = controller,
-                    crop = crop,
-                    aspect = aspect,
-                    onDraftCrop = { draftCrop = it },
-                    drawMode = drawMode,
-                    drawColor = drawColor,
-                    drawWidth = drawWidth,
-                    redactMode = redactMode,
-                    fillColor = fillColor,
-                    selectedText = selectedText,
-                    onSelectText = { selectedText = it },
-                    onDraftText = { idx, t -> textDraft = t?.let { idx to it } },
-                    maskStrokes = maskStrokes,
-                    maskErase = maskErase,
-                    maskWidth = maskWidth,
-                    onViewTransform = { centroid, pan, zoom ->
-                        viewport = viewport.transform(NPoint(centroid.x, centroid.y), NPoint(pan.x, pan.y), zoom,
-                            boxW, boxH, bitmap.width * fit, bitmap.height * fit)
-                    },
-                )
-            }
+    // Края сцены — вне боковых зон системного жеста «Назад»: мазок от края фото остаётся мазком.
+    val canvasInsets = WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal)
+        .union(WindowInsets(left = 8.dp, right = 8.dp))
+    BoxWithConstraints(
+        modifier
+            .windowInsetsPadding(canvasInsets)
+            .padding(vertical = 8.dp)
+            .clipToBounds()
+            .testTag("editor_viewport")
+            .semantics { photoViewport = activeViewport },
+        contentAlignment = Alignment.Center,
+    ) {
+        val density = LocalDensity.current
+        val boxW = with(density) { maxWidth.toPx() }
+        val boxH = with(density) { maxHeight.toPx() }
+        val shown = if (comparing) null else rendered
+        if (comparing) {
+            Image(
+                bitmap = remember(source.preview) { source.preview.asImageBitmap() },
+                contentDescription = "Оригинал",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().testTag("editor_preview").semantics { photoRenderedState = PhotoEditState() },
+            )
+            return@BoxWithConstraints
         }
-
-        // Панель параметров инструмента.
-        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            when (tool) {
-                Tool.CROP -> CropPanel(
-                    source = source,
-                    state = state,
-                    aspect = aspect,
-                    straighten = crop.straightenDeg,
-                    onAspect = { preset ->
-                        val (fw, fh) = EditGeometry.rotatedSize(source.srcWidth, source.srcHeight, state.crop.quarterTurns)
-                        val ratio = when (preset.ratio) {
-                            null -> null
-                            -1f -> source.srcWidth.toFloat() / source.srcHeight
-                            else -> preset.ratio
-                        }
-                        val rect = if (ratio == null) NRect.FULL else CropMath.fitAspect(fw, fh, ratio)
-                        controller.commit(state.copy(crop = state.crop.copy(crop = rect, aspect = preset)))
-                    },
-                    onRotate = {
-                        val turns = (state.crop.quarterTurns + 1) % 4
-                        controller.commit(state.copy(crop = CropState(NRect.FULL, turns, state.crop.straightenDeg)))
-                    },
-                    onStraighten = { deg -> draftCrop = state.crop.copy(straightenDeg = deg) },
-                    onStraightenDone = {
-                        draftCrop?.let { controller.commit(state.copy(crop = it)) }
-                        draftCrop = null
-                    },
-                    onReset = {
-                        controller.commit(state.copy(crop = CropState(), outputScale = 1f))
-                    },
-                    onResize = { showResize = true },
-                )
-                Tool.DRAW -> {
-                    ChipRow(DrawMode.entries, drawMode, { it.label }) { drawMode = it }
-                    if (drawMode != DrawMode.ERASER) {
-                        ColorSwatches(drawColor, { drawColor = it })
-                        LabeledSlider("Толщина", drawWidth, 0.002f..0.03f, { drawWidth = it })
-                    } else {
-                        Hint("Проведите по наброску, чтобы удалить его. Фото под ним не затрагивается.")
-                    }
-                }
-                Tool.REDACT -> {
-                    ChipRow(RedactMode.entries, redactMode, { redactLabels.getValue(it) }) { redactMode = it }
-                    if (redactMode == RedactMode.FILL) {
-                        ColorSwatches(fillColor, { fillColor = it }, listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF5F6368.toInt()))
-                    }
-                    Hint(
-                        "Выделите прямоугольник пальцем. Для паролей, номеров и документов надёжнее «Заливка»: " +
-                            "она полностью закрывает область. В сохранённой копии всё сводится в один слой.",
-                    )
-                }
-                Tool.REMOVE -> RemovePanel(
-                    unsupported = remember { LamaInpainter.unsupportedReason(context) },
-                    erase = maskErase,
-                    onErase = { maskErase = it },
-                    width = maskWidth,
-                    onWidth = { maskWidth = it },
-                    hasMask = maskStrokes.any { !it.erase },
-                    onRemove = { onRemove(maskStrokes) },
-                    onUndoStroke = controller::undo,
-                    onClear = { controller.commit(controller.state.copy(maskStrokes = emptyList())) },
-                )
-                Tool.TEXT -> TextPanel(
-                    texts = state.annotations,
-                    selectedIndex = selectedText,
-                    onAdd = { editText = null to "" },
-                    onEdit = { idx -> editText = idx to ((state.annotations.getOrNull(idx) as? Annotation.Text)?.text ?: "") },
-                    onUpdate = { idx, updated ->
-                        val list = state.annotations.toMutableList()
-                        list[idx] = updated
-                        controller.commit(state.copy(annotations = list))
-                        textDraft = null
-                    },
-                    onPreview = { idx, draft -> textDraft = draft?.let { idx to it } },
-                    onDelete = { idx ->
-                        val list = state.annotations.toMutableList()
-                        list.removeAt(idx)
-                        selectedText = null
-                        controller.commit(state.copy(annotations = list))
-                    },
-                )
-            }
+        if (shown == null) {
+            CircularProgressIndicator(color = GalleryColors.Accent)
+            return@BoxWithConstraints
         }
-    }
-
-    editText?.let { (index, initial) ->
-        TextInputDialog(
-            initial = initial,
-            onDismiss = { editText = null },
-            onConfirm = { text ->
-                editText = null
-                if (text.isBlank()) return@TextInputDialog
-                val list = state.annotations.toMutableList()
-                if (index != null && list.getOrNull(index) is Annotation.Text) {
-                    list[index] = (list[index] as Annotation.Text).copy(text = text)
-                    controller.commit(state.copy(annotations = list))
-                } else {
-                    // Новая надпись — в центре видимого кадра.
-                    val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
-                    val (cx, cy) = geometry.transform.inverse().map(geometry.outWidth / 2f, geometry.outHeight / 2f)
-                    list += Annotation.Text(
-                        text = text,
-                        center = NPoint(cx / source.srcWidth, cy / source.srcHeight),
-                        size = 0.05f,
-                        color = 0xFFFFFFFF.toInt(),
-                        rotationDeg = 0f,
-                        background = true,
-                    )
-                    selectedText = list.lastIndex
-                    controller.commit(state.copy(annotations = list))
-                }
+        if (composition) {
+            CompositionView(shown, source, controller, settings, tool, boxW, boxH, editingIndex, onEditText, onCreateText)
+            return@BoxWithConstraints
+        }
+        val bitmap = shown.bitmap
+        Image(
+            bitmap = remember(bitmap) { bitmap.asImageBitmap() },
+            contentDescription = "Результат правки",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().testTag("editor_preview").semantics {
+                photoRenderedState = PhotoEditState(crop = shown.request.crop, annotations = shown.request.annotations)
+            }.graphicsLayer {
+                scaleX = activeViewport.zoom
+                scaleY = activeViewport.zoom
+                translationX = activeViewport.panX
+                translationY = activeViewport.panY
             },
         )
+        val detailRequest = remember(shown.request, activeViewport, boxW, boxH) {
+            DetailRequest(shown.request, activeViewport, boxW, boxH, false)
+        }
+        val detail by produceState<PhotoDetail?>(null, source, detailRequest, tool) {
+            if (tool != Tool.REMOVE) return@produceState
+            // Кадры щипка объединяются: фрагмент оригинала читается, когда масштаб ненадолго замер.
+            delay(90)
+            var pending: PhotoDetailPreview? = null
+            try {
+                val ready = withContext(Dispatchers.Default) {
+                    runCatching {
+                        synchronized(source) {
+                            PhotoDetailPreview.read(context, uri, source,
+                                PhotoEditState(crop = detailRequest.preview.crop, annotations = detailRequest.preview.annotations),
+                                detailRequest.viewport, boxW, boxH, controller.patches)
+                        }
+                    }.getOrNull().also { pending = it }
+                }
+                value = ready?.let { PhotoDetail(detailRequest, it) }
+                pending = null
+            } finally { pending?.bitmap?.recycle() }
+        }
+        DisposableEffect(detail) {
+            val b = detail?.image?.bitmap
+            onDispose { b?.recycle() }
+        }
+        detail?.takeIf { tool == Tool.REMOVE && it.request == detailRequest }?.let { high ->
+            Canvas(Modifier.fillMaxSize().testTag("editor_detail")) {
+                drawIntoCanvas {
+                    high.image.draw(it.nativeCanvas, source,
+                        PhotoEditState(crop = high.request.preview.crop, annotations = high.request.preview.annotations),
+                        activeViewport, size.width, size.height)
+                }
+            }
+        }
+        val geometry = remember(shown.request.crop, source) { EditGeometry.of(source.srcWidth, source.srcHeight, shown.request.crop) }
+        val fit = min(boxW / bitmap.width, boxH / bitmap.height)
+        val offset = Offset((boxW - bitmap.width * fit) / 2, (boxH - bitmap.height * fit) / 2)
+        val mapping = remember(geometry, fit, offset, source, activeViewport, boxW, boxH) {
+            ViewMapping(geometry, source.previewScale, fit, offset, source.srcWidth, source.srcHeight, activeViewport, boxW, boxH)
+        }
+        if (tool != null) {
+            ToolOverlay(
+                tool = tool,
+                mapping = mapping,
+                source = source,
+                controller = controller,
+                settings = settings,
+                crop = crop,
+                onViewTransform = { centroid, pan, zoom ->
+                    viewport = viewport.transform(NPoint(centroid.x, centroid.y), NPoint(pan.x, pan.y), zoom,
+                        boxW, boxH, bitmap.width * fit, bitmap.height * fit)
+                },
+            )
+        }
     }
+}
 
-    if (showResize) {
-        ResizeDialog(
-            source = source,
-            state = state,
-            onDismiss = { showResize = false },
-            onApply = { scale ->
-                showResize = false
-                controller.commit(state.copy(outputScale = scale))
-            },
+/**
+ * Итоговый кадр: размытый фон, фото в выбранном положении и надписи. Всё рисуется сразу во время жеста —
+ * без перерасчёта bitmap; в историю попадает одно действие по отпусканию.
+ */
+@Composable
+private fun CompositionView(
+    shown: PhotoPreview,
+    source: EditorSource,
+    controller: EditorController,
+    settings: ToolSettings,
+    tool: Tool?,
+    boxW: Float,
+    boxH: Float,
+    editingIndex: Int?,
+    onEditText: (Int) -> Unit,
+    onCreateText: (Float, Float) -> Unit,
+) {
+    val view = LocalView.current
+    val state = controller.state
+    val canvasState = settings.draftCanvas ?: state.canvas
+    val geometry = remember(shown.request.crop, source) { EditGeometry.of(source.srcWidth, source.srcHeight, shown.request.crop) }
+    val imgW = geometry.outWidth.toFloat()
+    val imgH = geometry.outHeight.toFloat()
+    val (fwInt, fhInt) = CanvasMath.frameSize(geometry.outWidth, geometry.outHeight, canvasState.aspect)
+    val fw = fwInt.toFloat()
+    val fh = fhInt.toFloat()
+    val fit = min(boxW / fw, boxH / fh)
+    val frame = Rect(Offset((boxW - fw * fit) / 2, (boxH - fh * fit) / 2), Size(fw * fit, fh * fit))
+    val placement = CanvasMath.placement(imgW, imgH, fw, fh, canvasState)
+    val image = remember(shown.bitmap) { shown.bitmap.asImageBitmap() }
+    val blur = remember(shown.blur) { shown.blur.asImageBitmap() }
+    val currentCanvas by rememberUpdatedState(canvasState)
+    val currentFrame by rememberUpdatedState(frame)
+    val currentDims by rememberUpdatedState(floatArrayOf(imgW, imgH, fw, fh))
+    var rootOffset by remember { mutableStateOf(Offset.Zero) }
+
+    Canvas(
+        Modifier
+            .fillMaxSize()
+            .testTag("editor_preview")
+            .semantics {
+                photoRenderedState = PhotoEditState(crop = shown.request.crop, annotations = shown.request.annotations)
+                photoCanvas = canvasState
+                photoFrame = frame.translate(rootOffset)
+            }
+            .onGloballyPositioned { rootOffset = it.positionInRoot() },
+    ) {
+        clipRect(frame.left, frame.top, frame.right, frame.bottom) {
+            if (!placement.covers(fw, fh)) {
+                val src = BlurBackground.coverSource(shown.blur.width, shown.blur.height, fw, fh)
+                val so = IntOffset(src.left.roundToInt(), src.top.roundToInt())
+                drawImage(
+                    blur,
+                    srcOffset = so,
+                    srcSize = IntSize(max(1, src.right.roundToInt() - so.x), max(1, src.bottom.roundToInt() - so.y)),
+                    dstOffset = IntOffset(frame.left.roundToInt(), frame.top.roundToInt()),
+                    dstSize = IntSize(frame.width.roundToInt(), frame.height.roundToInt()),
+                    filterQuality = FilterQuality.Low,
+                )
+            }
+            val left = frame.left + placement.left * fit
+            val top = frame.top + placement.top * fit
+            drawImage(
+                image,
+                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                dstSize = IntSize(max(1, (placement.width * fit).roundToInt()), max(1, (placement.height * fit).roundToInt())),
+                filterQuality = FilterQuality.Medium,
+            )
+        }
+    }
+    TextLayer(
+        texts = state.texts,
+        frame = frame,
+        interactive = tool == null || tool == Tool.TEXT,
+        onCommit = { controller.commit(controller.state.copy(texts = it)) },
+        onEdit = onEditText,
+        onCreate = { x, y -> if (tool == Tool.TEXT) onCreateText(x, y) },
+        hiddenIndex = editingIndex,
+    )
+    if (tool == Tool.CANVAS) {
+        val snapThreshold = 0.012f
+        Box(
+            Modifier
+                .fillMaxSize()
+                .testTag("canvas_gesture")
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false).consume()
+                        val start = currentCanvas
+                        var raw = start
+                        var engaged = true
+                        var moved = false
+                        do {
+                            val event = awaitPointerEvent()
+                            val f = currentFrame
+                            val dims = currentDims
+                            val iw = dims[0]
+                            val ih = dims[1]
+                            val frw = dims[2]
+                            val frh = dims[3]
+                            val pan = event.calculatePan()
+                            val zoom = event.calculateZoom()
+                            val c = event.calculateCentroid(useCurrent = false)
+                            if (pan != Offset.Zero || zoom != 1f) {
+                                moved = true
+                                raw = CanvasMath.gesture(raw, iw, ih, frw, frh,
+                                    (c.x - f.left) / f.width, (c.y - f.top) / f.height, pan.x / f.width, pan.y / f.height, zoom)
+                                val (snapped, nowEngaged) = CanvasMath.snap(raw, iw, ih, frw, frh, snapThreshold)
+                                if (nowEngaged && !engaged) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                engaged = nowEngaged
+                                settings.draftCanvas = snapped
+                            }
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                        val result = settings.draftCanvas
+                        if (moved && result != null && result != controller.state.canvas) {
+                            controller.commit(controller.state.copy(canvas = result))
+                        } else settings.draftCanvas = null
+                    }
+                },
         )
     }
 }
@@ -852,20 +930,8 @@ private fun ToolOverlay(
     mapping: ViewMapping,
     source: EditorSource,
     controller: EditorController,
+    settings: ToolSettings,
     crop: CropState,
-    aspect: AspectPreset,
-    onDraftCrop: (CropState?) -> Unit,
-    drawMode: DrawMode,
-    drawColor: Int,
-    drawWidth: Float,
-    redactMode: RedactMode,
-    fillColor: Int,
-    selectedText: Int?,
-    onSelectText: (Int?) -> Unit,
-    onDraftText: (Int, Annotation.Text?) -> Unit,
-    maskStrokes: List<MaskStroke>,
-    maskErase: Boolean,
-    maskWidth: Float,
     onViewTransform: (Offset, Offset, Float) -> Unit,
 ) {
     val livePoints = remember { mutableStateListOf<NPoint>() }
@@ -873,9 +939,14 @@ private fun ToolOverlay(
     val maxSide = max(source.srcWidth, source.srcHeight).toFloat()
     val handleTouch = with(LocalDensity.current) { 32.dp.toPx() }
     val state = controller.state
+    val aspect = state.crop.aspect
+    val drawMode = settings.drawMode
+    val drawColor = settings.drawColor
+    val drawWidth = settings.drawWidth
+    val maskErase = settings.maskErase
+    val maskWidth = settings.maskWidth
     // Актуальные значения для обработчиков жестов без перезапуска жеста при каждом изменении.
     val currentCrop by rememberUpdatedState(crop)
-    val currentSelectedText by rememberUpdatedState(selectedText)
     val currentMapping by rememberUpdatedState(mapping)
     val currentViewTransform by rememberUpdatedState(onViewTransform)
 
@@ -917,22 +988,45 @@ private fun ToolOverlay(
                 },
             )
         }
-        Tool.REDACT -> Modifier.pointerInput(mapping, redactMode, fillColor, state) {
+        Tool.REDACT -> Modifier.pointerInput(mapping, settings.redactMode, settings.redactShape, settings.fillColor,
+            settings.redactStrength, settings.redactWidth, state) {
+            val mode = settings.redactMode
+            val brush = settings.redactShape == RedactShape.BRUSH
             detectDragGestures(
-                onDragStart = { p -> liveRect = p to p },
-                onDragEnd = {
-                    liveRect?.let { (a, b) ->
-                        val na = mapping.screenToNorm(a)
-                        val nb = mapping.screenToNorm(b)
-                        val rect = NRect(na.x, na.y, nb.x, nb.y).normalized()
-                        if (rect.width > 0.005f && rect.height > 0.005f) {
-                            controller.commit(state.copy(annotations = state.annotations + Annotation.Redaction(rect, redactMode, fillColor)))
-                        }
-                    }
-                    liveRect = null
+                onDragStart = { p ->
+                    if (brush) {
+                        livePoints.clear()
+                        livePoints += mapping.screenToNorm(p)
+                    } else liveRect = p to p
                 },
-                onDragCancel = { liveRect = null },
-                onDrag = { change, _ -> liveRect = liveRect?.let { it.first to change.position } },
+                onDragEnd = {
+                    if (brush) {
+                        if (livePoints.isNotEmpty()) {
+                            controller.commit(state.copy(annotations = state.annotations + Annotation.RedactStroke(
+                                livePoints.toList(), settings.redactWidth, mode, settings.fillColor, settings.redactStrength)))
+                        }
+                        livePoints.clear()
+                    } else {
+                        liveRect?.let { (a, b) ->
+                            val na = mapping.screenToNorm(a)
+                            val nb = mapping.screenToNorm(b)
+                            val rect = NRect(na.x, na.y, nb.x, nb.y).normalized()
+                            if (rect.width > 0.005f && rect.height > 0.005f) {
+                                controller.commit(state.copy(annotations = state.annotations +
+                                    Annotation.Redaction(rect, mode, settings.fillColor, settings.redactStrength)))
+                            }
+                        }
+                        liveRect = null
+                    }
+                },
+                onDragCancel = {
+                    liveRect = null
+                    livePoints.clear()
+                },
+                onDrag = { change, _ ->
+                    if (brush) livePoints += mapping.screenToNorm(change.position)
+                    else liveRect = liveRect?.let { it.first to change.position }
+                },
             )
         }
         Tool.REMOVE -> Modifier.pointerInput(source, maskErase, maskWidth, state) {
@@ -979,43 +1073,6 @@ private fun ToolOverlay(
                 }
             }
         }
-        Tool.TEXT -> Modifier
-            .pointerInput(mapping, state) {
-                detectTapGestures { p -> onSelectText(hitText(state.annotations, p, mapping, source, maxSide)) }
-            }
-            .pointerInput(mapping, state) {
-                var moving: Int? = null
-                var center = NPoint(0f, 0f)
-                detectDragGestures(
-                    onDragStart = { p ->
-                        moving = hitText(state.annotations, p, mapping, source, maxSide)
-                            ?: currentSelectedText?.takeIf { state.annotations.getOrNull(it) is Annotation.Text }
-                        moving?.let { idx ->
-                            onSelectText(idx)
-                            center = (state.annotations[idx] as Annotation.Text).center
-                        }
-                    },
-                    onDragEnd = {
-                        moving?.let { idx ->
-                            val list = state.annotations.toMutableList()
-                            list[idx] = (list[idx] as Annotation.Text).copy(center = center)
-                            controller.commit(state.copy(annotations = list))
-                            onDraftText(idx, null)
-                        }
-                        moving = null
-                    },
-                    onDragCancel = {
-                        moving?.let { onDraftText(it, null) }
-                        moving = null
-                    },
-                    onDrag = { change, _ ->
-                        moving?.let { idx ->
-                            center = mapping.screenToNorm(change.position)
-                            onDraftText(idx, (state.annotations[idx] as Annotation.Text).copy(center = center))
-                        }
-                    },
-                )
-            }
         Tool.CROP -> Modifier.pointerInput(mapping, aspect) {
             var mode = 0 // 0 нет, 1 перемещение, 2..5 углы (ЛВ, ПВ, ЛН, ПН)
             var startRect = currentCrop.crop
@@ -1047,11 +1104,11 @@ private fun ToolOverlay(
                 },
                 onDragEnd = {
                     controller.commit(controller.state.copy(crop = currentCrop))
-                    onDraftCrop(null)
+                    settings.draftCrop = null
                     mode = 0
                 },
                 onDragCancel = {
-                    onDraftCrop(null)
+                    settings.draftCrop = null
                     mode = 0
                 },
                 onDrag = { change, _ ->
@@ -1078,14 +1135,15 @@ private fun ToolOverlay(
                         val top = if (movingY < fixedY) fixedY - h else fixedY
                         CropMath.clamp(NRect(left, top, left + w, top + h))
                     }
-                    onDraftCrop(currentCrop.copy(crop = next))
+                    settings.draftCrop = currentCrop.copy(crop = next)
                 },
             )
         }
+        else -> Modifier
     }
 
-    if (tool == Tool.REMOVE) {
-        // Маска — непрозрачная красная во внеэкранном слое, слой полупрозрачен: перекрытия не темнеют,
+    if (tool == Tool.REMOVE || (tool == Tool.REDACT && settings.redactShape == RedactShape.BRUSH)) {
+        // Маска — непрозрачная во внеэкранном слое, слой полупрозрачен: перекрытия не темнеют,
         // стирание вырезает маску (BlendMode.Clear).
         Canvas(
             Modifier
@@ -1096,27 +1154,32 @@ private fun ToolOverlay(
                 },
         ) {
             val k = mapping.screenPerSource
+            val color = if (tool == Tool.REMOVE) Color(0xFFFF3B30) else GalleryColors.Accent
             fun draw(points: List<NPoint>, width: Float, erase: Boolean) {
                 if (points.isEmpty()) return
                 val pts = points.map { mapping.normToScreen(it) }
                 val w = width * maxSide * k
                 val blend = if (erase) BlendMode.Clear else BlendMode.SrcOver
                 if (pts.size == 1) {
-                    drawCircle(Color(0xFFFF3B30), w / 2, pts[0], blendMode = blend)
+                    drawCircle(color, w / 2, pts[0], blendMode = blend)
                 } else {
                     drawPath(
                         Path().apply {
                             moveTo(pts[0].x, pts[0].y)
                             pts.drop(1).forEach { lineTo(it.x, it.y) }
                         },
-                        Color(0xFFFF3B30),
+                        color,
                         style = Stroke(width = w, cap = StrokeCap.Round, join = StrokeJoin.Round),
                         blendMode = blend,
                     )
                 }
             }
-            maskStrokes.forEach { draw(it.points, it.width, it.erase) }
-            draw(livePoints, maskWidth, maskErase)
+            if (tool == Tool.REMOVE) {
+                state.maskStrokes.forEach { draw(it.points, it.width, it.erase) }
+                draw(livePoints, maskWidth, maskErase)
+            } else {
+                draw(livePoints, settings.redactWidth, false)
+            }
         }
     }
 
@@ -1143,9 +1206,6 @@ private fun ToolOverlay(
                 drawRect(Color(0x552B66B5), topLeftOf(a, b), sizeOf(a, b))
                 drawRect(GalleryColors.Accent, topLeftOf(a, b), sizeOf(a, b), style = Stroke(2.dp.toPx()))
             }
-            Tool.REMOVE -> Unit
-            // Выбранная надпись не обводится рамкой: её параметры видны на панели под фото.
-            Tool.TEXT -> Unit
             Tool.CROP -> {
                 val r = crop.crop
                 val tl = mapping.frameToScreen(r.left, r.top)
@@ -1166,6 +1226,7 @@ private fun ToolOverlay(
                 }
                 listOf(tl, Offset(br.x, tl.y), Offset(tl.x, br.y), br).forEach { drawCircle(Color.White, 7.dp.toPx(), it) }
             }
+            else -> Unit
         }
     }
 }
@@ -1198,228 +1259,152 @@ private fun strokeNear(s: Annotation.Stroke, n: NPoint, source: EditorSource, th
     return false
 }
 
-private fun hitText(annotations: List<Annotation>, p: Offset, mapping: ViewMapping, source: EditorSource, maxSide: Float): Int? {
-    val k = mapping.screenPerSource
-    for (i in annotations.indices.reversed()) {
-        val t = annotations[i] as? Annotation.Text ?: continue
-        val b = PhotoRenderer.textBounds(t, maxSide)
-        val c = mapping.normToScreen(t.center)
-        val reach = max(b.width(), b.height()) * k / 2 + 16f
-        if ((p - c).getDistance() <= reach) return i
+/** Компактные параметры выбранного инструмента. Без постоянных пояснений. */
+@Composable
+private fun PhotoPanel(
+    tool: Tool?,
+    source: EditorSource,
+    controller: EditorController,
+    settings: ToolSettings,
+    onRemove: (List<MaskStroke>) -> Unit,
+    onAddText: () -> Unit,
+) {
+    val context = LocalContext.current
+    val state = controller.state
+    Column(Modifier.fillMaxWidth().padding(vertical = if (tool == null) 0.dp else 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        when (tool) {
+            null -> Unit
+            Tool.CROP -> CropPanel(source, controller, settings)
+            Tool.CANVAS -> {
+                val canvas = settings.draftCanvas ?: state.canvas
+                ChipRow(CanvasAspect.entries, canvas.aspect, { it.label }) {
+                    if (it != state.canvas.aspect) controller.commit(state.copy(canvas = CanvasState(aspect = it)))
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        ParamSlider("Масштаб", canvas.scale, CanvasMath.MIN_SCALE..3f,
+                            onChange = { settings.draftCanvas = canvas.copy(scale = it) },
+                            onDone = { settings.draftCanvas?.let { controller.commit(state.copy(canvas = it)) } },
+                            tag = "canvas_scale")
+                    }
+                    IconButton(onClick = { controller.commit(state.copy(canvas = CanvasState(aspect = state.canvas.aspect))) },
+                        enabled = !state.canvas.copy(aspect = CanvasAspect.ORIGINAL).isIdentity,
+                        modifier = Modifier.testTag("canvas_reset")) {
+                        Icon(Icons.Outlined.RestartAlt, "Вписать целиком", tint = GalleryColors.PrimaryText)
+                    }
+                }
+            }
+            Tool.TEXT -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.Center) {
+                OutlinedButton(onClick = onAddText, modifier = Modifier.testTag("text_add")) {
+                    Icon(Icons.Outlined.Add, null, modifier = Modifier.padding(end = 6.dp))
+                    Text("Новая надпись", maxLines = 1, softWrap = false)
+                }
+            }
+            Tool.DRAW -> {
+                ChipRow(DrawMode.entries, settings.drawMode, { it.label }) { settings.drawMode = it }
+                if (settings.drawMode != DrawMode.ERASER) {
+                    ColorSwatches(settings.drawColor, { settings.drawColor = it })
+                    ParamSlider("Толщина", settings.drawWidth, 0.002f..0.03f, { settings.drawWidth = it })
+                }
+            }
+            Tool.REDACT -> {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconToggle(RedactShape.entries, settings.redactShape,
+                        { if (it == RedactShape.RECT) Icons.Outlined.CropSquare else Icons.Outlined.Brush }, { it.label }) {
+                        settings.redactShape = it
+                    }
+                    Box(Modifier.weight(1f)) {
+                        ChipRow(RedactMode.entries, settings.redactMode, { redactLabels.getValue(it) }) { settings.redactMode = it }
+                    }
+                }
+                if (settings.redactMode == RedactMode.FILL) {
+                    ColorSwatches(settings.fillColor, { settings.fillColor = it }, listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF5F6368.toInt()))
+                } else {
+                    ParamSlider("Сила", settings.redactStrength, 0f..1f, { settings.redactStrength = it }, tag = "redact_strength")
+                }
+                if (settings.redactShape == RedactShape.BRUSH) {
+                    ParamSlider("Кисть", settings.redactWidth, 0.01f..0.15f, { settings.redactWidth = it }, tag = "redact_width")
+                }
+            }
+            Tool.REMOVE -> {
+                val unsupported = remember { LamaInpainter.unsupportedReason(context) }
+                if (unsupported != null) {
+                    Text(unsupported, color = GalleryColors.SecondaryText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconToggle(listOf(false, true), settings.maskErase,
+                            { if (it) Icons.Outlined.FormatColorReset else Icons.Outlined.Brush },
+                            { if (it) "Ластик" else "Кисть" }) { settings.maskErase = it }
+                        Box(Modifier.weight(1f)) {
+                            EditorSlider(
+                                value = settings.maskWidth,
+                                onValueChange = { settings.maskWidth = it },
+                                valueRange = 0.005f..0.12f,
+                                modifier = Modifier.padding(horizontal = 12.dp).testTag("remove_width"),
+                            )
+                        }
+                        Button(
+                            onClick = { onRemove(state.maskStrokes) },
+                            enabled = state.maskStrokes.any { !it.erase },
+                            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+                            modifier = Modifier.testTag("remove_apply"),
+                        ) { Text("Убрать", maxLines = 1, softWrap = false) }
+                    }
+                }
+            }
+        }
     }
-    return null
 }
 
 @Composable
-private fun CropPanel(
-    source: EditorSource,
-    state: PhotoEditState,
-    aspect: AspectPreset,
-    straighten: Float,
-    onAspect: (AspectPreset) -> Unit,
-    onRotate: () -> Unit,
-    onStraighten: (Float) -> Unit,
-    onStraightenDone: () -> Unit,
-    onReset: () -> Unit,
-    onResize: () -> Unit,
-) {
-    val full = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
+private fun CropPanel(source: EditorSource, controller: EditorController, settings: ToolSettings) {
+    val state = controller.state
+    val crop = settings.draftCrop ?: state.crop
     val out = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop, state.outputScale)
-    ChipRow(AspectPreset.entries, aspect, { it.label }, onAspect)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onRotate, modifier = Modifier.testTag("crop_rotate")) {
+    val full = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
+    ChipRow(AspectPreset.entries, state.crop.aspect, { it.label }) { preset ->
+        val (fw, fh) = EditGeometry.rotatedSize(source.srcWidth, source.srcHeight, state.crop.quarterTurns)
+        val ratio = when (preset.ratio) {
+            null -> null
+            -1f -> source.srcWidth.toFloat() / source.srcHeight
+            else -> preset.ratio
+        }
+        val rect = if (ratio == null) NRect.FULL else CropMath.fitAspect(fw, fh, ratio)
+        controller.commit(state.copy(crop = state.crop.copy(crop = rect, aspect = preset)))
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = {
+            val turns = (state.crop.quarterTurns + 1) % 4
+            controller.commit(state.copy(crop = CropState(NRect.FULL, turns, state.crop.straightenDeg)))
+        }, modifier = Modifier.testTag("crop_rotate")) {
             Icon(Icons.AutoMirrored.Outlined.RotateRight, "Повернуть на 90°", tint = GalleryColors.PrimaryText)
         }
-        Column(Modifier.weight(1f)) {
-            Text(
-                "Горизонт: ${String.format(Locale.ROOT, "%.1f", straighten).replace('.', ',')}°",
-                color = GalleryColors.SecondaryText,
-                fontSize = 12.sp,
-            )
-            EditorSlider(
-                value = straighten,
-                onValueChange = onStraighten,
-                onValueChangeFinished = onStraightenDone,
-                valueRange = -45f..45f,
-                modifier = Modifier.testTag("crop_straighten"),
-            )
-        }
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedButton(onClick = onResize) { Text("Размер…") }
-        OutlinedButton(onClick = onReset) { Text("Сбросить") }
         Text(
-            "${out.outWidth}×${out.outHeight}" + if (out.outWidth < full.outWidth) " (уменьшено)" else "",
-            color = if (out.outWidth < full.outWidth) GalleryColors.Danger else GalleryColors.SecondaryText,
-            fontSize = 12.sp,
-        )
-    }
-}
-
-@Composable
-private fun TextPanel(
-    texts: List<Annotation>,
-    selectedIndex: Int?,
-    onAdd: () -> Unit,
-    onEdit: (Int) -> Unit,
-    onUpdate: (Int, Annotation.Text) -> Unit,
-    onPreview: (Int, Annotation.Text?) -> Unit,
-    onDelete: (Int) -> Unit,
-) {
-    val selected = selectedIndex?.let { texts.getOrNull(it) as? Annotation.Text }
-    // Кнопки делят строку поровну и не переносят подпись по буквам ни при каком размере шрифта.
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PanelButton(if (selected == null) "Добавить надпись" else "Добавить", onAdd, Modifier.weight(1f).testTag("text_add"))
-        if (selected != null && selectedIndex != null) {
-            PanelButton("Изменить", { onEdit(selectedIndex) }, Modifier.weight(1f).testTag("text_edit"))
-            PanelButton("Удалить", { onDelete(selectedIndex) }, Modifier.weight(1f).testTag("text_delete"), GalleryColors.Danger)
-        }
-    }
-    if (selected == null || selectedIndex == null) {
-        Hint("Нажмите на надпись, чтобы выбрать её; перетащите, чтобы переместить.")
-        return
-    }
-    ColorSwatches(selected.color, { onUpdate(selectedIndex, selected.copy(color = it)) })
-    LabeledSlider(
-        "Размер", selected.size, 0.015f..0.2f, { onUpdate(selectedIndex, selected.copy(size = it)) },
-        onDraft = { onPreview(selectedIndex, selected.copy(size = it)) },
-        tag = "text_size",
-    )
-    LabeledSlider(
-        "Поворот", selected.rotationDeg, -180f..180f, { onUpdate(selectedIndex, selected.copy(rotationDeg = it)) },
-        onDraft = { onPreview(selectedIndex, selected.copy(rotationDeg = it)) },
-        valueText = { "${it.roundToInt()}°" },
-        snap = RotationSnap::snap,
-        resetTo = 0f,
-        tag = "text_rotation",
-    )
-    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Подложка для читаемости", color = GalleryColors.PrimaryText, modifier = Modifier.weight(1f))
-        Switch(checked = selected.background, onCheckedChange = { onUpdate(selectedIndex, selected.copy(background = it)) })
-    }
-}
-
-@Composable
-private fun PanelButton(text: String, onClick: () -> Unit, modifier: Modifier, color: Color = GalleryColors.Accent) {
-    OutlinedButton(onClick = onClick, modifier = modifier, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
-        Text(text, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun RemovePanel(
-    unsupported: String?,
-    erase: Boolean,
-    onErase: (Boolean) -> Unit,
-    width: Float,
-    onWidth: (Float) -> Unit,
-    hasMask: Boolean,
-    onRemove: () -> Unit,
-    onUndoStroke: () -> Unit,
-    onClear: () -> Unit,
-) {
-    if (unsupported != null) {
-        Hint("$unsupported. Остальные инструменты работают как обычно.")
-        return
-    }
-    ChipRow(listOf(false, true), erase, { if (it) "Стереть маску" else "Кисть" }, onErase)
-    LabeledSlider("Кисть", width, 0.005f..0.12f, onWidth)
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Button(
-            onClick = onRemove,
-            enabled = hasMask,
-            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
-            modifier = Modifier.testTag("remove_apply"),
-        ) { Text("Удалить") }
-        OutlinedButton(onClick = onUndoStroke) { Text("Шаг назад") }
-        OutlinedButton(onClick = onClear, modifier = Modifier.testTag("remove_clear")) { Text("Очистить") }
-    }
-    Hint(
-        "Один палец — маска, два — масштаб и перемещение. Закрасьте объект вместе с тенью и нажмите «Удалить». Обработка идёт на устройстве и занимает " +
-            "несколько секунд. Результат можно отменить или сравнить с оригиналом; оригинал не меняется.",
-    )
-}
-
-/**
- * Ползунок, который применяет значение один раз — по отпусканию (одна запись в истории отмены).
- * [onDraft] показывает промежуточное значение сразу; [resetTo] добавляет кнопку возврата.
- */
-@Composable
-private fun LabeledSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onCommit: (Float) -> Unit,
-    onDraft: (Float) -> Unit = {},
-    valueText: ((Float) -> String)? = null,
-    snap: (Float) -> Float = { it },
-    resetTo: Float? = null,
-    tag: String? = null,
-) {
-    var draft by remember(value) { mutableFloatStateOf(value) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            if (valueText == null) label else "$label ${valueText(draft)}",
+            "${String.format(Locale.ROOT, "%.1f", crop.straightenDeg).replace('.', ',')}°",
             color = GalleryColors.SecondaryText,
             fontSize = 12.sp,
             maxLines = 1,
-            modifier = Modifier.padding(end = 8.dp).then(if (valueText != null) Modifier.widthIn(min = 92.dp) else Modifier)
-                .then(if (tag != null) Modifier.testTag("${tag}_value") else Modifier),
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
         EditorSlider(
-            value = draft,
-            onValueChange = {
-                draft = snap(it)
-                onDraft(draft)
+            value = crop.straightenDeg,
+            onValueChange = { deg -> settings.draftCrop = state.crop.copy(straightenDeg = deg) },
+            onValueChangeFinished = {
+                settings.draftCrop?.let { controller.commit(state.copy(crop = it)) }
+                settings.draftCrop = null
             },
-            onValueChangeFinished = { onCommit(draft) },
-            valueRange = range,
-            modifier = Modifier.weight(1f).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+            valueRange = -45f..45f,
+            modifier = Modifier.weight(1f).testTag("crop_straighten"),
         )
-        if (resetTo != null) {
-            TextButton(
-                onClick = {
-                    draft = resetTo
-                    onCommit(resetTo)
-                },
-                enabled = draft != resetTo,
-                modifier = if (tag != null) Modifier.testTag("${tag}_reset") else Modifier,
-            ) { Text("Сброс", maxLines = 1) }
+        IconButton(onClick = { settings.showResize = true }, modifier = Modifier.testTag("crop_resize")) {
+            Icon(Icons.Outlined.PhotoSizeSelectLarge, "Размер копии: ${out.outWidth}×${out.outHeight}",
+                tint = if (out.outWidth < full.outWidth) GalleryColors.Danger else GalleryColors.PrimaryText)
+        }
+        IconButton(onClick = { controller.commit(state.copy(crop = CropState(), outputScale = 1f)) }, modifier = Modifier.testTag("crop_reset")) {
+            Icon(Icons.Outlined.RestartAlt, "Сбросить обрезку", tint = GalleryColors.PrimaryText)
         }
     }
-}
-
-@Composable
-private fun Hint(text: String) {
-    Text(text, color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-}
-
-@Composable
-private fun TextInputDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Надпись") },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth().testTag("text_input"),
-            )
-        },
-        confirmButton = { TextButton(onClick = { onConfirm(text) }) { Text("Готово") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-        containerColor = GalleryColors.SurfaceElevated,
-    )
 }
 
 /** Изменение размера в пикселях. Уменьшение явно подсвечивается; увеличение сверх исходника не допускается. */
@@ -1435,7 +1420,7 @@ private fun ResizeDialog(source: EditorSource, state: PhotoEditState, onDismiss:
         title = { Text("Размер копии") },
         text = {
             Column {
-                Text("Полный размер кадра: ${full.outWidth}×${full.outHeight}", color = GalleryColors.SecondaryText)
+                Text("Полный размер: ${full.outWidth}×${full.outHeight}", color = GalleryColors.SecondaryText)
                 OutlinedTextField(
                     value = widthText,
                     onValueChange = { v -> widthText = v.filter { it.isDigit() }.take(6) },
@@ -1447,14 +1432,8 @@ private fun ResizeDialog(source: EditorSource, state: PhotoEditState, onDismiss:
                 if (height != null && scale != null) {
                     Text("Высота: $height px", color = GalleryColors.SecondaryText, modifier = Modifier.padding(top = 4.dp))
                     if (scale < 1f) {
-                        Text(
-                            "Копия будет меньше оригинала: ${(scale * 100).roundToInt()}% по ширине.",
-                            color = GalleryColors.Danger,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    if ((width ?: 0) > full.outWidth) {
-                        Text("Увеличение сверх исходного размера не выполняется.", color = GalleryColors.SecondaryText)
+                        Text("Копия меньше оригинала: ${(scale * 100).roundToInt()}% по ширине.", color = GalleryColors.Danger,
+                            modifier = Modifier.padding(top = 4.dp))
                     }
                 }
             }
@@ -1464,7 +1443,7 @@ private fun ResizeDialog(source: EditorSource, state: PhotoEditState, onDismiss:
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { onApply(1f) }) { Text("Полный размер") }
+                TextButton(onClick = { onApply(1f) }) { Text("Полный") }
                 TextButton(onClick = onDismiss) { Text("Отмена") }
             }
         },
