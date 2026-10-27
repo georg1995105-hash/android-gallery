@@ -23,7 +23,8 @@ class PhotoHistoryTest {
         val patch = Annotation.Inpaint(NRect(.1f, .1f, .8f, .8f), listOf(mask), "ready-patch")
         edit { it.copy(annotations = it.annotations + patch, maskStrokes = emptyList()) }
         edit { it.copy(annotations = it.annotations + Annotation.Redaction(NRect(.1f, .1f, .3f, .3f), RedactMode.FILL, -16777216)) }
-        edit { it.copy(annotations = it.annotations + Annotation.Text("Текст", NPoint(.5f, .5f), .05f, -1, 0f, false)) }
+        edit { it.copy(texts = it.texts + TextItem("Текст")) }
+        edit { it.copy(canvas = CanvasState(CanvasAspect.R9_16, 0.8f, 0.1f, -0.05f)) }
         edit { it.copy(crop = CropState(NRect(.1f, .2f, .9f, .8f), 1, 3f, AspectPreset.R4_3)) }
         edit { it.copy(outputScale = .5f) }
         for (expected in snapshots.dropLast(1).asReversed()) assertEquals(expected, history.undo())
@@ -61,15 +62,15 @@ class PhotoHistoryTest {
         val h = EditHistory()
         val square = h.current.copy(crop = CropState(aspect = AspectPreset.SQUARE))
         h.push(square)
-        val text = Annotation.Text("Первый", NPoint(.5f, .5f), .05f, -1, 0f, false)
-        h.push(h.current.copy(annotations = listOf(stroke, text)))
+        val text = TextItem("Первый", fill = TextFill.BLACK)
+        h.push(h.current.copy(annotations = listOf(stroke), texts = listOf(text)))
         val beforeErase = h.current
-        h.push(h.current.copy(annotations = listOf(text.copy(text = "Правка"))))
+        h.push(h.current.copy(annotations = emptyList(), texts = listOf(text.copy(text = "Правка", rotationDeg = 30f))))
         assertEquals(beforeErase, h.undo())
         assertEquals(square, h.undo())
         assertEquals(AspectPreset.FREE, h.undo().crop.aspect)
         assertEquals(AspectPreset.SQUARE, h.redo().crop.aspect)
         assertEquals(beforeErase, h.redo())
-        assertEquals("Правка", h.redo().annotations.filterIsInstance<Annotation.Text>().single().text)
+        assertEquals("Правка", h.redo().texts.single().text)
     }
 }

@@ -41,17 +41,19 @@ sealed interface Annotation {
     /** Штрих: [width] — доля от большей стороны исходного изображения. */
     data class Stroke(val kind: StrokeKind, val points: List<NPoint>, val color: Int, val width: Float) : Annotation
 
-    /** Замазывание прямоугольной области. */
-    data class Redaction(val rect: NRect, val mode: RedactMode, val color: Int) : Annotation
+    /**
+     * Замазывание прямоугольной области. [strength] 0..1 — сила размытия или крупность мозаики
+     * (0,5 — прежнее значение по умолчанию); для заливки не используется.
+     */
+    data class Redaction(val rect: NRect, val mode: RedactMode, val color: Int, val strength: Float = 0.5f) : Annotation
 
-    /** Надпись: [size] — высота шрифта как доля большей стороны исходного изображения. */
-    data class Text(
-        val text: String,
-        val center: NPoint,
-        val size: Float,
+    /** Замазывание кистью: [width] — доля большей стороны исходника. */
+    data class RedactStroke(
+        val points: List<NPoint>,
+        val width: Float,
+        val mode: RedactMode,
         val color: Int,
-        val rotationDeg: Float,
-        val background: Boolean,
+        val strength: Float = 0.5f,
     ) : Annotation
 
     /**
@@ -107,8 +109,8 @@ object InpaintMath {
 
 /**
  * Полное состояние правки. Неизменяемое: история отмены — список состояний.
- * Порядок применения: удаление объектов → замазывание → штрихи → текст → геометрия → изменение размера.
- * Итог сводится в один слой (flatten): скрытых восстанавливаемых слоёв нет.
+ * Порядок применения: удаление объектов → замазывание → штрихи → геометрия (обрезка) → холст → текст →
+ * изменение размера. Итог сводится в один слой (flatten): скрытых восстанавливаемых слоёв нет.
  */
 data class PhotoEditState(
     val crop: CropState = CropState(),
@@ -117,8 +119,13 @@ data class PhotoEditState(
     val outputScale: Float = 1f,
     /** Черновик маски: часть Undo/Redo, но не пикселей экспортируемой фотографии. */
     val maskStrokes: List<MaskStroke> = emptyList(),
+    /** Холст: формат кадра, положение и масштаб фото, размытый фон. */
+    val canvas: CanvasState = CanvasState(),
+    /** Надписи в координатах итогового кадра (после обрезки и холста). */
+    val texts: List<TextItem> = emptyList(),
 ) {
-    val isUnchanged: Boolean get() = crop.isIdentity && annotations.isEmpty() && outputScale == 1f
+    val isUnchanged: Boolean
+        get() = crop.isIdentity && annotations.isEmpty() && outputScale == 1f && canvas.isIdentity && texts.isEmpty()
 
     /** Выход без вопроса потеряет работу: правки или нарисованную, но ещё не применённую маску ластика. */
     val hasUnsavedWork: Boolean get() = !isUnchanged || maskStrokes.isNotEmpty()
@@ -254,16 +261,16 @@ object CropMath {
     }
 }
 
-/** История правок с отменой и повтором. */
-class EditHistory(initial: PhotoEditState = PhotoEditState()) {
+/** История правок с отменой и повтором: общий механизм фото- и видеоредактора. */
+open class UndoStack<T>(initial: T) {
     private val states = mutableListOf(initial)
     private var index = 0
 
-    val current: PhotoEditState get() = states[index]
+    val current: T get() = states[index]
     val canUndo: Boolean get() = index > 0
     val canRedo: Boolean get() = index < states.lastIndex
 
-    fun push(state: PhotoEditState) {
+    fun push(state: T) {
         if (state == current) return
         while (states.lastIndex > index) states.removeAt(states.lastIndex)
         states += state
@@ -274,12 +281,12 @@ class EditHistory(initial: PhotoEditState = PhotoEditState()) {
         }
     }
 
-    fun undo(): PhotoEditState {
+    fun undo(): T {
         if (canUndo) index--
         return current
     }
 
-    fun redo(): PhotoEditState {
+    fun redo(): T {
         if (canRedo) index++
         return current
     }
@@ -288,6 +295,9 @@ class EditHistory(initial: PhotoEditState = PhotoEditState()) {
         const val MAX = 100
     }
 }
+
+/** История фоторедактора. */
+class EditHistory(initial: PhotoEditState = PhotoEditState()) : UndoStack<PhotoEditState>(initial)
 
 /** Оценка памяти экспорта: ARGB_8888 = 4 байта на пиксель. */
 object ExportMemory {

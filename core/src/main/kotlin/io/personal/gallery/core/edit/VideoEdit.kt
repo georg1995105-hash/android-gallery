@@ -5,44 +5,33 @@ import java.io.EOFException
 import java.io.InputStream
 
 enum class AudioMode { KEEP, MUTE, REPLACE, MIX }
-enum class VideoAspect(val label: String, val ratio: Float?) {
-    ORIGINAL("Исходный", null),
-    R16_9("16:9", 16f / 9f),
-    R9_16("9:16", 9f / 16f),
-    SQUARE("1:1", 1f),
-    R4_3("4:3", 4f / 3f),
-}
 
-/** Надпись на видео с периодом показа. Координаты центра — доля кадра. */
-data class VideoText(
-    val text: String,
-    val centerX: Float = 0.5f,
-    val centerY: Float = 0.85f,
-    val size: Float = 0.06f,
-    val color: Int = 0xFFFFFFFF.toInt(),
-    val startMs: Long,
-    val endMs: Long,
-)
-
-/** Правка видео. Обрезка по времени (trim) и кадрирование (crop) — разные операции. */
+/**
+ * Правка видео. Обрезка по времени (trim) и геометрия холста (canvas) — разные операции.
+ * Надписи — в координатах итогового кадра; мозаика — в координатах исходного кадра после поворота.
+ */
 data class VideoEditState(
     val startMs: Long,
     val endMs: Long,
     val durationMs: Long,
-    val aspect: VideoAspect = VideoAspect.ORIGINAL,
     val quarterTurns: Int = 0,
     val audioMode: AudioMode = AudioMode.KEEP,
     val originalVolume: Float = 1f,
     val addedVolume: Float = 1f,
     val addedAudio: String? = null,
-    val texts: List<VideoText> = emptyList(),
+    val canvas: CanvasState = CanvasState(),
+    val texts: List<TextItem> = emptyList(),
+    val mosaics: List<MosaicRegion> = emptyList(),
 ) {
     val isTrimmed: Boolean get() = startMs > 0 || endMs < durationMs
     /** Только обрезка по времени — единственная операция, допускающая копирование потоков без перекодирования. */
     val isTrimOnly: Boolean
-        get() = aspect == VideoAspect.ORIGINAL && Math.floorMod(quarterTurns, 4) == 0 && audioMode == AudioMode.KEEP &&
-            texts.isEmpty()
+        get() = canvas.isIdentity && Math.floorMod(quarterTurns, 4) == 0 && audioMode == AudioMode.KEEP &&
+            texts.isEmpty() && mosaics.isEmpty()
     val isUnchanged: Boolean get() = !isTrimmed && isTrimOnly
+
+    /** Нужна собственная обработка кадра (холст, надписи, мозаика). */
+    val needsComposer: Boolean get() = !canvas.isIdentity || texts.isNotEmpty() || mosaics.isNotEmpty()
 }
 
 object KeyframeMath {
