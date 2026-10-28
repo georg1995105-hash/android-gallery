@@ -30,6 +30,10 @@ on:
         description: 'Сравнить с SAM 2.1 tiny/small (экспорт в ONNX и те же сцены)'
         required: false
         default: 'false'
+      publish_sam2:
+        description: 'Экспортировать SAM 2.1 small и опубликовать в служебный выпуск из tools/models/sam2.release'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -98,7 +102,7 @@ jobs:
         run: python tools/segment/lama_resolution.py app/src/main/assets/models/lama_fp32.onnx out
 
       - name: SAM 2.1 sources and checkpoints
-        if: inputs.compare_sam2 == 'true'
+        if: inputs.compare_sam2 == 'true' || inputs.publish_sam2 == 'true'
         run: |
           git clone -q https://github.com/facebookresearch/sam2.git sam2src
           echo "sam2 commit $(git -C sam2src rev-parse HEAD)" | tee out/sam2_source.txt
@@ -109,12 +113,16 @@ jobs:
           done
           sha256sum ckpt/*.pt | tee -a out/sam2_source.txt
 
-      - name: Export SAM 2.1 and compare
-        if: inputs.compare_sam2 == 'true'
+      - name: Export SAM 2.1
+        if: inputs.compare_sam2 == 'true' || inputs.publish_sam2 == 'true'
         run: |
           for k in tiny small; do python tools/segment/export_sam2.py sam2src ckpt/sam2.1_hiera_$k.pt $k models_sam2_$k; done
           (cd models_sam2_tiny && sha256sum *.onnx) | tee -a out/sam2_source.txt
           (cd models_sam2_small && sha256sum *.onnx) | tee -a out/sam2_source.txt
+
+      - name: Compare SAM 2.1
+        if: inputs.compare_sam2 == 'true'
+        run: |
           cd tools/segment && python compare_segmenters.py ../../out \
             mobilesam=../../models/mobilesam_encoder.onnx,../../models/mobilesam_decoder.onnx \
             sam2_tiny=../../models_sam2_tiny/sam2_encoder.onnx,../../models_sam2_tiny/sam2_decoder.onnx,sam2 \
@@ -153,3 +161,21 @@ jobs:
           gh release create "$TAG" models/mobilesam_encoder.onnx models/mobilesam_decoder.onnx models/SHA256SUMS \
             --prerelease --title "Модели: MobileSAM ONNX (служебное хранилище, не выпуск приложения)" \
             --notes "MobileSAM (Apache-2.0, ChaoningZhang/MobileSAM f706ad9, веса sha256 6dbb9052…), экспорт tools/segment/export_mobilesam.py, запуск ${{ github.run_id }}."
+
+      - name: Publish SAM 2.1 small (service release, not an app release)
+        if: inputs.publish_sam2 == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$(tr -d ' \n' < tools/models/sam2.release)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Выпуск $TAG уже есть; модели в нём не перезаписываются"
+            exit 1
+          fi
+          mkdir -p sam2pub
+          cp models_sam2_small/sam2_encoder.onnx sam2pub/sam2_small_encoder.onnx
+          cp models_sam2_small/sam2_decoder.onnx sam2pub/sam2_small_decoder.onnx
+          (cd sam2pub && sha256sum *.onnx | tee SHA256SUMS && ls -l)
+          gh release create "$TAG" sam2pub/sam2_small_encoder.onnx sam2pub/sam2_small_decoder.onnx sam2pub/SHA256SUMS \
+            --prerelease --title "Модели: SAM 2.1 small ONNX (служебное хранилище, не выпуск приложения)" \
+            --notes "SAM 2.1 hiera small (Apache-2.0, facebookresearch/sam2), экспорт tools/segment/export_sam2.py, запуск ${{ github.run_id }}."
