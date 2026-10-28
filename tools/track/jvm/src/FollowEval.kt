@@ -189,11 +189,11 @@ fun main(args: Array<String>) {
     val names = File(root, "ImageSets/2017/val.txt").readLines().map { it.trim() }.filter { it.isNotEmpty() }
     val variants = linkedMapOf<String, ObjectFollow.Params?>("hold" to null)
     variants["hyst8 re0.45"] = ObjectFollow.Params(lostAfter = 8)
-    for ((re, acc, col) in listOf(Triple(0.35f, 0.40f, 0.80f), Triple(0.35f, 0.45f, 0.80f), Triple(0.40f, 0.45f, 0.85f),
-        Triple(0.35f, 0.40f, 0.85f), Triple(0.30f, 0.40f, 0.85f), Triple(0.35f, 0.50f, 0.85f), Triple(0.40f, 0.50f, 0.85f))) {
+    for ((re, acc, col) in listOf(Triple(0.35f, 0.40f, 0.85f), Triple(0.40f, 0.45f, 0.85f), Triple(0.35f, 0.40f, 0.88f),
+        Triple(0.35f, 0.42f, 0.87f), Triple(0.40f, 0.42f, 0.87f), Triple(0.35f, 0.45f, 0.88f), Triple(0.38f, 0.42f, 0.87f),
+        Triple(0.35f, 0.40f, 0.90f))) {
         variants["v3 re$re acc$acc col$col"] = ObjectFollow.Params(reacquire = re, acceptScore = acc, acceptColor = col, minColor = 0.6f)
     }
-    variants["v3 re0.35 acc0.45 col0.85 val16"] = ObjectFollow.Params(reacquire = 0.35f, acceptScore = 0.45f, acceptColor = 0.85f, minColor = 0.6f, validateFrames = 16)
     val cutStats = variants.keys.associateWith { Stats() }
     val plainStats = variants.keys.associateWith { Stats() }
     var prev: Seq? = null
@@ -214,7 +214,7 @@ fun main(args: Array<String>) {
             val gts: List<BooleanArray?> = gt.subList(0, split) + List(gap) { null } + gt.subList(split, gt.size)
             val cut = Clip(frames, gts, a.w, a.h)
             for ((v, p) in variants) {
-                val d = v == "v3 re0.35 acc0.4 col0.85"
+                val d = v == "v3 re0.35 acc0.4 col0.88"
                 evaluate(plain, first, v, p, env, plainStats.getValue(v), null, null, d)
                 evaluate(cut, first, v, p, env, cutStats.getValue(v), split + gap, split, d)
             }
