@@ -187,10 +187,10 @@ def postprocess(sam, user, max_fraction=0.5):
 
 def dilate(m, px):
     px = int(round(px))
-    if px <= 0:
+    if px <= 0 or not m.any():
         return m
-    y, x = np.ogrid[-px:px + 1, -px:px + 1]
-    return ndimage.binary_dilation(m, structure=(x * x + y * y) <= px * px)
+    # Круглое расширение через карту расстояний: быстро и без огромного ядра на больших радиусах.
+    return ndimage.distance_transform_edt(~m) <= px
 
 
 def grow_halo(mask, img, max_px, tol=28):
