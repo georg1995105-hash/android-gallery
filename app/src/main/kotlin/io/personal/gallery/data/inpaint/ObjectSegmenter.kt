@@ -38,6 +38,9 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         /** Наибольший рост по кайме объекта ([ObjectMask.growHalo]) — доля его размера. */
         const val HALO = 0.08f
 
+        /** Наибольший рост в тень объекта ([ObjectMask.growShadow]) — доля его размера. */
+        const val SHADOW = 0.5f
+
         private val MEAN = floatArrayOf(123.675f, 116.28f, 103.53f)
         private const val SIDE = ObjectMask.MODEL_SIDE
         private const val EMBEDDING = 256 * 64 * 64
@@ -193,9 +196,12 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             }
             if (isCancelled()) throw InpaintException("Отменено")
             if (selected.none { it }) return@synchronized emptyList()
-            // Кайма, ореол и тень объекта — по пикселям, отличным от фона рядом; соседей не задевает.
-            val halo = (ObjectMask.side(selected, w, h) * HALO).roundToInt()
-            val grown = framePixels?.let { ObjectMask.growHalo(selected, it, w, h, halo) } ?: selected
+            // Кайма и ореол — по пикселям, отличным от фона рядом; затем примыкающая тень. Соседей не задевает.
+            val side = ObjectMask.side(selected, w, h)
+            val grown = framePixels?.let { pixels ->
+                val halo = ObjectMask.growHalo(selected, pixels, w, h, (side * HALO).roundToInt())
+                ObjectMask.growShadow(halo, pixels, w, h, (side * SHADOW).roundToInt())
+            } ?: selected
             ObjectMask.outlines(grown, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }
         }
 

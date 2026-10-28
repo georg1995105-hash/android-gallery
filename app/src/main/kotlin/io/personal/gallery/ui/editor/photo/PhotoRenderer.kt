@@ -25,6 +25,7 @@ import io.personal.gallery.core.edit.TextItem
 import io.personal.gallery.ui.editor.BlurBackground
 import io.personal.gallery.ui.editor.TextRenderer
 import io.personal.gallery.core.edit.EditGeometry
+import io.personal.gallery.core.edit.InpaintGrain
 import io.personal.gallery.core.edit.InpaintMath
 import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
@@ -222,6 +223,9 @@ object PhotoRenderer {
         if (!c.intersect(0, 0, out.width, out.height)) return
         val side = regionSide(a.region, srcW, srcH)
         val feather = InpaintMath.featherPx(side)
+        // Зерно фото вокруг (края области — там объекта нет): заливка не должна быть глаже снимка.
+        val grain = grainAround(out, c)
+        val seed = a.patchKey.hashCode()
 
         // Bounded tiles: a large mask must not allocate another full-resolution region.
         // Blur the union inward; never blend low-resolution model context outside its hole.
@@ -251,6 +255,15 @@ object PhotoRenderer {
                     true, out.colorSpace ?: android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                 val lc = Canvas(layer)
                 lc.drawBitmap(patch, null, RectF(r).apply { offset(-area.left.toFloat(), -area.top.toFloat()) }, Paint(Paint.FILTER_BITMAP_FLAG))
+                if (grain.any { it >= 0.5f }) {
+                    val holeBytes = ByteBuffer.allocate(hard.rowBytes * hard.height).also { hard.copyPixelsToBuffer(it) }
+                    val px = IntArray(area.width() * area.height())
+                    layer.getPixels(px, 0, area.width(), 0, 0, area.width(), area.height())
+                    InpaintGrain.apply(px, area.width(), { i ->
+                        (holeBytes.get((i / area.width()) * hard.rowBytes + i % area.width()).toInt() and 255) != 0
+                    }, grain, area.left, area.top, seed)
+                    layer.setPixels(px, 0, area.width(), 0, 0, area.width(), area.height())
+                }
                 // ALPHA_8 is a coverage mask in Canvas, not an RGBA source image:
                 // drawing it with DST_IN does not clear uncovered destination pixels.
                 // Materialize the alpha in RGBA and cover the whole tile, including alpha=0.
@@ -285,6 +298,26 @@ object PhotoRenderer {
                 coverage?.recycle()
             }
         }
+    }
+
+    /**
+     * Зерно снимка вокруг заливки: уровень по четырём полосам по краям области [c] (объект в середине),
+     * по каналам — среднее двух средних значений из четырёх, чтобы полоса с посторонним не сбивала оценку.
+     */
+    private fun grainAround(out: Bitmap, c: Rect): FloatArray {
+        val band = minOf(24, c.width() / 6, c.height() / 6)
+        if (band < 4) return FloatArray(3)
+        val strips = listOf(
+            Rect(c.left, c.top, c.right, c.top + band), Rect(c.left, c.bottom - band, c.right, c.bottom),
+            Rect(c.left, c.top + band, c.left + band, c.bottom - band), Rect(c.right - band, c.top + band, c.right, c.bottom - band),
+        ).filter { it.width() >= 3 && it.height() >= 3 }
+        if (strips.size < 4) return FloatArray(3)
+        val levels = strips.map { s ->
+            val px = IntArray(s.width() * s.height())
+            out.getPixels(px, 0, s.width(), s.left, s.top, s.width(), s.height())
+            InpaintGrain.level(px, s.width(), s.height())
+        }
+        return FloatArray(3) { ch -> levels.map { it[ch] }.sorted().let { (it[1] + it[2]) / 2 } }
     }
 
     /** Peak bounded mask + layer buffers, including inward feather overlap. */

@@ -235,92 +235,153 @@ object ObjectMask {
      */
     fun growHalo(mask: BooleanArray, pixels: IntArray, w: Int, h: Int, maxPx: Int, tolerance: Int = 28): BooleanArray {
         if (maxPx < 1) return mask
-        var x0 = w
-        var y0 = h
-        var x1 = -1
-        var y1 = -1
-        for (i in mask.indices) if (mask[i]) {
-            val x = i % w
-            val y = i / w
-            if (x < x0) x0 = x
-            if (x > x1) x1 = x
-            if (y < y0) y0 = y
-            if (y > y1) y1 = y
-        }
-        if (x1 < 0) return mask
-        // Расстояние от объекта (шаги по 4 соседям) в рамке объекта с запасом под кольцо фона.
-        val pad = maxPx + 7
-        val bx0 = max(0, x0 - pad)
-        val by0 = max(0, y0 - pad)
-        val bx1 = min(w - 1, x1 + pad)
-        val by1 = min(h - 1, y1 + pad)
-        val dist = IntArray(w * h) { Int.MAX_VALUE }
-        val queue = IntArray((bx1 - bx0 + 1) * (by1 - by0 + 1))
-        var head = 0
-        var tail = 0
-        for (y in by0..by1) for (x in bx0..bx1) {
-            val i = y * w + x
-            if (mask[i]) { dist[i] = 0; queue[tail++] = i }
-        }
-        while (head < tail) {
-            val i = queue[head++]
-            val d = dist[i] + 1
-            if (d > pad) continue
-            val x = i % w
-            val y = i / w
-            if (x > bx0 && dist[i - 1] > d) { dist[i - 1] = d; queue[tail++] = i - 1 }
-            if (x < bx1 && dist[i + 1] > d) { dist[i + 1] = d; queue[tail++] = i + 1 }
-            if (y > by0 && dist[i - w] > d) { dist[i - w] = d; queue[tail++] = i - w }
-            if (y < by1 && dist[i + w] > d) { dist[i + w] = d; queue[tail++] = i + w }
-        }
-        // Фон: медиана каждого канала по кольцу maxPx+2 < d ≤ maxPx+6.
-        val hist = Array(3) { IntArray(256) }
-        var count = 0
-        for (y in by0..by1) for (x in bx0..bx1) {
-            val i = y * w + x
-            val d = dist[i]
-            if (d <= maxPx + 2 || d > maxPx + 6) continue
+        val area = Area.of(mask, w, h, maxPx + 7) ?: return mask
+        val bg = area.ringMedian(pixels, maxPx + 2, maxPx + 6) ?: return mask
+        return area.grow(maxPx) { i ->
             val p = pixels[i]
-            hist[0][(p shr 16) and 255]++
-            hist[1][(p shr 8) and 255]++
-            hist[2][p and 255]++
-            count++
-        }
-        if (count == 0) return mask
-        val bg = IntArray(3) { c ->
-            var acc = 0
-            var v = 0
-            while (v < 255 && acc + hist[c][v] <= count / 2) { acc += hist[c][v]; v++ }
-            v
-        }
-        fun differs(i: Int): Boolean {
-            val p = pixels[i]
-            return abs(((p shr 16) and 255) - bg[0]) > tolerance || abs(((p shr 8) and 255) - bg[1]) > tolerance ||
+            abs(((p shr 16) and 255) - bg[0]) > tolerance || abs(((p shr 8) and 255) - bg[1]) > tolerance ||
                 abs((p and 255) - bg[2]) > tolerance
         }
-        // Рост: от объекта только по отличным от фона пикселям, не дальше maxPx шагов.
-        val grown = mask.copyOf()
-        val steps = IntArray(w * h)
-        head = 0
-        tail = 0
-        for (y in by0..by1) for (x in bx0..bx1) if (mask[y * w + x]) queue[tail++] = y * w + x
-        fun visit(from: Int, j: Int) {
-            if (grown[j] || !differs(j)) return
-            grown[j] = true
-            steps[j] = steps[from] + 1
-            queue[tail++] = j
+    }
+
+    /**
+     * Тень объекта: маска растёт до [maxPx] шагов в примыкающие пиксели темнее фона вокруг (яркость ниже
+     * [darker] от фона, но не чернее [deepest]) того же оттенка (доли каналов отличаются не больше [hue]) —
+     * тень на полу или стене уходит вместе с объектом. Отдельное тёмное пятно рядом не захватывается: рост
+     * идёт только связно от объекта. Если «тень» вышла больше полутора площадей объекта — это не тень, маска
+     * не меняется. Как grow_shadow в tools/segment/segment_eval.py.
+     */
+    fun growShadow(
+        mask: BooleanArray,
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        maxPx: Int,
+        darker: Float = 0.88f,
+        deepest: Float = 0.3f,
+        hue: Float = 0.06f,
+    ): BooleanArray {
+        if (maxPx < 1) return mask
+        val area = Area.of(mask, w, h, maxPx + 9) ?: return mask
+        val bg = area.ringMedian(pixels, maxPx + 3, maxPx + 8) ?: return mask
+        val lb = (bg[0] + bg[1] + bg[2]).toFloat()
+        if (lb < 30f) return mask
+        val shares = FloatArray(3) { bg[it] / lb }
+        val grown = area.grow(maxPx) { i ->
+            val p = pixels[i]
+            val r = (p shr 16) and 255
+            val g = (p shr 8) and 255
+            val b = p and 255
+            val lum = (r + g + b).toFloat()
+            lum < darker * lb && lum > deepest * lb && lum > 0f &&
+                abs(r / lum - shares[0]) < hue && abs(g / lum - shares[1]) < hue && abs(b / lum - shares[2]) < hue
         }
-        while (head < tail) {
-            val i = queue[head++]
-            if (steps[i] >= maxPx) continue
-            val x = i % w
-            val y = i / w
-            if (x > bx0) visit(i, i - 1)
-            if (x < bx1) visit(i, i + 1)
-            if (y > by0) visit(i, i - w)
-            if (y < by1) visit(i, i + w)
+        val before = mask.count { it }
+        val added = grown.count { it } - before
+        return if (added > before * 1.5f) mask else grown
+    }
+
+    /** Рамка маски с запасом [pad], расстояния от маски (шаги по 4 соседям) в ней; общая часть роста маски. */
+    private class Area(
+        val mask: BooleanArray,
+        val w: Int,
+        val x0: Int,
+        val y0: Int,
+        val x1: Int,
+        val y1: Int,
+        val dist: IntArray,
+    ) {
+        /** Медиана каждого канала по кольцу inner < d ≤ outer; null — кольцо пустое. */
+        fun ringMedian(pixels: IntArray, inner: Int, outer: Int): IntArray? {
+            val hist = Array(3) { IntArray(256) }
+            var count = 0
+            for (y in y0..y1) for (x in x0..x1) {
+                val i = y * w + x
+                val d = dist[i]
+                if (d <= inner || d > outer) continue
+                val p = pixels[i]
+                hist[0][(p shr 16) and 255]++
+                hist[1][(p shr 8) and 255]++
+                hist[2][p and 255]++
+                count++
+            }
+            if (count == 0) return null
+            return IntArray(3) { c ->
+                var acc = 0
+                var v = 0
+                while (v < 255 && acc + hist[c][v] <= count / 2) { acc += hist[c][v]; v++ }
+                v
+            }
         }
-        return grown
+
+        /** Рост от маски по 4 соседям не дальше [steps] шагов, только в пиксели, где [allowed]. */
+        fun grow(steps: Int, allowed: (Int) -> Boolean): BooleanArray {
+            val grown = mask.copyOf()
+            val step = IntArray(grown.size)
+            val queue = IntArray((x1 - x0 + 1) * (y1 - y0 + 1))
+            var head = 0
+            var tail = 0
+            for (y in y0..y1) for (x in x0..x1) if (mask[y * w + x]) queue[tail++] = y * w + x
+            fun visit(from: Int, j: Int) {
+                if (grown[j] || !allowed(j)) return
+                grown[j] = true
+                step[j] = step[from] + 1
+                queue[tail++] = j
+            }
+            while (head < tail) {
+                val i = queue[head++]
+                if (step[i] >= steps) continue
+                val x = i % w
+                val y = i / w
+                if (x > x0) visit(i, i - 1)
+                if (x < x1) visit(i, i + 1)
+                if (y > y0) visit(i, i - w)
+                if (y < y1) visit(i, i + w)
+            }
+            return grown
+        }
+
+        companion object {
+            fun of(mask: BooleanArray, w: Int, h: Int, pad: Int): Area? {
+                var mx0 = w
+                var my0 = h
+                var mx1 = -1
+                var my1 = -1
+                for (i in mask.indices) if (mask[i]) {
+                    val x = i % w
+                    val y = i / w
+                    if (x < mx0) mx0 = x
+                    if (x > mx1) mx1 = x
+                    if (y < my0) my0 = y
+                    if (y > my1) my1 = y
+                }
+                if (mx1 < 0) return null
+                val x0 = max(0, mx0 - pad)
+                val y0 = max(0, my0 - pad)
+                val x1 = min(w - 1, mx1 + pad)
+                val y1 = min(h - 1, my1 + pad)
+                val dist = IntArray(w * h) { Int.MAX_VALUE }
+                val queue = IntArray((x1 - x0 + 1) * (y1 - y0 + 1))
+                var head = 0
+                var tail = 0
+                for (y in y0..y1) for (x in x0..x1) {
+                    val i = y * w + x
+                    if (mask[i]) { dist[i] = 0; queue[tail++] = i }
+                }
+                while (head < tail) {
+                    val i = queue[head++]
+                    val d = dist[i] + 1
+                    if (d > pad) continue
+                    val x = i % w
+                    val y = i / w
+                    if (x > x0 && dist[i - 1] > d) { dist[i - 1] = d; queue[tail++] = i - 1 }
+                    if (x < x1 && dist[i + 1] > d) { dist[i + 1] = d; queue[tail++] = i + 1 }
+                    if (y > y0 && dist[i - w] > d) { dist[i - w] = d; queue[tail++] = i - w }
+                    if (y < y1 && dist[i + w] > d) { dist[i + w] = d; queue[tail++] = i + w }
+                }
+                return Area(mask, w, x0, y0, x1, y1, dist)
+            }
+        }
     }
 
     /** Длинная сторона рамки маски в пикселях сетки (0 — пустая маска). */

@@ -192,4 +192,32 @@ class ObjectMaskTest {
         assertEquals(2, ObjectMask.nextLarger(intArrayOf(100, 110, 900), 100))
         assertEquals(-1, ObjectMask.nextLarger(areas, 900))
     }
+
+    @Test
+    fun shadowUnderObjectIsTakenButSeparateDarkSpotIsNot() {
+        val w = 160
+        val h = 120
+        fun rgb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        val pixels = IntArray(w * h) { rgb(210, 202, 192) }
+        // Тень: эллипс под предметом, темнее пола на 40 %, того же оттенка.
+        val shadow = BooleanArray(w * h) {
+            val dx = (it % w + 0.5f - 70f) / 34f
+            val dy = (it / w + 0.5f - 92f) / 10f
+            dx * dx + dy * dy <= 1f
+        }
+        // Отдельное тёмное пятно справа (через полосу пола) — не тень предмета.
+        val spot = BooleanArray(w * h) { it % w in 125..150 && it / w in 40..80 }
+        val obj = BooleanArray(w * h) { it % w in 50..90 && it / w in 30..90 }
+        for (i in pixels.indices) {
+            if (shadow[i] || spot[i]) pixels[i] = rgb(126, 121, 115)
+            if (obj[i]) pixels[i] = rgb(40, 70, 150)
+        }
+        val grown = ObjectMask.growShadow(obj, pixels, w, h, maxPx = 20)
+        assertTrue("Тень не взята", shadow.indices.all { !shadow[it] || grown[it] })
+        assertTrue("Взято пятно рядом", spot.indices.none { spot[it] && grown[it] })
+        assertTrue("Рост ушёл на пол", grown.indices.none { grown[it] && !obj[it] && !shadow[it] })
+        // Тёмный пол вокруг всего предмета — не тень (больше полутора площадей): маска не меняется.
+        val dark = IntArray(w * h) { if (obj[it]) rgb(40, 70, 150) else if (it % w < 150) rgb(126, 121, 115) else rgb(210, 202, 192) }
+        assertEquals(obj.toList(), ObjectMask.growShadow(obj, dark, w, h, maxPx = 60).toList())
+    }
 }
