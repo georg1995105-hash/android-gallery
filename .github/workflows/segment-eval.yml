@@ -14,6 +14,10 @@ on:
         description: 'Проверить LaMa на входе больше 512 (чёткость на крупных объектах)'
         required: false
         default: 'false'
+      coco_bench:
+        description: 'Общая проверка на сотнях фото COCO (выделение касанием и удаление)'
+        required: false
+        default: 'false'
       compare_sam2:
         description: 'Сравнить с SAM 2.1 tiny/small (экспорт в ONNX и те же сцены)'
         required: false
@@ -29,7 +33,7 @@ concurrency:
 jobs:
   segment:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
 
@@ -61,6 +65,15 @@ jobs:
           python tools/segment/segment_eval.py models app/src/main/assets/models/lama_fp32.onnx out
           cp models/SHA256SUMS out/
           lscpu | grep -E 'Model name|^CPU\(s\)' > out/cpu.txt
+
+      - name: COCO benchmark (selection and removal on real photos)
+        if: inputs.coco_bench == 'true'
+        run: |
+          pip install --quiet pycocotools
+          curl -fsSL --retry 3 -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
+          mkdir -p coco/img && unzip -q -j ann.zip annotations/instances_val2017.json -d coco
+          cd tools/segment && python coco_bench.py ../../coco/instances_val2017.json ../../coco/img ../../models \
+            ../../app/src/main/assets/models/lama_fp32.onnx ../../out
 
       - name: LaMa on larger input
         if: inputs.lama_hires == 'true'
