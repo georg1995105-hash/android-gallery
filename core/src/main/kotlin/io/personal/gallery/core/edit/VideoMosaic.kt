@@ -6,15 +6,19 @@ import kotlin.math.min
 
 enum class MosaicShape { RECT, BRUSH }
 
-/** Положение области в момент [timeMs]: центр в долях кадра и множитель размера. */
-data class MosaicKey(val timeMs: Long, val cx: Float, val cy: Float, val scale: Float = 1f)
+/**
+ * Положение области в момент [timeMs]: центр в долях кадра и множитель размера. [visible] = false — с этого
+ * момента до следующей точки область не показывается (объект ушёл из кадра).
+ */
+data class MosaicKey(val timeMs: Long, val cx: Float, val cy: Float, val scale: Float = 1f, val visible: Boolean = true)
 
 /**
  * Область мозаики на видео (настоящая пикселизация). Координаты — доли исходного кадра (после поворота,
  * до холста), поэтому мозаика остаётся на объекте при любом формате холста.
  * RECT: [width]×[height] — размер в долях кадра при scale = 1.
  * BRUSH: [strokes] — точки как смещения от центра (доли кадра) при scale = 1; ширина — доля длинной стороны кадра.
- * [keys] — контрольные точки положения; между ними — линейная интерполяция, до первой и после последней — удержание.
+ * [keys] — контрольные точки положения; между ними — линейная интерполяция, до первой и после последней — удержание;
+ * от точки с visible = false до следующей точки область скрыта.
  * [block] — размер блока мозаики как доля длинной стороны кадра.
  */
 data class MosaicRegion(
@@ -45,7 +49,7 @@ object MosaicMath {
     /** Положение области в момент [timeMs] или null, если она в это время не показывается. */
     fun pose(region: MosaicRegion, timeMs: Long): MosaicKey? {
         if (!region.visibleAt(timeMs)) return null
-        return interpolate(region.keys, timeMs)
+        return interpolate(region.keys, timeMs).takeIf { it.visible }
     }
 
     fun interpolate(keys: List<MosaicKey>, timeMs: Long): MosaicKey {
@@ -56,6 +60,8 @@ object MosaicMath {
         val i = keys.indexOfFirst { it.timeMs > timeMs }
         val a = keys[i - 1]
         val b = keys[i]
+        // Скрытая точка действует до следующей; перед скрытой точкой область стоит на месте и исчезает в её момент.
+        if (!a.visible || !b.visible) return a.copy(timeMs = timeMs)
         val t = (timeMs - a.timeMs).toFloat() / (b.timeMs - a.timeMs)
         return MosaicKey(timeMs, a.cx + (b.cx - a.cx) * t, a.cy + (b.cy - a.cy) * t, a.scale + (b.scale - a.scale) * t)
     }

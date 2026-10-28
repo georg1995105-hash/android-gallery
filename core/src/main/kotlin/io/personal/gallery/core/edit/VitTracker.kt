@@ -50,10 +50,22 @@ class VitTracker(private val model: (template: FloatArray, search: FloatArray) -
 
     /** Рамка объекта на новом кадре или null — уверенность ниже [THRESHOLD] (рамка не меняется). */
     fun update(pixels: IntArray, w: Int, h: Int): Box? {
+        val (box, s) = probe(pixels, w, h, rect)
+        score = s
+        if (s < THRESHOLD) return null
+        rect = box
+        return rect
+    }
+
+    /**
+     * Поиск объекта (по шаблону из [init]) в области вокруг [around], не меняя состояния: рамка и уверенность.
+     * Для повторного поиска объекта, вернувшегося в кадр.
+     */
+    fun probe(pixels: IntArray, w: Int, h: Int, around: Box): Pair<Box, Float> {
         val t = checkNotNull(template) { "Сначала init" }
-        val c = crop(rect, 4)
+        val c = crop(around, 4)
         val out = model(t, blob(pixels, w, h, c, SEARCH))
-        var best = -1
+        var best = 0
         var bestVal = Float.NEGATIVE_INFINITY
         for (i in 0 until GRID * GRID) {
             val v = out.conf[i] * HANN[i]
@@ -62,8 +74,6 @@ class VitTracker(private val model: (template: FloatArray, search: FloatArray) -
                 best = i
             }
         }
-        score = bestVal
-        if (bestVal < THRESHOLD) return null
         val gx = best % GRID
         val gy = best / GRID
         val plane = GRID * GRID
@@ -75,8 +85,7 @@ class VitTracker(private val model: (template: FloatArray, search: FloatArray) -
         val ny = floor((cy - bh / 2) * c.size + c.y).toInt()
         val nw = floor(bw * c.size).toInt()
         val nh = floor(bh * c.size).toInt()
-        rect = clip(Box(nx, ny, nw, nh), w, h, 10)
-        return rect
+        return clip(Box(nx, ny, nw, nh), w, h, 10) to bestVal
     }
 
     /** Квадрат кадра вокруг рамки: левый верхний угол и сторона (как crop_image в OpenCV). */

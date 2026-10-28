@@ -455,7 +455,7 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         val i = info ?: return
         val region = c.state.mosaics.firstOrNull { it.id == id } ?: return
         val t = playback.positionMs
-        if (!region.visibleAt(t)) {
+        if (MosaicMath.pose(region, t) == null) {
             ops.message("Перейдите к кадру, где мозаика стоит на объекте")
             return
         }
@@ -465,8 +465,8 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             c.commit(s.copy(mosaics = s.mosaics.map { if (it.id == id) res.applyTo(it) else it }))
             ops.message(
                 if (res.lost.isEmpty()) "Мозаика следует за объектом: ${fmt(res.fromMs)}–${fmt(res.toMs)}"
-                else "Объект терялся: " + res.lost.take(3).joinToString { "${fmt(it.first)}–${fmt(it.last)}" } +
-                    ". Проверьте мозаику там; её можно поправить пальцем",
+                else "Мозаика следует за объектом; объекта нет в кадре " +
+                    res.lost.take(3).joinToString { "${fmt(it.first)}–${fmt(it.last)}" } + " — там мозаика скрыта",
             )
         }
     }
@@ -1466,7 +1466,9 @@ private fun MosaicPanel(
             onClick = {
                 val r = selected ?: return@IconButton
                 val s = controller.state
-                val next = if (atKey) MosaicMath.withoutKey(r, t) else MosaicMath.pose(r, t)?.let { MosaicMath.withKey(r, it) } ?: r
+                // Точка там, где мозаика скрыта (объект вне кадра), снова показывает её с этого момента.
+                val next = if (atKey) MosaicMath.withoutKey(r, t)
+                else MosaicMath.withKey(r, MosaicMath.interpolate(r.keys, t).copy(visible = true))
                 controller.commit(s.copy(mosaics = s.mosaics.map { if (it.id == r.id) next else it }))
             },
             enabled = selected != null && (!atKey || selected.keys.size > 1) && selected.visibleAt(t),

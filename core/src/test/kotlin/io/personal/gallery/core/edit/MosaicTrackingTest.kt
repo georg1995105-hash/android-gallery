@@ -27,7 +27,7 @@ class MosaicTrackingTest {
     }
 
     @Test
-    fun lostFramesHoldLastPositionAndAreReported() {
+    fun mosaicHidesWhileObjectIsGoneAndReturnsWithIt() {
         val pose = MosaicKey(0, 0.5f, 0.5f)
         val samples = listOf(
             MosaicTracking.Sample(0, box(0.5f, 0.5f, 0.1f, 0.1f)),
@@ -36,12 +36,28 @@ class MosaicTrackingTest {
             MosaicTracking.Sample(300, null),
             MosaicTracking.Sample(400, null),
             MosaicTracking.Sample(500, null),
-            MosaicTracking.Sample(600, box(0.7f, 0.5f, 0.1f, 0.1f)),
+            MosaicTracking.Sample(600, box(0.2f, 0.3f, 0.1f, 0.1f)),
+            MosaicTracking.Sample(700, box(0.25f, 0.3f, 0.1f, 0.1f)),
         )
-        val keys = MosaicTracking.follow(pose, samples)
-        assertEquals(0.6f, keys[4].cx, 1e-5f)
+        val keys = MosaicTracking.follow(pose, samples, unionMs = 100)
+        assertEquals(listOf(true, true, false, false, false, false, true, true), keys.map { it.visible })
+        val region = MosaicRegion(1, MosaicShape.RECT, 0.1f, 0.1f, keys = MosaicTracking.simplify(keys), startMs = 0, endMs = 800)
+        // Объект ушёл — мозаики нет; вернулся в другом месте — мозаика там, без «перелёта» через кадр.
+        assertTrue(MosaicMath.pose(region, 150) != null)
+        for (t in listOf(200L, 350L, 599L)) assertEquals(null, MosaicMath.pose(region, t))
+        assertEquals(0.225f, MosaicMath.pose(region, 600)!!.cx, 1e-4f)
+        // Соседи через пропуск не объединяются: у кадра 600 — только он и следующий (×1,5), не кадры до ухода.
+        assertEquals(1.5f, keys[6].scale, 1e-4f)
         assertEquals(listOf(200L..500L), MosaicTracking.lostRanges(samples))
         assertTrue(MosaicTracking.lostRanges(samples, minMs = 400).isEmpty())
+    }
+
+    @Test
+    fun hiddenKeyBeforeFirstVisibleHidesFromStart() {
+        val keys = listOf(MosaicKey(0, 0.5f, 0.5f, visible = false), MosaicKey(1000, 0.4f, 0.4f))
+        val region = MosaicRegion(1, MosaicShape.RECT, 0.1f, 0.1f, keys = keys, startMs = 0, endMs = 2000)
+        assertEquals(null, MosaicMath.pose(region, 500))
+        assertEquals(0.4f, MosaicMath.pose(region, 1500)!!.cx, 1e-5f)
     }
 
     @Test

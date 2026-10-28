@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: 'choose — сравнение трекеров; refine — доводка VitTrack (перенос, объединение рамок, SAM 2.1)'
+        description: 'choose — сравнение трекеров; refine — доводка VitTrack; follow — код приложения на DAVIS со склейками (уход и возвращение объекта)'
         required: false
         default: 'refine'
 
@@ -50,6 +50,16 @@ jobs:
       - name: Evaluate (choose tracker)
         if: inputs.stage == 'choose'
         run: python tools/track/track_eval.py DAVIS tm out
+
+      - uses: actions/setup-java@v5
+        if: inputs.stage == 'follow'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Evaluate (app code, DAVIS with cuts)
+        if: inputs.stage == 'follow'
+        run: ./gradlew --no-daemon -q -p tools/track/jvm run --args="$PWD/DAVIS $PWD/tools/models/vittrack/vittrack.onnx $PWD/out"
 
       - name: Evaluate (refine VitTrack)
         if: inputs.stage == 'refine'

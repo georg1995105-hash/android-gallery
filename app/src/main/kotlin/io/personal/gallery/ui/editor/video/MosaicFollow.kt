@@ -13,6 +13,7 @@ import io.personal.gallery.core.edit.MosaicMath
 import io.personal.gallery.core.edit.MosaicRegion
 import io.personal.gallery.core.edit.MosaicTracking
 import io.personal.gallery.core.edit.NRect
+import io.personal.gallery.core.edit.ObjectFollow
 import io.personal.gallery.core.edit.VitTracker
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -50,7 +51,7 @@ class MosaicFollower(private val context: Context) : Closeable {
             runCatching { context.assets.openFd(ASSET).use { it.length > 100_000 } }.getOrDefault(false)
     }
 
-    /** Итог: точки движения на промежутке [fromMs]..[toMs] и где объект терялся. */
+    /** Итог: точки движения на промежутке [fromMs]..[toMs] и где объекта в кадре не было (там мозаика скрыта). */
     class Result(val keys: List<MosaicKey>, val fromMs: Long, val toMs: Long, val lost: List<LongRange>) {
         /** Область [region] с движением по следу (точки вне промежутка остаются). */
         fun applyTo(region: MosaicRegion) = MosaicTracking.apply(region, keys, fromMs, toMs)
@@ -123,13 +124,14 @@ class MosaicFollower(private val context: Context) : Closeable {
             )
             val startSample = MosaicTracking.Sample(timeMs, toFraction(box, dw, dh))
             suspend fun run(indices: List<Int>): List<MosaicTracking.Sample> {
-                val tracker = VitTracker(model(environment, s))
-                tracker.init(f0.pixels, f0.w, f0.h, box)
+                // Уход и возвращение объекта (склейки, выход из кадра) — ObjectFollow: пока объекта нет, мозаики нет.
+                val follow = ObjectFollow(VitTracker(model(environment, s)))
+                follow.init(ObjectFollow.Frame(timeMs, f0.pixels, f0.w, f0.h), box)
                 val out = ArrayList<MosaicTracking.Sample>(indices.size + 1)
                 out += startSample
                 frames.each(indices) { i, fr ->
-                    val found = tracker.update(fr.pixels, fr.w, fr.h)
-                    out += MosaicTracking.Sample(times[i] / 1000, found?.let { toFraction(it, dw, dh) })
+                    val step = follow.next(ObjectFollow.Frame(times[i] / 1000, fr.pixels, fr.w, fr.h))
+                    out += MosaicTracking.Sample(times[i] / 1000, step.box?.let { toFraction(it, dw, dh) })
                     done++
                     onProgress(done.toFloat() / total)
                 }

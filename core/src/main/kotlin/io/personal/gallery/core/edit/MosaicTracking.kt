@@ -16,9 +16,9 @@ object MosaicTracking {
      * Контрольные точки по рамкам [samples] одного направления (по порядку слежения, от момента [pose].timeMs).
      * Центр области следует за центром рамки, сохраняя исходное смещение от неё; размер — по наибольшему
      * относительному росту стороны рамки (объект не вылезает из мозаики, когда меняет пропорции). Первая
-     * найденная рамка — опорная: в этот момент область стоит, как её поставили. Где объект не найден, область
-     * держит последнее положение. [unionMs] — мозаика кадра закрывает рамки соседних кадров в пределах ±unionMs
-     * (не отстаёт при быстром движении).
+     * найденная рамка — опорная: в этот момент область стоит, как её поставили. Где объекта нет, точка скрытая
+     * (visible = false): мозаика исчезает и появляется снова вместе с объектом. [unionMs] — мозаика кадра
+     * закрывает рамки соседних кадров в пределах ±unionMs, пока объект виден подряд (не отстаёт при быстром движении).
      */
     fun follow(pose: MosaicKey, samples: List<Sample>, unionMs: Long = 0): List<MosaicKey> {
         val ref = samples.firstNotNullOfOrNull { it.box } ?: return emptyList()
@@ -26,43 +26,60 @@ object MosaicTracking {
         val refH = max(1e-4f, ref.bottom - ref.top)
         val refCx = (ref.left + ref.right) / 2
         val refCy = (ref.top + ref.bottom) / 2
-        val held = ArrayList<NRect>(samples.size)
-        var last = ref
-        for (s in samples) {
-            s.box?.let { last = it }
-            held += last
-        }
         val out = ArrayList<MosaicKey>(samples.size)
-        var from = 0
-        var to = 0
+        var last: MosaicKey? = null
         for (i in samples.indices) {
             val t = samples[i].timeMs
-            while (abs(samples[from].timeMs - t) > unionMs) from++
-            if (to < i) to = i
-            while (to + 1 < samples.size && abs(samples[to + 1].timeMs - t) <= unionMs) to++
-            var l = held[i].left
-            var tp = held[i].top
-            var r = held[i].right
-            var b = held[i].bottom
-            for (j in from..to) {
-                l = min(l, held[j].left)
-                tp = min(tp, held[j].top)
-                r = max(r, held[j].right)
-                b = max(b, held[j].bottom)
+            val own = samples[i].box
+            if (own == null) {
+                val p = last ?: pose
+                out += MosaicKey(t, p.cx, p.cy, p.scale, visible = false)
+                continue
+            }
+            var l = own.left
+            var tp = own.top
+            var r = own.right
+            var b = own.bottom
+            // Соседи в окне — только пока объект виден подряд.
+            for (dir in intArrayOf(-1, 1)) {
+                var j = i + dir
+                while (j in samples.indices && abs(samples[j].timeMs - t) <= unionMs) {
+                    val nb = samples[j].box ?: break
+                    l = min(l, nb.left)
+                    tp = min(tp, nb.top)
+                    r = max(r, nb.right)
+                    b = max(b, nb.bottom)
+                    j += dir
+                }
             }
             val k = max((r - l) / refW, (b - tp) / refH)
             val cx = (l + r) / 2 + (pose.cx - refCx) * k
             val cy = (tp + b) / 2 + (pose.cy - refCy) * k
-            out += MosaicKey(t, cx, cy, pose.scale * k)
+            out += MosaicKey(t, cx, cy, pose.scale * k).also { last = it }
         }
         return out
     }
 
     /**
      * Меньше точек при том же движении: точка убирается, если линейная интерполяция соседних даёт положение
-     * не дальше [posTol] (доля кадра) и размер не дальше [scaleTol] (доля размера). Крайние точки остаются.
+     * не дальше [posTol] (доля кадра) и размер не дальше [scaleTol] (доля размера). Крайние точки остаются,
+     * как и моменты появления и исчезновения объекта.
      */
     fun simplify(keys: List<MosaicKey>, posTol: Float = 0.002f, scaleTol: Float = 0.01f): List<MosaicKey> {
+        // По участкам: у скрытого участка остаётся первая точка, видимый упрощается отдельно — моменты появления
+        // и исчезновения не сдвигаются.
+        if (keys.any { !it.visible }) {
+            val out = ArrayList<MosaicKey>()
+            var start = 0
+            while (start < keys.size) {
+                var end = start
+                while (end + 1 < keys.size && keys[end + 1].visible == keys[start].visible) end++
+                val run = keys.subList(start, end + 1)
+                out += if (keys[start].visible) simplify(run, posTol, scaleTol) else listOf(run.first())
+                start = end + 1
+            }
+            return out
+        }
         if (keys.size <= 2) return keys
         val keep = BooleanArray(keys.size)
         keep[0] = true
@@ -92,7 +109,7 @@ object MosaicTracking {
         return keys.filterIndexed { i, _ -> keep[i] }
     }
 
-    /** Промежутки (мс), где объект не найден подряд дольше [minMs]. */
+    /** Промежутки (мс), где объекта нет в кадре подряд дольше [minMs]. */
     fun lostRanges(samples: List<Sample>, minMs: Long = 300): List<LongRange> {
         val sorted = samples.sortedBy { it.timeMs }
         val out = mutableListOf<LongRange>()

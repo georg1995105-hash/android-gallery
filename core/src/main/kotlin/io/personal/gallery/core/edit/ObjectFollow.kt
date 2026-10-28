@@ -1,0 +1,268 @@
+package io.personal.gallery.core.edit
+
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * Слежение за объектом для мозаики с уходом и возвращением объекта: [VitTracker] ведёт рамку, пока уверен;
+ * объект «ушёл», если уверенность упала, рамка резко изменилась или сменился план (склейка) и объект на новом
+ * плане не подтвердился. Пока объекта нет, раз в [Params.redetectEvery] кадров (и на каждой склейке) он ищется
+ * по всему кадру: быстрый поиск похожих мест по шаблону (нормированная корреляция яркости), затем проверка
+ * найденных мест тем же VitTrack. Пороги подобраны на DAVIS 2017 со склейками (tools/track).
+ */
+class ObjectFollow(private val tracker: VitTracker, private val params: Params = Params()) {
+    /** Кадр: ARGB w×h и момент. */
+    class Frame(val timeMs: Long, val pixels: IntArray, val w: Int, val h: Int)
+
+    /** Итог по кадру: рамка объекта в пикселях кадра или null — объекта в кадре нет. */
+    class Step(val timeMs: Long, val box: VitTracker.Box?, val score: Float)
+
+    data class Params(
+        /** Уверенность VitTrack, ниже которой объект считается ушедшим. */
+        val keep: Float = 0.30f,
+        /** Уверенность, нужная, чтобы признать объект вернувшимся (и чтобы продолжить после склейки). */
+        val reacquire: Float = 0.50f,
+        /** Склейка: средняя разница яркости уменьшенных кадров больше этой доли. */
+        val cut: Float = 0.12f,
+        /** Наибольшее изменение стороны рамки за кадр (во сколько раз). */
+        val maxStep: Float = 1.35f,
+        /** Наибольшая доля кадра под рамкой. */
+        val maxArea: Float = 0.5f,
+        /** Как часто искать ушедший объект (в кадрах слежения). */
+        val redetectEvery: Int = 3,
+        /** Сколько лучших мест поиска по шаблону проверять трекером. */
+        val candidates: Int = 4,
+    )
+
+    private var box: VitTracker.Box = VitTracker.Box(0, 0, 1, 1)
+    private var present = true
+    private var lostFor = 0
+    private var prevThumb: FloatArray? = null
+    private val templates = ArrayList<Gray>(2)
+    private var initialArea = 1f
+
+    /** Начало: объект в рамке [start] на кадре [frame]. */
+    fun init(frame: Frame, start: VitTracker.Box) {
+        tracker.init(frame.pixels, frame.w, frame.h, start)
+        box = start
+        present = true
+        lostFor = 0
+        prevThumb = thumb(frame)
+        initialArea = (start.w * start.h).toFloat()
+        templates.clear()
+        templates += Gray.cut(frame, start)
+    }
+
+    /** Следующий кадр (по порядку слежения — вперёд или назад по времени). */
+    fun next(frame: Frame): Step {
+        val t = thumb(frame)
+        val cut = prevThumb?.let { meanDiff(it, t) > params.cut } ?: false
+        prevThumb = t
+        if (present) {
+            val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, box)
+            val need = if (cut) params.reacquire else params.keep
+            if (score >= need && plausible(found, frame)) {
+                box = found
+                tracker.moveTo(found)
+                if (score >= 0.6f && templates.size < 2) templates += Gray.cut(frame, found)
+                return Step(frame.timeMs, found, score)
+            }
+            present = false
+            lostFor = 0
+            return redetect(frame) ?: Step(frame.timeMs, null, score)
+        }
+        lostFor++
+        if (!cut && lostFor % params.redetectEvery != 0) return Step(frame.timeMs, null, 0f)
+        return redetect(frame) ?: Step(frame.timeMs, null, 0f)
+    }
+
+    /** Поиск ушедшего объекта по всему кадру; при находке слежение продолжается с неё. */
+    private fun redetect(frame: Frame): Step? {
+        var bestBox: VitTracker.Box? = null
+        var bestScore = 0f
+        for (c in propose(frame)) {
+            val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, c)
+            if (score > bestScore && plausibleSize(found, frame)) {
+                bestScore = score
+                bestBox = found
+            }
+        }
+        val b = bestBox ?: return null
+        if (bestScore < params.reacquire) return null
+        box = b
+        tracker.moveTo(b)
+        present = true
+        lostFor = 0
+        return Step(frame.timeMs, b, bestScore)
+    }
+
+    private fun plausibleSize(b: VitTracker.Box, f: Frame): Boolean =
+        b.w * b.h <= params.maxArea * f.w * f.h && b.w * b.h <= initialArea * 9f && b.w * b.h >= initialArea / 9f
+
+    private fun plausible(b: VitTracker.Box, f: Frame): Boolean {
+        val rw = b.w.toFloat() / max(1, box.w)
+        val rh = b.h.toFloat() / max(1, box.h)
+        val m = params.maxStep
+        return rw in 1f / m..m && rh in 1f / m..m && plausibleSize(b, f)
+    }
+
+    /**
+     * Места кадра, похожие на объект: нормированная корреляция яркости с шаблонами (исходный вид и вид при
+     * уверенном слежении) в трёх масштабах на уменьшенном кадре. Лучшие [Params.candidates] мест — рамки
+     * в пикселях кадра.
+     */
+    private fun propose(frame: Frame): List<VitTracker.Box> {
+        val scored = ArrayList<Triple<Float, Int, VitTracker.Box>>()
+        for (tpl in templates) {
+            for (s in floatArrayOf(0.7f, 1f, 1.4f)) {
+                val bw = box.w * s
+                val bh = box.h * s
+                // Уменьшение так, чтобы шаблон был ≈ 16×16 по площади (быстро) и не мельче 6 px по стороне.
+                val k = min(1f, min(240f / max(frame.w, frame.h), max(sqrt(256f / (bw * bh)), 6f / min(bw, bh))))
+                val img = Gray.of(frame, k)
+                val tw = max(3, (bw * k).roundToInt())
+                val th = max(3, (bh * k).roundToInt())
+                if (tw >= img.w || th >= img.h) continue
+                val t = tpl.resized(tw, th)
+                for ((score, x, y) in Gray.match(img, t, params.candidates)) {
+                    val cx = (x + tw / 2f) / k
+                    val cy = (y + th / 2f) / k
+                    scored += Triple(score, scored.size, VitTracker.Box((cx - bw / 2).roundToInt(), (cy - bh / 2).roundToInt(),
+                        max(4, bw.roundToInt()), max(4, bh.roundToInt())))
+                }
+            }
+        }
+        return scored.sortedByDescending { it.first }.take(params.candidates).map { VitTracker.clip(it.third, frame.w, frame.h, 10) }
+    }
+
+    /** Яркость кадра 32×N для поиска склеек. */
+    private fun thumb(f: Frame): FloatArray = Gray.of(f, 32f / max(f.w, f.h)).v
+
+    private fun meanDiff(a: FloatArray, b: FloatArray): Float {
+        if (a.size != b.size) return 1f
+        var s = 0f
+        for (i in a.indices) s += abs(a[i] - b[i])
+        return s / a.size
+    }
+
+    /** Яркость 0..1, w×h. */
+    internal class Gray(val v: FloatArray, val w: Int, val h: Int) {
+        fun resized(nw: Int, nh: Int): Gray {
+            val out = FloatArray(nw * nh)
+            for (y in 0 until nh) for (x in 0 until nw) {
+                val sx = ((x + 0.5f) * w / nw - 0.5f).coerceIn(0f, w - 1f)
+                val sy = ((y + 0.5f) * h / nh - 0.5f).coerceIn(0f, h - 1f)
+                val x0 = sx.toInt()
+                val y0 = sy.toInt()
+                val x1 = min(w - 1, x0 + 1)
+                val y1 = min(h - 1, y0 + 1)
+                val fx = sx - x0
+                val fy = sy - y0
+                out[y * nw + x] = (v[y0 * w + x0] * (1 - fx) + v[y0 * w + x1] * fx) * (1 - fy) +
+                    (v[y1 * w + x0] * (1 - fx) + v[y1 * w + x1] * fx) * fy
+            }
+            return Gray(out, nw, nh)
+        }
+
+        companion object {
+            private fun lum(p: Int) = (0.299f * ((p shr 16) and 255) + 0.587f * ((p shr 8) and 255) + 0.114f * (p and 255)) / 255f
+
+            /** Кадр, уменьшенный в [k] раз усреднением по блокам. */
+            fun of(f: Frame, k: Float): Gray {
+                val w = max(1, (f.w * k).roundToInt())
+                val h = max(1, (f.h * k).roundToInt())
+                val sum = FloatArray(w * h)
+                val cnt = IntArray(w * h)
+                for (y in 0 until f.h) {
+                    val ty = min(h - 1, y * h / f.h)
+                    for (x in 0 until f.w) {
+                        val i = ty * w + min(w - 1, x * w / f.w)
+                        sum[i] += lum(f.pixels[y * f.w + x])
+                        cnt[i]++
+                    }
+                }
+                return Gray(FloatArray(w * h) { sum[it] / max(1, cnt[it]) }, w, h)
+            }
+
+            /** Вырезка рамки [b] из кадра (полное разрешение). */
+            fun cut(f: Frame, b: VitTracker.Box): Gray {
+                val x0 = b.x.coerceIn(0, f.w - 1)
+                val y0 = b.y.coerceIn(0, f.h - 1)
+                val w = max(1, min(b.w, f.w - x0))
+                val h = max(1, min(b.h, f.h - y0))
+                return Gray(FloatArray(w * h) { lum(f.pixels[(y0 + it / w) * f.w + x0 + it % w]) }, w, h)
+            }
+
+            /**
+             * Нормированная корреляция шаблона [t] со всеми положениями в [img]; лучшие [k] мест (без соседних
+             * в пределах половины шаблона): (оценка, x, y).
+             */
+            fun match(img: Gray, t: Gray, k: Int): List<Triple<Float, Int, Int>> {
+                val n = t.w * t.h
+                var tm = 0f
+                for (v in t.v) tm += v
+                tm /= n
+                val tc = FloatArray(n) { t.v[it] - tm }
+                var tn = 0f
+                for (v in tc) tn += v * v
+                if (tn < 1e-6f) return emptyList()
+                // Суммы и квадраты по окнам — через интегральные изображения.
+                val iw = img.w + 1
+                val s1 = DoubleArray(iw * (img.h + 1))
+                val s2 = DoubleArray(iw * (img.h + 1))
+                for (y in 0 until img.h) {
+                    var r1 = 0.0
+                    var r2 = 0.0
+                    for (x in 0 until img.w) {
+                        val v = img.v[y * img.w + x].toDouble()
+                        r1 += v
+                        r2 += v * v
+                        s1[(y + 1) * iw + x + 1] = s1[y * iw + x + 1] + r1
+                        s2[(y + 1) * iw + x + 1] = s2[y * iw + x + 1] + r2
+                    }
+                }
+                val ow = img.w - t.w + 1
+                val oh = img.h - t.h + 1
+                val score = FloatArray(ow * oh)
+                for (y in 0 until oh) for (x in 0 until ow) {
+                    val a = y * iw + x
+                    val b = y * iw + x + t.w
+                    val c = (y + t.h) * iw + x
+                    val d = (y + t.h) * iw + x + t.w
+                    val sum = s1[d] - s1[b] - s1[c] + s1[a]
+                    val sq = s2[d] - s2[b] - s2[c] + s2[a]
+                    val varI = sq - sum * sum / n
+                    if (varI < 1e-6) continue
+                    var cross = 0f
+                    for (ty in 0 until t.h) {
+                        val row = (y + ty) * img.w + x
+                        val trow = ty * t.w
+                        for (tx in 0 until t.w) cross += img.v[row + tx] * tc[trow + tx]
+                    }
+                    score[y * ow + x] = (cross / sqrt(varI * tn)).toFloat()
+                }
+                val out = ArrayList<Triple<Float, Int, Int>>(k)
+                val taken = BooleanArray(score.size)
+                repeat(k) {
+                    var bi = -1
+                    var bv = 0f
+                    for (i in score.indices) if (!taken[i] && score[i] > bv) {
+                        bv = score[i]
+                        bi = i
+                    }
+                    if (bi < 0) return out
+                    val bx = bi % ow
+                    val by = bi / ow
+                    out += Triple(bv, bx, by)
+                    for (yy in max(0, by - t.h / 2)..min(oh - 1, by + t.h / 2)) for (xx in max(0, bx - t.w / 2)..min(ow - 1, bx + t.w / 2)) {
+                        taken[yy * ow + xx] = true
+                    }
+                }
+                return out
+            }
+        }
+    }
+}
