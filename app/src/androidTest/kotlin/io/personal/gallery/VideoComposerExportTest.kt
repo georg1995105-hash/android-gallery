@@ -74,7 +74,8 @@ class VideoComposerExportTest {
         val d = info.durationUs / 1000
         val state = VideoEditState(
             startMs = 1000, endMs = 2500, durationMs = d,
-            canvas = CanvasState(CanvasAspect.R9_16),
+            // Сила 1 — самое сильное размытие: шахматка в фоне не должна различаться.
+            canvas = CanvasState(CanvasAspect.R9_16, blur = 1f),
             texts = listOf(TextItem("MMMM", x = .5f, y = .12f, size = .1f, color = 0xFF000000.toInt(), fill = TextFill.BLACK,
                 startMs = 1600, endMs = 2500)),
             mosaics = listOf(MosaicRegion(1, MosaicShape.RECT, .3f, .3f, keys = listOf(MosaicKey(0, .5f, .7f)),
@@ -120,6 +121,29 @@ class VideoComposerExportTest {
         early.recycle()
         late.recycle()
         assertArrayEquals("Оригинал изменён", original, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+    }
+
+    @Test
+    fun canvasBlurZeroExportsSharpBackgroundAndStrongBlurFlattensIt() = runBlocking {
+        val info = VideoTools.probe(testContext, uri)
+        val d = info.durationUs / 1000
+        // Размах яркости по строке у верхнего края — там только фон холста.
+        fun rowRange(blur: Float, name: String): Int {
+            val out = File(work, "canvas_$name.mp4")
+            val state = VideoEditState(startMs = 0, endMs = 600, durationMs = d, canvas = CanvasState(CanvasAspect.R9_16, blur = blur))
+            VideoTools.exportWithTransformer(testContext, uri, info, state, out, false, {})
+            val frame = frames(out, 200).single()
+            logShot("video_canvas_$name", frame)
+            val y = frame.height / 30
+            val row = (frame.width / 10 until frame.width * 9 / 10).map { sum(frame.getPixel(it, y)) / 3 }
+            frame.recycle()
+            return row.max() - row.min()
+        }
+        val sharp = rowRange(0f, "sharp")
+        val strong = rowRange(1f, "strong")
+        Log.i(TAG, "background range: sharp=$sharp strong=$strong")
+        assertTrue("Сила 0 — фон должен быть чётким: $sharp", sharp > 120)
+        assertTrue("Сила 1 — фон должен быть размыт: $strong", strong < sharp / 3)
     }
 
     @Test
