@@ -119,7 +119,7 @@ class MosaicFollower(private val context: Context) : Closeable {
                 f0.w, f0.h, 10,
             )
             val startSample = MosaicTracking.Sample(timeMs, toFraction(box, dw, dh))
-            fun run(indices: List<Int>): List<MosaicTracking.Sample> {
+            suspend fun run(indices: List<Int>): List<MosaicTracking.Sample> {
                 val tracker = VitTracker(model(environment, s))
                 tracker.init(f0.pixels, f0.w, f0.h, box)
                 val out = ArrayList<MosaicTracking.Sample>(indices.size + 1)
