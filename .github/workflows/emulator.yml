@@ -55,16 +55,12 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Cache inpainting model
-        uses: actions/cache@v4
-        with:
-          path: app/src/main/assets/models/lama_fp32.onnx
-          key: lama-fp32-${{ hashFiles('tools/models/lama_fp32.sha256') }}
+      - name: Fetch inpainting model (LaMa, float16 weights, SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/models/fetch_lama_fp16.sh
 
-      - name: Fetch inpainting model (SHA-256 verified)
-        run: tools/models/fetch_lama.sh
-
-      - name: Fetch object-selection model (MobileSAM, SHA-256 verified)
+      - name: Fetch object-selection and tracking models (SAM 2.1, VitTrack, SHA-256 verified)
         env:
           GH_TOKEN: ${{ github.token }}
         run: tools/models/fetch_sam.sh

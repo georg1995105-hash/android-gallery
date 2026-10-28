@@ -36,16 +36,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache inpainting model
-        uses: actions/cache@v4
-        with:
-          path: app/src/main/assets/models/lama_fp32.onnx
-          key: lama-fp32-${{ hashFiles('tools/models/lama_fp32.sha256') }}
+      - name: Fetch inpainting model (LaMa, float16 weights, SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/models/fetch_lama_fp16.sh
 
-      - name: Fetch inpainting model (SHA-256 verified)
-        run: tools/models/fetch_lama.sh
-
-      - name: Fetch object-selection model (MobileSAM, SHA-256 verified)
+      - name: Fetch object-selection and tracking models (SAM 2.1, VitTrack, SHA-256 verified)
         env:
           GH_TOKEN: ${{ github.token }}
         run: tools/models/fetch_sam.sh
@@ -67,8 +63,8 @@ jobs:
           "$AAPT2" dump permissions "$APK" | tee permissions.txt
           if grep -q "android.permission.INTERNET" permissions.txt; then echo "INTERNET permission must not be present"; exit 1; fi
           # Модель ластика должна быть в APK и храниться без сжатия (отображение в память).
-          unzip -v "$APK" assets/models/lama_fp32.onnx | tee model.txt
-          grep -q "Stored.*assets/models/lama_fp32.onnx" model.txt
+          unzip -v "$APK" assets/models/lama_fp16.onnx | tee model.txt
+          grep -q "Stored.*assets/models/lama_fp16.onnx" model.txt
           unzip -v "$APK" 'assets/models/sam2_small_*.onnx' | tee sam.txt
           grep -q "Stored.*assets/models/sam2_small_encoder.onnx" sam.txt
           grep -q "Stored.*assets/models/sam2_small_decoder.onnx" sam.txt

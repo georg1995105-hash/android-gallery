@@ -41,10 +41,12 @@ jobs:
           GALLERY_CERT_SHA256: ${{ vars.GALLERY_CERT_SHA256 }}
         run: python3 tools/signing/prepare_personal_key.py
 
-      - name: Fetch pinned model
-        run: tools/models/fetch_lama.sh
+      - name: Fetch inpainting model (LaMa, float16 weights, SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/models/fetch_lama_fp16.sh
 
-      - name: Fetch object-selection model (MobileSAM, SHA-256 verified)
+      - name: Fetch object-selection and tracking models (SAM 2.1, VitTrack, SHA-256 verified)
         env:
           GH_TOKEN: ${{ github.token }}
         run: tools/models/fetch_sam.sh

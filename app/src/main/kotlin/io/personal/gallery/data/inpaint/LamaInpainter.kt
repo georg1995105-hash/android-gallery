@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 class InpaintException(message: String) : Exception(message)
 
 /**
- * Удаление объектов моделью Big-LaMa (Apache-2.0, ONNX fp32, вход 512×512) через ONNX Runtime на CPU.
+ * Удаление объектов моделью Big-LaMa (Apache-2.0, ONNX: веса float16, расчёт float32, вход 512×512) через ONNX Runtime на CPU.
  * Полностью локально: модель лежит в APK, сеть не используется.
  *
  * Сессия создаётся при первом удалении (несколько секунд) и живёт, пока открыт редактор: [close].
@@ -28,7 +28,7 @@ class InpaintException(message: String) : Exception(message)
  */
 class LamaInpainter(private val context: Context) : Closeable {
     companion object {
-        const val MODEL_ASSET = "models/lama_fp32.onnx"
+        const val MODEL_ASSET = "models/lama_fp16.onnx"
         const val SIZE = 512
 
         /** Свободная память, ниже которой запуск не начинается: модель ~210 МБ + промежуточные тензоры. */
@@ -39,7 +39,7 @@ class LamaInpainter(private val context: Context) : Closeable {
             if (Build.SUPPORTED_64_BIT_ABIS.none { it == "arm64-v8a" || it == "x86_64" }) {
                 return "Удаление объектов требует 64-битного процессора"
             }
-            val bundled = runCatching { context.assets.openFd(MODEL_ASSET).use { it.length > 100_000_000 } }.getOrDefault(false)
+            val bundled = runCatching { context.assets.openFd(MODEL_ASSET).use { it.length > 50_000_000 } }.getOrDefault(false)
             if (!bundled) return "Модель удаления объектов не входит в эту сборку"
             return null
         }
@@ -88,6 +88,9 @@ class LamaInpainter(private val context: Context) : Closeable {
             setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
             // Без арены: память промежуточных тензоров возвращается системе после каждого запуска.
             setCPUArenaAllocator(false)
+            // Веса хранятся в float16 с Cast в float32: полная оптимизация сворачивает Cast при загрузке, дальше расчёт
+            // в float32 (tools/models/fp16_weights.py).
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
         val created = try {
             options.use { environment.createSession(buffer, it) }

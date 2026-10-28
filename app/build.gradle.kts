@@ -88,7 +88,7 @@ android {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
 
-    // Модель умного ластика (assets/models/lama_fp32.onnx, скачивается в CI) хранится без сжатия:
+    // Модель умного ластика (assets/models/lama_fp16.onnx, скачивается в CI) хранится без сжатия:
     // её можно отобразить в память прямо из APK.
     androidResources {
         noCompress += "onnx"

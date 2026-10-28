@@ -83,6 +83,8 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         return OrtSession.SessionOptions().use { options ->
             options.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
             options.setCPUArenaAllocator(false)
+            // Веса в float16 с Cast в float32 сворачиваются при загрузке (tools/models/fp16_weights.py).
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             environment.createSession(buffer, options)
         }
     }
