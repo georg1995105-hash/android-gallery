@@ -95,6 +95,12 @@ class ObjectSegmenterTest {
             Log.i(TAG, "tap: ${byTap.size} outlines, ${byTap.sumOf { it.points.size }} points, IoU=$iou, $tapMs ms (encoder $encoderMs ms)")
             assertTrue("Значок выделен неточно: IoU=$iou", iou > 0.8f)
 
+            // Повторное касание по выделенному: следующий вариант заметно крупнее (плашка) или ничего.
+            val bigger = segmenter.detect("poster", { image }, tap, larger = byTap)
+            val biggerArea = raster(bigger).count { it }
+            Log.i(TAG, "tap again: ${bigger.size} outlines, area ${biggerArea.toFloat() / (w * h)} vs ${m.count { it }.toFloat() / (w * h)}")
+            assertTrue("Повторное касание не крупнее: $biggerArea", bigger.isEmpty() || biggerArea > m.count { it } * 1.15f)
+
             // Небрежный мазок через треть значка: выделяется весь значок, а не только закрашенное.
             val partial = MaskStroke(listOf(NPoint((cx - 25) / w, (cy - 5) / h), NPoint((cx + 18) / w, (cy + 3) / h)), 0.012f, false)
             start = System.nanoTime()

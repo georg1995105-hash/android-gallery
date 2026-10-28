@@ -35,6 +35,9 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         /** Обводка контура найденного объекта (доля длинной стороны): запас на неточность края маски модели. */
         const val OUTLINE_WIDTH = 0.006f
 
+        /** Наибольший рост по кайме объекта ([ObjectMask.growHalo]) — доля его размера. */
+        const val HALO = 0.08f
+
         private val MEAN = floatArrayOf(123.675f, 116.28f, 103.53f)
         private const val SIDE = ObjectMask.MODEL_SIDE
         private const val EMBEDDING = 256 * 64 * 64
@@ -57,6 +60,7 @@ class ObjectSegmenter(private val context: Context) : Closeable {
 
     private var embeddingKey: Any? = null
     private var embedding: FloatBuffer? = null
+    private var framePixels: IntArray? = null
     private var frameW = 0
     private var frameH = 0
 
@@ -154,6 +158,7 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         }
         lastEncoderMs = (System.nanoTime() - start) / 1_000_000
         embedding = out
+        framePixels = pixels
         frameW = w
         frameH = h
         embeddingKey = key
@@ -161,9 +166,17 @@ class ObjectSegmenter(private val context: Context) : Closeable {
 
     /**
      * Объект под мазком [stroke] (доли исходника). [key] — что изображено на кадре: при том же ключе кодировщик
-     * не пересчитывается. Пустой список — объект не найден (или модель выделила фон). Вызывать не из главного потока.
+     * не пересчитывается. [larger] — уже выделенный объект, по которому коснулись ещё раз: тогда ищется
+     * следующий по размеру вариант (часть → объект → объект целиком). Пустой список — объект не найден
+     * (модель выделила фон или крупнее нечего). Вызывать не из главного потока.
      */
-    fun detect(key: Any, image: () -> Bitmap, stroke: MaskStroke, isCancelled: () -> Boolean = { false }): List<MaskStroke> =
+    fun detect(
+        key: Any,
+        image: () -> Bitmap,
+        stroke: MaskStroke,
+        larger: List<MaskStroke>? = null,
+        isCancelled: () -> Boolean = { false },
+    ): List<MaskStroke> =
         synchronized(workLock) {
             if (closed || isCancelled()) throw InpaintException("Отменено")
             val (enc, dec) = sessions()
@@ -173,29 +186,81 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             val w = frameW
             val h = frameH
             val seed = ObjectMask.rasterize(stroke, w, h)
-            // Мазок: сначала рамка мазка; пока объект в неё упирается (мазок прошёл по части объекта) — рамка
-            // вдвое больше по той оси, где упёрся. Если шире модель выделила уже фон (select его отбросил) или
-            // другой объект (прежний не вошёл в новую маску), остаётся последний найденный объект.
-            var box = ObjectMask.box(stroke, w, h)
-            var selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, box), w, h), seed, w, h)
-            var widened = 0
-            while (!ObjectMask.isTap(stroke, w, h) && widened < ObjectMask.MAX_WIDEN) {
-                val (horizontal, vertical) = ObjectMask.clippedAxes(selected, w, h, box)
-                if (!horizontal && !vertical) break
-                if (isCancelled()) throw InpaintException("Отменено")
-                widened++
-                val wider = ObjectMask.widen(box, horizontal, vertical, w, h)
-                val found = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, wider), w, h), seed, w, h)
-                if (found.none { it } || !ObjectMask.continues(selected, found)) break
-                selected = found
-                box = wider
+            val selected = if (ObjectMask.isTap(stroke, w, h)) {
+                tapObject(dec, environment, stroke, seed, w, h, larger)
+            } else {
+                strokeObject(dec, environment, stroke, seed, w, h, isCancelled)
             }
             if (isCancelled()) throw InpaintException("Отменено")
-            ObjectMask.outlines(selected, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }
+            if (selected.none { it }) return@synchronized emptyList()
+            // Кайма, ореол и тень объекта — по пикселям, отличным от фона рядом; соседей не задевает.
+            val halo = (ObjectMask.side(selected, w, h) * HALO).roundToInt()
+            val grown = framePixels?.let { ObjectMask.growHalo(selected, it, w, h, halo) } ?: selected
+            ObjectMask.outlines(grown, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }
         }
 
-    /** Маска декодера по подсказке [prompt] (пиксели кадра w×h): true — объект. */
-    private fun decode(dec: OrtSession, environment: OrtEnvironment, prompt: List<PromptPoint>, w: Int, h: Int): BooleanArray {
+    /** Касание: вариант модели по [ObjectMask.chooseTap]; при [larger] — следующий крупнее уже выделенного. */
+    private fun tapObject(
+        dec: OrtSession,
+        environment: OrtEnvironment,
+        stroke: MaskStroke,
+        seed: BooleanArray,
+        w: Int,
+        h: Int,
+        larger: List<MaskStroke>?,
+    ): BooleanArray {
+        val decoded = decode(dec, environment, ObjectMask.prompt(stroke, w, h), w, h)
+        val options = decoded.tapOptions().map { ObjectMask.select(decoded.masks[it], seed, w, h) }
+        val scores = decoded.tapOptions().map { decoded.scores[it] }.toFloatArray()
+        val areas = options.map { m -> m.count { it } }.toIntArray()
+        val pick = if (larger == null) {
+            ObjectMask.chooseTap(areas, scores)
+        } else {
+            ObjectMask.nextLarger(areas, ObjectMask.fill(larger.map { it.points }, w, h).count { it })
+        }
+        return if (pick < 0) BooleanArray(w * h) else options[pick]
+    }
+
+    /** Мазок: рамка мазка; пока объект в неё упирается — рамка вдвое больше по оси упора. */
+    private fun strokeObject(
+        dec: OrtSession,
+        environment: OrtEnvironment,
+        stroke: MaskStroke,
+        seed: BooleanArray,
+        w: Int,
+        h: Int,
+        isCancelled: () -> Boolean,
+    ): BooleanArray {
+        // Если шире модель выделила уже фон (select его отбросил) или другой объект (прежний не вошёл в новую
+        // маску), остаётся последний найденный объект.
+        var box = ObjectMask.box(stroke, w, h)
+        var selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, box), w, h).strokeMask(), seed, w, h)
+        var widened = 0
+        while (widened < ObjectMask.MAX_WIDEN) {
+            val (horizontal, vertical) = ObjectMask.clippedAxes(selected, w, h, box)
+            if (!horizontal && !vertical) break
+            if (isCancelled()) throw InpaintException("Отменено")
+            widened++
+            val wider = ObjectMask.widen(box, horizontal, vertical, w, h)
+            val found = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, wider), w, h).strokeMask(), seed, w, h)
+            if (found.none { it } || !ObjectMask.continues(selected, found)) break
+            selected = found
+            box = wider
+        }
+        return selected
+    }
+
+    /**
+     * Маски декодера (true — объект) и их оценки. Декодер со всеми вариантами даёт 4 маски: 0 — для подсказки из
+     * многих точек (рамка мазка), 1–3 — для одной точки; старый декодер — одну.
+     */
+    private class Decoded(val masks: List<BooleanArray>, val scores: FloatArray) {
+        fun strokeMask() = masks[0]
+        fun tapOptions(): List<Int> = if (masks.size >= 4) listOf(1, 2, 3) else listOf(0)
+    }
+
+    /** Маски декодера по подсказке [prompt] (пиксели кадра w×h). */
+    private fun decode(dec: OrtSession, environment: OrtEnvironment, prompt: List<PromptPoint>, w: Int, h: Int): Decoded {
         val coords = FloatArray(prompt.size * 2)
         prompt.forEachIndexed { i, p -> coords[2 * i] = p.x; coords[2 * i + 1] = p.y }
         val labels = FloatArray(prompt.size) { prompt[it].label.toFloat() }
@@ -210,7 +275,10 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         )
         return run(dec, inputs) { result ->
             val logits = (result.get(0) as OnnxTensor).floatBuffer
-            BooleanArray(w * h) { logits.get(it) > 0f }
+            val scores = (result.get(1) as OnnxTensor).floatBuffer
+            val count = scores.remaining()
+            val plane = w * h
+            Decoded(List(count) { m -> BooleanArray(plane) { logits.get(m * plane + it) > 0f } }, FloatArray(count) { scores.get(it) })
         }
     }
 
@@ -225,6 +293,7 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         encoder = null
         decoder = null
         embedding = null
+        framePixels = null
         embeddingKey = null
     }
 

@@ -118,6 +118,7 @@ import io.personal.gallery.core.edit.CropState
 import io.personal.gallery.core.edit.EditGeometry
 import io.personal.gallery.core.edit.EditHistory
 import io.personal.gallery.core.edit.MaskStroke
+import io.personal.gallery.core.edit.ObjectMask
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.PhotoEditState
@@ -395,6 +396,10 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         detecting?.cancel()
         segmenter.cancel()
         val inpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
+        // Касание внутри уже найденного контура — выделить крупнее (часть → объект → объект целиком).
+        val tapped = if (ObjectMask.isTap(stroke, src.srcWidth, src.srcHeight)) stroke.points[stroke.points.size / 2] else null
+        val previous = tapped?.let { p -> controller.state.maskStrokes.filter { it.fill && ObjectMask.contains(it.points, p) } }
+            ?.takeIf { it.isNotEmpty() }
         detecting = scope.launch {
             settings.detecting = true
             try {
@@ -406,11 +411,17 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                             PhotoRenderer.composite(src.preview, inpaints, src.srcWidth, src.srcHeight,
                                 scale = src.previewScale, patches = controller.patches)
                         }
-                    }, stroke) { !operation.isActive }
+                    }, stroke, previous) { !operation.isActive }
                 }
                 val now = controller.state
                 when {
                     stroke !in now.maskStrokes -> Unit // мазок уже отменён
+                    previous != null && found.isEmpty() -> {
+                        // Крупнее нечего: касание по выделенному ничего не добавляет.
+                        controller.commit(now.copy(maskStrokes = now.maskStrokes - stroke))
+                        ops.message("Крупнее объекта не найдено")
+                    }
+                    previous != null -> controller.commit(now.copy(maskStrokes = now.maskStrokes - stroke - previous.toSet() + found))
                     found.isEmpty() -> ops.message("Объект не выделен — уберётся только закрашенное")
                     else -> controller.commit(now.copy(maskStrokes = now.maskStrokes + found))
                 }

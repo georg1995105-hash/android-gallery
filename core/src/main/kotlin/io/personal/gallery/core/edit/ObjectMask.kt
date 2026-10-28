@@ -227,6 +227,191 @@ object ObjectMask {
     }
 
     /**
+     * Кайма объекта: маска растёт до [maxPx] пикселей (шагами по 4 соседям) только в пиксели, заметно отличные
+     * от фона вокруг (сглаженный край, ореол, тень), связно с объектом. Фон — медиана цвета кольца сразу за
+     * пределом роста. Соседний объект, отделённый от этого полосой фона, не захватывается — в отличие от
+     * равномерного расширения, которое съедало соседние строки текста. [pixels] — ARGB кадра w×h.
+     * Как grow_halo в tools/segment/segment_eval.py.
+     */
+    fun growHalo(mask: BooleanArray, pixels: IntArray, w: Int, h: Int, maxPx: Int, tolerance: Int = 28): BooleanArray {
+        if (maxPx < 1) return mask
+        var x0 = w
+        var y0 = h
+        var x1 = -1
+        var y1 = -1
+        for (i in mask.indices) if (mask[i]) {
+            val x = i % w
+            val y = i / w
+            if (x < x0) x0 = x
+            if (x > x1) x1 = x
+            if (y < y0) y0 = y
+            if (y > y1) y1 = y
+        }
+        if (x1 < 0) return mask
+        // Расстояние от объекта (шаги по 4 соседям) в рамке объекта с запасом под кольцо фона.
+        val pad = maxPx + 7
+        val bx0 = max(0, x0 - pad)
+        val by0 = max(0, y0 - pad)
+        val bx1 = min(w - 1, x1 + pad)
+        val by1 = min(h - 1, y1 + pad)
+        val dist = IntArray(w * h) { Int.MAX_VALUE }
+        val queue = IntArray((bx1 - bx0 + 1) * (by1 - by0 + 1))
+        var head = 0
+        var tail = 0
+        for (y in by0..by1) for (x in bx0..bx1) {
+            val i = y * w + x
+            if (mask[i]) { dist[i] = 0; queue[tail++] = i }
+        }
+        while (head < tail) {
+            val i = queue[head++]
+            val d = dist[i] + 1
+            if (d > pad) continue
+            val x = i % w
+            val y = i / w
+            if (x > bx0 && dist[i - 1] > d) { dist[i - 1] = d; queue[tail++] = i - 1 }
+            if (x < bx1 && dist[i + 1] > d) { dist[i + 1] = d; queue[tail++] = i + 1 }
+            if (y > by0 && dist[i - w] > d) { dist[i - w] = d; queue[tail++] = i - w }
+            if (y < by1 && dist[i + w] > d) { dist[i + w] = d; queue[tail++] = i + w }
+        }
+        // Фон: медиана каждого канала по кольцу maxPx+2 < d ≤ maxPx+6.
+        val hist = Array(3) { IntArray(256) }
+        var count = 0
+        for (y in by0..by1) for (x in bx0..bx1) {
+            val i = y * w + x
+            val d = dist[i]
+            if (d <= maxPx + 2 || d > maxPx + 6) continue
+            val p = pixels[i]
+            hist[0][(p shr 16) and 255]++
+            hist[1][(p shr 8) and 255]++
+            hist[2][p and 255]++
+            count++
+        }
+        if (count == 0) return mask
+        val bg = IntArray(3) { c ->
+            var acc = 0
+            var v = 0
+            while (v < 255 && acc + hist[c][v] <= count / 2) { acc += hist[c][v]; v++ }
+            v
+        }
+        fun differs(i: Int): Boolean {
+            val p = pixels[i]
+            return abs(((p shr 16) and 255) - bg[0]) > tolerance || abs(((p shr 8) and 255) - bg[1]) > tolerance ||
+                abs((p and 255) - bg[2]) > tolerance
+        }
+        // Рост: от объекта только по отличным от фона пикселям, не дальше maxPx шагов.
+        val grown = mask.copyOf()
+        val steps = IntArray(w * h)
+        head = 0
+        tail = 0
+        for (y in by0..by1) for (x in bx0..bx1) if (mask[y * w + x]) queue[tail++] = y * w + x
+        fun visit(from: Int, j: Int) {
+            if (grown[j] || !differs(j)) return
+            grown[j] = true
+            steps[j] = steps[from] + 1
+            queue[tail++] = j
+        }
+        while (head < tail) {
+            val i = queue[head++]
+            if (steps[i] >= maxPx) continue
+            val x = i % w
+            val y = i / w
+            if (x > bx0) visit(i, i - 1)
+            if (x < bx1) visit(i, i + 1)
+            if (y > by0) visit(i, i - w)
+            if (y < by1) visit(i, i + w)
+        }
+        return grown
+    }
+
+    /** Длинная сторона рамки маски в пикселях сетки (0 — пустая маска). */
+    fun side(mask: BooleanArray, w: Int, h: Int): Int {
+        var x0 = w
+        var y0 = h
+        var x1 = -1
+        var y1 = -1
+        for (i in mask.indices) if (mask[i]) {
+            val x = i % w
+            val y = i / w
+            if (x < x0) x0 = x
+            if (x > x1) x1 = x
+            if (y < y0) y0 = y
+            if (y > y1) y1 = y
+        }
+        return if (x1 < 0) 0 else max(x1 - x0, y1 - y0) + 1
+    }
+
+    /**
+     * Вариант касания из масок модели (площади [areas] после [select], оценки [scores] — при равной площади
+     * берётся увереннее). Модель даёт для точки часть объекта, объект и объект с подложкой: берётся средний
+     * по площади из непустых, из двух — меньший. Самый уверенный вариант подходит хуже: по QR на этикетке
+     * он выделял всю этикетку, по надписи — одну букву (tools/segment/segment_eval.py). -1 — все пустые.
+     */
+    fun chooseTap(areas: IntArray, scores: FloatArray): Int {
+        val options = areas.indices.filter { areas[it] > 0 }
+            .sortedWith(compareBy<Int> { areas[it] }.thenByDescending { scores[it] })
+        return when (options.size) {
+            0 -> -1
+            1, 2 -> options[0]
+            else -> options[options.size / 2]
+        }
+    }
+
+    /**
+     * Повторное касание уже выделенного объекта площадью [current]: наименьший вариант заметно крупнее
+     * (больше чем на 15 %). -1 — крупнее нет.
+     */
+    fun nextLarger(areas: IntArray, current: Int): Int {
+        var pick = -1
+        for (i in areas.indices) if (areas[i] > current * 1.15f && (pick < 0 || areas[i] < areas[pick])) pick = i
+        return pick
+    }
+
+    /** Точка [p] внутри замкнутого контура [outline] (доли кадра; чётно-нечётное правило). */
+    fun contains(outline: List<NPoint>, p: NPoint): Boolean {
+        var inside = false
+        var j = outline.size - 1
+        for (i in outline.indices) {
+            val a = outline[i]
+            val b = outline[j]
+            if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    /** Закрашенные контуры [outlines] (доли кадра) на сетке w×h: пиксель внутри, если внутри его центр. */
+    fun fill(outlines: List<List<NPoint>>, w: Int, h: Int): BooleanArray {
+        val out = BooleanArray(w * h)
+        var crossings = FloatArray(16)
+        for (outline in outlines) {
+            if (outline.size < 3) continue
+            for (y in 0 until h) {
+                val py = (y + 0.5f) / h
+                var n = 0
+                var j = outline.size - 1
+                for (i in outline.indices) {
+                    val a = outline[i]
+                    val b = outline[j]
+                    if ((a.y > py) != (b.y > py)) {
+                        if (n == crossings.size) crossings = crossings.copyOf(n * 2)
+                        crossings[n++] = ((b.x - a.x) * (py - a.y) / (b.y - a.y) + a.x) * w
+                    }
+                    j = i
+                }
+                java.util.Arrays.sort(crossings, 0, n)
+                var k = 0
+                while (k + 1 < n) {
+                    val from = ceil(crossings[k] - 0.5f).toInt().coerceAtLeast(0)
+                    val to = (ceil(crossings[k + 1] - 0.5f).toInt() - 1).coerceAtMost(w - 1)
+                    for (x in from..to) out[y * w + x] = true
+                    k += 2
+                }
+            }
+        }
+        return out
+    }
+
+    /**
      * Внешние контуры областей маски (обход соседей Мура, по центрам пикселей) в долях кадра,
      * упрощённые с допуском [tolerancePx] пикселей сетки. Области меньше [minPixels] пропускаются.
      */

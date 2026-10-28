@@ -137,4 +137,59 @@ class ObjectMaskTest {
         assertTrue(!m[40 * 100 + 50] && !m[60 * 100 + 50])
         assertTrue(m[50 * 100 + 6] && !m[50 * 100 + 2])
     }
+
+    @Test
+    fun haloGrowsOverObjectRimButNotIntoSeparateNeighbour() {
+        val w = 120
+        val h = 100
+        val white = 0xFFE8E8E8.toInt()
+        val pixels = IntArray(w * h) { white }
+        // Объект: тёмный круг r=20 со светло-голубой каймой 3 px; справа через 6 px фона — строка «текста».
+        val rim = disc(w, h, 50f, 50f, 23f)
+        val core = disc(w, h, 50f, 50f, 20f)
+        for (i in pixels.indices) {
+            if (rim[i]) pixels[i] = 0xFFB4D2DC.toInt()
+            if (core[i]) pixels[i] = 0xFF2C7076.toInt()
+            val x = i % w
+            val y = i / w
+            if (x in 79..110 && y in 45..55) pixels[i] = 0xFF191919.toInt()
+        }
+        // Модель выделила круг чуть меньше (как SAM по краю): кайма должна добраться, текст — нет.
+        val model = disc(w, h, 50f, 50f, 18f)
+        val grown = ObjectMask.growHalo(model, pixels, w, h, maxPx = 8)
+        assertTrue("Кайма не добрана", rim.indices.all { !rim[it] || grown[it] })
+        assertTrue("Рост ушёл на фон", grown.indices.none { grown[it] && !rim[it] })
+        assertTrue("Задет соседний текст", (45..55).none { y -> (79..110).any { x -> grown[y * w + x] } })
+        // Пустая маска и нулевой рост — без изменений.
+        assertTrue(ObjectMask.growHalo(BooleanArray(w * h), pixels, w, h, 8).none { it })
+        assertEquals(model.toList(), ObjectMask.growHalo(model, pixels, w, h, 0).toList())
+    }
+
+    @Test
+    fun outlineFillAndContainmentMatchMask() {
+        val w = 100
+        val h = 80
+        val mask = disc(w, h, 40f, 40f, 20f)
+        val outlines = ObjectMask.outlines(mask, w, h)
+        val filled = ObjectMask.fill(outlines, w, h)
+        val inter = mask.indices.count { mask[it] && filled[it] }
+        val union = mask.indices.count { mask[it] || filled[it] }
+        // Контур по центрам пикселей: закраска чуть меньше маски.
+        assertTrue("IoU ${inter.toFloat() / union}", inter.toFloat() / union > 0.9f)
+        assertTrue(ObjectMask.contains(outlines.single(), NPoint(0.4f, 0.5f)))
+        assertTrue(!ObjectMask.contains(outlines.single(), NPoint(0.8f, 0.5f)))
+        assertEquals(40, ObjectMask.side(mask, w, h))
+    }
+
+    @Test
+    fun tapPicksObjectLevelOptionAndRepeatedTapGrowsToNextLarger() {
+        // QR на этикетке: часть, сам QR, вся этикетка (самая уверенная) — берётся средний, сам QR.
+        assertEquals(1, ObjectMask.chooseTap(intArrayOf(2, 58, 495), floatArrayOf(0.89f, 0.93f, 0.99f)))
+        assertEquals(0, ObjectMask.chooseTap(intArrayOf(40, 0, 1070), floatArrayOf(0.8f, 0.99f, 0.9f)))
+        assertEquals(-1, ObjectMask.chooseTap(intArrayOf(0, 0, 0), floatArrayOf(0.9f, 0.9f, 0.9f)))
+        val areas = intArrayOf(100, 0, 900)
+        // Выделено 100 → следующий крупнее 900; выделено 900 → крупнее нет; почти такой же (110) не считается.
+        assertEquals(2, ObjectMask.nextLarger(intArrayOf(100, 110, 900), 100))
+        assertEquals(-1, ObjectMask.nextLarger(areas, 900))
+    }
 }

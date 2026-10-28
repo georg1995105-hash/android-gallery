@@ -152,8 +152,9 @@ def detect(seg, e, pts, width, user):
     """Как в приложении: касание — точка; мазок — рамка мазка с точками, а пока объект в неё упирается —
     рамка вдвое больше по оси упора; подложку (другой объект внутри прежней рамки) не берём."""
     if len(pts) == 1:
-        raw, score, ms = seg.mask(e, prompt(pts, width, "tap"))
-        return postprocess(raw, user), score, ms, "tap"
+        t = time.perf_counter()
+        m, score = choose(tap_candidates(seg, e, pts[0], user), "middle")
+        return m, score, (time.perf_counter() - t) * 1000, "tap"
     shape = user.shape
     box = stroke_box(pts, width)
     raw, score, ms = seg.mask(e, prompt(pts, width, "box+points", box))
@@ -435,6 +436,10 @@ def choose(cands, policy):
     best = max(ok, key=lambda c: c[1])
     if policy == "best":
         pick = best
+    elif policy == "middle":
+        # Как ObjectMask.chooseTap: средний по площади из непустых, из двух — меньший.
+        by_area = sorted(ok, key=lambda c: (c[2], -c[1]))
+        pick = by_area[0] if len(by_area) <= 2 else by_area[len(by_area) // 2]
     elif policy == "larger":
         pick = max((c for c in ok if c[1] >= best[1] - 0.05), key=lambda c: c[2])
     else:
@@ -590,7 +595,7 @@ def tap_eval(seg, poster_img, objects, out):
             cands = tap_candidates(seg, e, (x, y), user)
             row = {"image": scene, "object": name, "stroke": "tap-candidates",
                    "cands": [f"{c[1]:.2f}/{c[2] * 100:.1f}%/iou{iou(c[0], gt):.2f}" for c in cands]}
-            for policy in ("best", "larger", "largest"):
+            for policy in ("best", "middle", "larger", "largest"):
                 m, sc = choose(cands, policy)
                 row[f"iou_{policy}"] = round(iou(m, gt), 3)
             rows.append(row)
@@ -605,7 +610,7 @@ def tap_eval(seg, poster_img, objects, out):
             cands = tap_candidates(seg, e, pt, user)
             row = {"image": case, "object": name, "stroke": "tap-candidates",
                    "cands": [f"{c[1]:.2f}/{c[2] * 100:.1f}%" for c in cands]}
-            for policy in ("best", "larger", "largest"):
+            for policy in ("best", "middle", "larger", "largest"):
                 m, sc = choose(cands, policy)
                 row[f"area_{policy}"] = round(float(m.mean()) * 100, 1)
             rows.append(row)

@@ -107,11 +107,11 @@ object InpaintMath {
     fun featherPx(regionSidePx: Float): Float = maxOf(2f, regionSidePx * 0.006f)
 
     /**
-     * Расширение маски для модели: захватить ореол, кайму и тень объекта. Область ≈ 3 стороны маски, так что
-     * 3 % области ≈ 9 % размера объекта. При 1,2 % LaMa по оставшейся кайме дорисовывала объект заново
-     * (tools/segment/segment_eval.py: ошибка 48 против 2,5 у идеальной маски).
+     * Общий запас маски для модели: 1,2 % стороны области (≈ 3,6 % размера маски). Кайму, ореол и тень
+     * автовыделенного объекта добирает ObjectMask.growHalo — только по пикселям, отличным от фона, так что
+     * соседний текст не съедается. Равномерные 3 % съедали строку под QR-кодом на фото владельца.
      */
-    fun dilationPx(regionSidePx: Float): Float = maxOf(3f, regionSidePx * 0.03f)
+    fun dilationPx(regionSidePx: Float): Float = maxOf(3f, regionSidePx * 0.012f)
 }
 
 /**
