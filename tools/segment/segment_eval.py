@@ -103,6 +103,31 @@ def prompt(pts, width, mode):
     return box + along
 
 
+def clipped(mask, pts, width, limit=0.1):
+    """Объект упирается в рамку мазка (занимает больше [limit] её периметра) — значит, он больше мазка."""
+    h, w = mask.shape
+    r = width / 2
+    x0 = int(np.clip(min(p[0] for p in pts) - r, 0, w - 1))
+    x1 = int(np.clip(max(p[0] for p in pts) + r, 0, w - 1))
+    y0 = int(np.clip(min(p[1] for p in pts) - r, 0, h - 1))
+    y1 = int(np.clip(max(p[1] for p in pts) + r, 0, h - 1))
+    edge = np.concatenate([mask[y0, x0:x1 + 1], mask[y1, x0:x1 + 1], mask[y0:y1 + 1, x0], mask[y0:y1 + 1, x1]])
+    return edge.mean() > limit
+
+
+def detect(seg, e, pts, width, user):
+    """Как в приложении: касание — точка; мазок — рамка мазка с точками, а если объект в неё упёрся — рамка вдвое шире."""
+    if len(pts) == 1:
+        raw, score, ms = seg.mask(e, prompt(pts, width, "tap"))
+        return postprocess(raw, user), score, ms, "tap"
+    raw, score, ms = seg.mask(e, prompt(pts, width, "box+points"))
+    tight = postprocess(raw, user)
+    if not clipped(tight, pts, width):
+        return tight, score, ms, "box+points"
+    raw, score, ms2 = seg.mask(e, prompt(pts, width, "wide+points"))
+    return postprocess(raw, user), score, ms + ms2, "wide+points"
+
+
 def postprocess(sam, user, max_fraction=0.5):
     """Только части маски, касающиеся мазка; дыры заполнены; слишком большая маска (фон) отбрасывается."""
     if sam.sum() == 0 or sam.mean() > max_fraction:
@@ -246,16 +271,20 @@ def main(models, lama_path, out):
     for name, gt in objects.items():
         for sname, (pts, width) in strokes_for(gt).items():
             user = stroke_mask(h, w, pts, width)
-            for mode in (["tap"] if sname == "tap" else ["box+points", "points", "wide+points", "wide"]):
-                raw, score, ms = seg.mask(e, prompt(pts, width, mode))
-                sam = postprocess(raw, user)
-                row = {"image": "poster", "object": name, "stroke": sname, "prompt": mode, "iou_pred": round(score, 3),
+            for mode in (["tap"] if sname == "tap" else ["box+points", "wide+points", "adaptive"]):
+                if mode == "adaptive" or mode == "tap":
+                    sam, score, ms, chosen = detect(seg, e, pts, width, user)
+                else:
+                    raw, score, ms = seg.mask(e, prompt(pts, width, mode))
+                    sam = postprocess(raw, user)
+                    chosen = mode
+                row = {"image": "poster", "object": name, "stroke": sname, "prompt": f"{mode}:{chosen}", "iou_pred": round(score, 3),
                        "iou_sam": round(iou(sam, gt), 3), "cover_user": round(float((user & gt).sum() / gt.sum()), 3),
                        "cover_union": round(float(((user | sam) & gt).sum() / gt.sum()), 3), "decoder_ms": round(ms)}
-                if lama is not None and name in ("icon0", "text2") and mode in ("tap", "wide+points"):
+                if lama is not None and name in ("icon0", "text2") and mode in ("tap", "adaptive"):
                     diff = dilate(gt, 6)
                     variants = [("brush", dilate(user, max(3, width * 0.1))), ("ideal", removal_mask(gt, np.zeros_like(gt), h, w))]
-                    variants += [(f"auto{round(f * 1000)}", removal_mask(user, sam, h, w, f)) for f in (0.012, 0.02, 0.03, 0.045)]
+                    variants += [(f"auto{round(f * 1000)}", removal_mask(user, sam, h, w, f)) for f in (0.012, 0.03)]
                     for label, m in variants:
                         res, lms = lama_remove(lama, img, m)
                         row[f"err_{label}"] = round(float(np.abs(res.astype(np.float32) - clean)[diff].mean()), 2)
@@ -280,15 +309,14 @@ def main(models, lama_path, out):
         h, w = gt.shape
         for sname, (pts, width) in strokes_for(gt).items():
             user = stroke_mask(h, w, pts, width)
-            for mode in (["tap"] if sname == "tap" else ["box+points", "points", "wide+points"]):
-                raw, score, ms = seg.mask(e, prompt(pts, width, mode))
-                sam = postprocess(raw, user)
-                rows.append({"image": case, "object": case, "stroke": sname, "prompt": mode, "iou_pred": round(score, 3),
+            for mode in (["tap"] if sname == "tap" else ["adaptive"]):
+                sam, score, ms, chosen = detect(seg, e, pts, width, user)
+                rows.append({"image": case, "object": case, "stroke": sname, "prompt": f"{mode}:{chosen}", "iou_pred": round(score, 3),
                              "iou_sam": round(iou(sam, gt), 3), "cover_user": round(float((user & gt).sum() / gt.sum()), 3),
                              "cover_union": round(float(((user | sam) & gt).sum() / gt.sum()), 3), "decoder_ms": round(ms),
                              "encoder_ms": round(e["ms"])})
                 overlay(photo, sam | user).save(os.path.join(out, f"{case}_{sname}_{mode}.png"))
-                if lama is not None and mode in ("tap", "wide+points") and (sam | user).any():
+                if lama is not None and (sam | user).any():
                     res, _ = lama_remove(lama, photo, removal_mask(user, sam, h, w, 0.03))
                     Image.fromarray(res).save(os.path.join(out, f"{case}_{sname}_{mode}_removed.png"))
 
