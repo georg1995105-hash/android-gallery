@@ -10,6 +10,10 @@ on:
         description: 'Опубликовать ONNX в служебный выпуск из tools/models/mobilesam.release (хранилище моделей для сборок)'
         required: false
         default: 'false'
+      compare_sam2:
+        description: 'Сравнить с SAM 2.1 tiny/small (экспорт в ONNX и те же сцены)'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -53,6 +57,29 @@ jobs:
           python tools/segment/segment_eval.py models app/src/main/assets/models/lama_fp32.onnx out
           cp models/SHA256SUMS out/
           lscpu | grep -E 'Model name|^CPU\(s\)' > out/cpu.txt
+
+      - name: SAM 2.1 sources and checkpoints
+        if: inputs.compare_sam2 == 'true'
+        run: |
+          git clone -q https://github.com/facebookresearch/sam2.git sam2src
+          echo "sam2 commit $(git -C sam2src rev-parse HEAD)" | tee out/sam2_source.txt
+          pip install --quiet hydra-core iopath
+          mkdir -p ckpt
+          for k in tiny small; do
+            curl -fsSL -o ckpt/sam2.1_hiera_$k.pt https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_$k.pt
+          done
+          sha256sum ckpt/*.pt | tee -a out/sam2_source.txt
+
+      - name: Export SAM 2.1 and compare
+        if: inputs.compare_sam2 == 'true'
+        run: |
+          for k in tiny small; do python tools/segment/export_sam2.py sam2src ckpt/sam2.1_hiera_$k.pt $k models_sam2_$k; done
+          (cd models_sam2_tiny && sha256sum *.onnx) | tee -a out/sam2_source.txt
+          (cd models_sam2_small && sha256sum *.onnx) | tee -a out/sam2_source.txt
+          cd tools/segment && python compare_segmenters.py ../../out \
+            mobilesam=../../models/mobilesam_encoder.onnx,../../models/mobilesam_decoder.onnx \
+            sam2_tiny=../../models_sam2_tiny/sam2_encoder.onnx,../../models_sam2_tiny/sam2_decoder.onnx,sam2 \
+            sam2_small=../../models_sam2_small/sam2_encoder.onnx,../../models_sam2_small/sam2_decoder.onnx,sam2
 
       - name: Publish results to branch eval-segment-results
         run: |
