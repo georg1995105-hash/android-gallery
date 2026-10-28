@@ -112,6 +112,21 @@ class ObjectMaskTest {
     }
 
     @Test
+    fun widerBoxKeepsObjectButNotItsBackingPlate() {
+        val w = 100
+        val h = 100
+        val tight = ObjectMask.box(MaskStroke(listOf(NPoint(0.4f, 0.5f), NPoint(0.6f, 0.5f)), 0.04f, false), w, h)
+        // Часть круга в тесной рамке → весь круг: внутри рамки то же самое.
+        val circle = disc(w, h, 50f, 50f, 30f)
+        val part = BooleanArray(w * h) { circle[it] && it / w in 48..52 && it % w in 38..62 }
+        assertTrue(ObjectMask.continues(part, circle, w, h, tight))
+        // Буквы в рамке → плашка под ними: внутри рамки маска другая — шире не берём.
+        val letters = BooleanArray(w * h) { it / w in 48..52 && it % w in 38..62 && (it % w) % 4 == 0 }
+        val plate = BooleanArray(w * h) { it / w in 20..80 && it % w in 10..90 }
+        assertTrue(!ObjectMask.continues(letters, plate, w, h, tight))
+    }
+
+    @Test
     fun rasterizedStrokeCoversItsWidth() {
         val m = ObjectMask.rasterize(MaskStroke(listOf(NPoint(0.1f, 0.5f), NPoint(0.9f, 0.5f)), 0.1f, false), 100, 100)
         assertTrue(m[50 * 100 + 50] && m[46 * 100 + 50] && m[54 * 100 + 50])

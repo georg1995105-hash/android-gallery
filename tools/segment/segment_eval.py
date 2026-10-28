@@ -134,6 +134,16 @@ def clipped(mask, box, limit=0.1):
 MAX_WIDEN = 3
 
 
+def continues(prev, wider, box, limit=0.6):
+    """Как ObjectMask.continues: внутри прежней рамки шире выделен тот же объект, а не подложка (IoU >= limit)."""
+    h, w = prev.shape
+    x0, x1 = int(np.clip(box[0], 0, w - 1)), int(np.clip(box[2], 0, w - 1))
+    y0, y1 = int(np.clip(box[1], 0, h - 1)), int(np.clip(box[3], 0, h - 1))
+    a, b = prev[y0:y1 + 1, x0:x1 + 1], wider[y0:y1 + 1, x0:x1 + 1]
+    union = (a | b).sum()
+    return union > 0 and (a & b).sum() >= union * limit
+
+
 def detect(seg, e, pts, width, user):
     """Как в приложении: касание — точка; мазок — рамка мазка с точками, а пока объект в неё упирается — рамка шире."""
     if len(pts) == 1:
@@ -148,7 +158,7 @@ def detect(seg, e, pts, width, user):
         raw, s2, ms2 = seg.mask(e, prompt(pts, width, "box+points", level, shape))
         ms += ms2
         wider = postprocess(raw, user)
-        if not wider.any():
+        if not wider.any() or not continues(selected, wider, search_box(pts, width, level - 1, shape)):
             break
         selected, score = wider, s2
     return selected, score, ms, f"level{level}"
