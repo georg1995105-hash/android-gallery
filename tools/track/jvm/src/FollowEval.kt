@@ -157,9 +157,13 @@ fun main(args: Array<String>) {
     val out = File(args[2]).apply { mkdirs() }
     val names = File(root, "ImageSets/2017/val.txt").readLines().map { it.trim() }.filter { it.isNotEmpty() }
     val variants = linkedMapOf<String, ObjectFollow.Params?>("hold" to null)
-    for (keep in listOf(0.25f, 0.35f)) for (re in listOf(0.45f, 0.55f, 0.65f)) {
-        variants["follow keep$keep re$re"] = ObjectFollow.Params(keep = keep, reacquire = re)
-    }
+    variants["cutonly re0.45"] = ObjectFollow.Params(lostAfter = Int.MAX_VALUE, reacquire = 0.45f)
+    variants["cutonly re0.55"] = ObjectFollow.Params(lostAfter = Int.MAX_VALUE, reacquire = 0.55f)
+    variants["hyst4 re0.45"] = ObjectFollow.Params(lostAfter = 4)
+    variants["hyst8 re0.45"] = ObjectFollow.Params(lostAfter = 8)
+    variants["hyst8 re0.55"] = ObjectFollow.Params(lostAfter = 8, reacquire = 0.55f)
+    variants["hyst16 re0.45"] = ObjectFollow.Params(lostAfter = 16)
+    variants["hyst8 keep0.3 re0.45"] = ObjectFollow.Params(lostAfter = 8, keep = 0.3f)
     val cutStats = variants.keys.associateWith { Stats() }
     val plainStats = variants.keys.associateWith { Stats() }
     var prev: Seq? = null

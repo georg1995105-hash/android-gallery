@@ -7,11 +7,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Слежение за объектом для мозаики с уходом и возвращением объекта: [VitTracker] ведёт рамку, пока уверен;
- * объект «ушёл», если уверенность упала, рамка резко изменилась или сменился план (склейка) и объект на новом
- * плане не подтвердился. Пока объекта нет, раз в [Params.redetectEvery] кадров (и на каждой склейке) он ищется
- * по всему кадру: быстрый поиск похожих мест по шаблону (нормированная корреляция яркости), затем проверка
- * найденных мест тем же VitTrack. Пороги подобраны на DAVIS 2017 со склейками (tools/track).
+ * Слежение за объектом для мозаики с уходом и возвращением объекта. [VitTracker] ведёт рамку; объект «ушёл»:
+ * - на склейке (резко сменились и картинка, и распределение яркости), если на новом плане он не подтвердился
+ *   ни на прежнем месте, ни поиском по кадру;
+ * - без склейки — если уверенность ниже [Params.keep] [Params.lostAfter] кадров подряд (до того мозаика стоит:
+ *   лучше лишний кадр мозаики, чем открытый объект).
+ * Размер рамки не может скакнуть больше [Params.maxStep] за кадр и занять больше [Params.maxArea] кадра —
+ * рамка ограничивается, а не теряется. Пока объекта нет, раз в [Params.redetectEvery] кадров и на каждой склейке
+ * он ищется: на прежнем месте, затем по всему кадру (корреляция яркости с шаблоном → проверка VitTrack).
+ * Пороги подобраны на DAVIS 2017 со склейками тем же кодом (tools/track/jvm).
  */
 class ObjectFollow(private val tracker: VitTracker, private val params: Params = Params()) {
     /** Кадр: ARGB w×h и момент. */
@@ -21,14 +25,18 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     class Step(val timeMs: Long, val box: VitTracker.Box?, val score: Float)
 
     data class Params(
-        /** Уверенность VitTrack, ниже которой объект считается ушедшим. */
-        val keep: Float = 0.30f,
+        /** Уверенность VitTrack, ниже которой кадр «слабый». */
+        val keep: Float = 0.20f,
+        /** Сколько слабых кадров подряд (без склейки) — объект ушёл; Int.MAX_VALUE — только по склейкам. */
+        val lostAfter: Int = 8,
         /** Уверенность, нужная, чтобы признать объект вернувшимся (и чтобы продолжить после склейки). */
-        val reacquire: Float = 0.50f,
-        /** Склейка: средняя разница яркости уменьшенных кадров больше этой доли. */
+        val reacquire: Float = 0.45f,
+        /** Склейка: средняя разница яркости уменьшенных кадров больше этой доли… */
         val cut: Float = 0.12f,
+        /** …и разница гистограмм яркости (0..1) больше этой. */
+        val cutHist: Float = 0.25f,
         /** Наибольшее изменение стороны рамки за кадр (во сколько раз). */
-        val maxStep: Float = 1.35f,
+        val maxStep: Float = 1.25f,
         /** Наибольшая доля кадра под рамкой. */
         val maxArea: Float = 0.5f,
         /** Как часто искать ушедший объект (в кадрах слежения). */
@@ -39,8 +47,9 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
 
     private var box: VitTracker.Box = VitTracker.Box(0, 0, 1, 1)
     private var present = true
+    private var weak = 0
     private var lostFor = 0
-    private var prevThumb: FloatArray? = null
+    private var prevThumb: Gray? = null
     private val templates = ArrayList<Gray>(2)
     private var initialArea = 1f
 
@@ -49,6 +58,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         tracker.init(frame.pixels, frame.w, frame.h, start)
         box = start
         present = true
+        weak = 0
         lostFor = 0
         prevThumb = thumb(frame)
         initialArea = (start.w * start.h).toFloat()
@@ -59,31 +69,62 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     /** Следующий кадр (по порядку слежения — вперёд или назад по времени). */
     fun next(frame: Frame): Step {
         val t = thumb(frame)
-        val cut = prevThumb?.let { meanDiff(it, t) > params.cut } ?: false
+        val cut = prevThumb?.let { isCut(it, t) } ?: false
         prevThumb = t
         if (present) {
             val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, box)
-            val need = if (cut) params.reacquire else params.keep
-            if (score >= need && plausible(found, frame)) {
-                box = found
-                tracker.moveTo(found)
-                if (score >= 0.6f && templates.size < 2) templates += Gray.cut(frame, found)
-                return Step(frame.timeMs, found, score)
+            if (cut) {
+                if (score >= params.reacquire) return accept(frame, found, score)
+                present = false
+                lostFor = 0
+                return redetect(frame) ?: Step(frame.timeMs, null, score)
             }
+            if (score >= params.keep) {
+                weak = 0
+                return accept(frame, found, score)
+            }
+            weak++
+            if (weak < params.lostAfter) return Step(frame.timeMs, box, score)
             present = false
             lostFor = 0
-            return redetect(frame) ?: Step(frame.timeMs, null, score)
+            return Step(frame.timeMs, null, score)
         }
         lostFor++
         if (!cut && lostFor % params.redetectEvery != 0) return Step(frame.timeMs, null, 0f)
         return redetect(frame) ?: Step(frame.timeMs, null, 0f)
     }
 
-    /** Поиск ушедшего объекта по всему кадру; при находке слежение продолжается с неё. */
+    /** Рамка трекера, ограниченная по скачку размера и доле кадра; слежение продолжается с неё. */
+    private fun accept(frame: Frame, found: VitTracker.Box, score: Float): Step {
+        val m = params.maxStep
+        var w = found.w.toFloat().coerceIn(box.w / m, box.w * m)
+        var h = found.h.toFloat().coerceIn(box.h / m, box.h * m)
+        val limit = params.maxArea * frame.w * frame.h
+        if (w * h > limit) {
+            val k = sqrt(limit / (w * h))
+            w *= k
+            h *= k
+        }
+        val b = VitTracker.clip(VitTracker.Box((found.cx - w / 2).roundToInt(), (found.cy - h / 2).roundToInt(),
+            max(4, w.roundToInt()), max(4, h.roundToInt())), frame.w, frame.h, 4)
+        box = b
+        tracker.moveTo(b)
+        present = true
+        weak = 0
+        lostFor = 0
+        if (score >= 0.6f && templates.size < 2) templates += Gray.cut(frame, b)
+        return Step(frame.timeMs, b, score)
+    }
+
+    /** Поиск ушедшего объекта: прежнее место (три масштаба), затем похожие места по всему кадру. */
     private fun redetect(frame: Frame): Step? {
         var bestBox: VitTracker.Box? = null
         var bestScore = 0f
-        for (c in propose(frame)) {
+        val near = floatArrayOf(1f, 0.75f, 1.33f).map { s ->
+            VitTracker.clip(VitTracker.Box((box.cx - box.w * s / 2).roundToInt(), (box.cy - box.h * s / 2).roundToInt(),
+                max(4, (box.w * s).roundToInt()), max(4, (box.h * s).roundToInt())), frame.w, frame.h, 4)
+        }
+        for (c in near + propose(frame)) {
             val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, c)
             if (score > bestScore && plausibleSize(found, frame)) {
                 bestScore = score
@@ -93,20 +134,25 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         val b = bestBox ?: return null
         if (bestScore < params.reacquire) return null
         box = b
-        tracker.moveTo(b)
-        present = true
-        lostFor = 0
-        return Step(frame.timeMs, b, bestScore)
+        return accept(frame, b, bestScore)
     }
 
     private fun plausibleSize(b: VitTracker.Box, f: Frame): Boolean =
         b.w * b.h <= params.maxArea * f.w * f.h && b.w * b.h <= initialArea * 9f && b.w * b.h >= initialArea / 9f
 
-    private fun plausible(b: VitTracker.Box, f: Frame): Boolean {
-        val rw = b.w.toFloat() / max(1, box.w)
-        val rh = b.h.toFloat() / max(1, box.h)
-        val m = params.maxStep
-        return rw in 1f / m..m && rh in 1f / m..m && plausibleSize(b, f)
+    /** Склейка: резко сменились и картинка, и распределение яркости (движение камеры гистограмму почти не меняет). */
+    private fun isCut(a: Gray, b: Gray): Boolean {
+        if (a.v.size != b.v.size) return true
+        var d = 0f
+        for (i in a.v.indices) d += abs(a.v[i] - b.v[i])
+        if (d / a.v.size <= params.cut) return false
+        val ha = FloatArray(16)
+        val hb = FloatArray(16)
+        for (v in a.v) ha[min(15, (v * 16).toInt())]++
+        for (v in b.v) hb[min(15, (v * 16).toInt())]++
+        var hd = 0f
+        for (i in 0 until 16) hd += abs(ha[i] - hb[i])
+        return hd / (2f * a.v.size) > params.cutHist
     }
 
     /**
@@ -139,14 +185,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     }
 
     /** Яркость кадра 32×N для поиска склеек. */
-    private fun thumb(f: Frame): FloatArray = Gray.of(f, 32f / max(f.w, f.h)).v
-
-    private fun meanDiff(a: FloatArray, b: FloatArray): Float {
-        if (a.size != b.size) return 1f
-        var s = 0f
-        for (i in a.indices) s += abs(a[i] - b[i])
-        return s / a.size
-    }
+    private fun thumb(f: Frame): Gray = Gray.of(f, 32f / max(f.w, f.h))
 
     /** Яркость 0..1, w×h. */
     internal class Gray(val v: FloatArray, val w: Int, val h: Int) {
