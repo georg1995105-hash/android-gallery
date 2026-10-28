@@ -23,7 +23,7 @@
 | Лицензия | Apache-2.0 |
 | Файлы | `mobilesam_encoder.onnx`, `mobilesam_decoder.onnx`; SHA-256 в `mobilesam.sha256`, выпуск-хранилище в `mobilesam.release` |
 | Экспорт | `tools/segment/export_mobilesam.py` в `.github/workflows/segment-eval.yml` (там же проверка качества) |
-| Вход | кодировщик: `image` float [1,3,1024,1024] RGB 0..255 (вписано в 1024, остаток — средний цвет SAM); декодер — стандартный SamOnnxModel |
+| Вход | кодировщик: `image` float [1,3,1024,1024] RGB 0..255 (вписано в 1024, остаток — средний цвет SAM); декодер — стандартный SamOnnxModel со всеми четырьмя масками (выпуск `models-mobilesam-2`; 0 — для рамки мазка, 1–3 — варианты для касания) |
 | Движок | ONNX Runtime Android (тот же, что у LaMa), CPU |
 
 Кодировщик считается один раз на кадр, декодер — на каждый мазок или касание. Модели скачиваются только при
