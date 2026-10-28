@@ -166,7 +166,7 @@ def removal_bench(coco, anns, seg, lama, cache, variants, limit=60):
     return out
 
 
-def main(ann_path, cache, models, lama_path, out):
+def main(ann_path, cache, models, lama_path, out, removal="true"):
     os.makedirs(cache, exist_ok=True)
     os.makedirs(out, exist_ok=True)
     coco = load(ann_path)
@@ -174,8 +174,15 @@ def main(ann_path, cache, models, lama_path, out):
     seg = ev.Segmenter(os.path.join(models, "mobilesam_encoder.onnx"), os.path.join(models, "mobilesam_decoder.onnx"))
     report = {"instances": len(anns)}
     report["selection"] = selection_bench(coco, anns, seg, cache, ["best", "middle", "larger", "largest"])
+    # Другие модели выделения (SAM 2.1), если экспортированы рядом: тот же набор касаний.
+    from compare_segmenters import Sam2Segmenter
+    for kind in ("tiny", "small"):
+        d = os.path.join(os.path.dirname(models.rstrip("/")), f"models_sam2_{kind}")
+        if os.path.exists(os.path.join(d, "sam2_encoder.onnx")):
+            other = Sam2Segmenter(os.path.join(d, "sam2_encoder.onnx"), os.path.join(d, "sam2_decoder.onnx"))
+            report[f"selection_sam2_{kind}"] = selection_bench(coco, anns, other, cache, ["best", "middle", "larger"])
     print(json.dumps(report, ensure_ascii=False, indent=1), flush=True)
-    if lama_path and os.path.exists(lama_path):
+    if removal == "true" and lama_path and os.path.exists(lama_path):
         lama = ev.session(lama_path)
         report["removal"] = removal_bench(coco, anns, seg, lama, cache, {
             "lama": (0, False, False),
@@ -189,4 +196,4 @@ def main(ann_path, cache, models, lama_path, out):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:6])
+    main(*sys.argv[1:7])

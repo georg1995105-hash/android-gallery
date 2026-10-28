@@ -18,6 +18,10 @@ on:
         description: 'Проверить бесплатные облачные ластики (ObjectClear, OmniEraser на Hugging Face)'
         required: false
         default: 'false'
+      objectclear:
+        description: 'Запустить ObjectClear (CVPR 2026) на процессоре на тех же масках, что строит приложение'
+        required: false
+        default: 'false'
       coco_bench:
         description: 'Общая проверка на сотнях фото COCO (выделение касанием и удаление)'
         required: false
@@ -77,14 +81,17 @@ jobs:
           pip install --quiet gradio_client
           cd tools/segment && python cloud_erasers.py ../../models ../../app/src/main/assets/models/lama_fp32.onnx ../../out
 
-      - name: COCO benchmark (selection and removal on real photos)
-        if: inputs.coco_bench == 'true'
+      - name: ObjectClear on CPU (same masks as the app)
+        if: inputs.objectclear == 'true' && inputs.cloud_erasers == 'true'
+        continue-on-error: true
         run: |
-          pip install --quiet pycocotools
-          curl -fsSL --retry 3 -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
-          mkdir -p coco/img && unzip -q -j ann.zip annotations/instances_val2017.json -d coco
-          cd tools/segment && python coco_bench.py ../../coco/instances_val2017.json ../../coco/img ../../models \
-            ../../app/src/main/assets/models/lama_fp32.onnx ../../out
+          git clone -q https://github.com/zjx0101/ObjectClear.git oc && git -C oc checkout -q c052d91ecd8772744a5ab97527441c813ab83009
+          pip install --quiet diffusers transformers accelerate safetensors opencv-python-headless huggingface_hub
+          mkdir -p oc/test/imgs oc/test/masks
+          for f in out/in_*.png; do n=$(basename "$f" .png); n=${n#in_}; cp "$f" oc/test/imgs/$n.png; cp out/mask_$n.png oc/test/masks/$n.png; done
+          ls oc/test/imgs
+          cd oc && /usr/bin/time -v python inference_objectclear.py -i test/imgs -m test/masks -o ../out/objectclear --steps 20 2>&1 | grep -E "Processing|Maximum resident|Elapsed|Error|error" || true
+          ls ../out/objectclear || true
 
       - name: LaMa on larger input
         if: inputs.lama_hires == 'true'
@@ -112,6 +119,15 @@ jobs:
             mobilesam=../../models/mobilesam_encoder.onnx,../../models/mobilesam_decoder.onnx \
             sam2_tiny=../../models_sam2_tiny/sam2_encoder.onnx,../../models_sam2_tiny/sam2_decoder.onnx,sam2 \
             sam2_small=../../models_sam2_small/sam2_encoder.onnx,../../models_sam2_small/sam2_decoder.onnx,sam2
+
+      - name: COCO benchmark (selection and removal on real photos)
+        if: inputs.coco_bench == 'true'
+        run: |
+          pip install --quiet pycocotools
+          curl -fsSL --retry 3 -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
+          mkdir -p coco/img && unzip -q -j ann.zip annotations/instances_val2017.json -d coco
+          cd tools/segment && python coco_bench.py ../../coco/instances_val2017.json ../../coco/img ../../models \
+            ../../app/src/main/assets/models/lama_fp32.onnx ../../out ${{ inputs.compare_sam2 == 'true' && 'false' || 'true' }}
 
       - name: Publish results to branch eval-segment-results
         run: |
