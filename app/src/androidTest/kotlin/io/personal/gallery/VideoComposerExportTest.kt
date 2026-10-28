@@ -127,14 +127,15 @@ class VideoComposerExportTest {
     fun canvasBlurZeroExportsSharpBackgroundAndStrongBlurFlattensIt() = runBlocking {
         val info = VideoTools.probe(testContext, uri)
         val d = info.durationUs / 1000
-        // Размах яркости по строке у верхнего края — там только фон холста.
+        // Размах яркости по строке фона над видео: фон закрывает кадр по высоте, строка — по центру
+        // третьего ряда клеток шахматки (y = 20 px видео), а не на стыке рядов.
         suspend fun rowRange(blur: Float, name: String): Int {
             val out = File(work, "canvas_$name.mp4")
             val state = VideoEditState(startMs = 0, endMs = 600, durationMs = d, canvas = CanvasState(CanvasAspect.R9_16, blur = blur))
             VideoTools.exportWithTransformer(testContext, uri, info, state, out, false, {})
             val frame = frames(out, 200).single()
             logShot("video_canvas_$name", frame)
-            val y = frame.height / 30
+            val y = (2.5f * TestVideo.CHECKER * frame.height / TestVideo.HEIGHT).toInt()
             val row = (frame.width / 10 until frame.width * 9 / 10).map { sum(frame.getPixel(it, y)) / 3 }
             frame.recycle()
             return row.max() - row.min()
