@@ -53,8 +53,8 @@ class Segmenter:
         emb = self.enc.run(None, {"image": canvas.transpose(2, 0, 1)[None].copy()})[0]
         return {"emb": emb, "k": k, "h": h, "w": w, "ms": (time.perf_counter() - t) * 1000}
 
-    def mask(self, e, points):
-        """points: [(x, y, label)] в пикселях изображения. Возвращает bool HxW, iou, мс."""
+    def mask_all(self, e, points):
+        """Все четыре маски декодера: bool [4,H,W], оценки [4], мс. 0 — для многих точек, 1–3 — для одной."""
         coords = np.array([[[x * e["k"], y * e["k"]] for x, y, _ in points]], np.float32)
         labels = np.array([[l for _, _, l in points]], np.float32)
         t = time.perf_counter()
@@ -63,7 +63,13 @@ class Segmenter:
             "mask_input": np.zeros((1, 1, 256, 256), np.float32), "has_mask_input": np.zeros(1, np.float32),
             "orig_im_size": np.array([e["h"], e["w"]], np.float32),
         })
-        return masks[0, 0] > 0, float(iou[0, 0]), (time.perf_counter() - t) * 1000
+        return masks[0] > 0, iou[0].astype(float), (time.perf_counter() - t) * 1000
+
+    def mask(self, e, points):
+        """Одна маска, как SamOnnxModel.select_masks: одна точка — лучшая из 1–3, много точек — маска 0."""
+        masks, scores, ms = self.mask_all(e, points)
+        i = 0 if len(points) > 2 else 1 + int(np.argmax(scores[1:]))
+        return masks[i], float(scores[i]), ms
 
 
 def stroke_mask(h, w, pts, width):
@@ -187,6 +193,41 @@ def dilate(m, px):
     return ndimage.binary_dilation(m, structure=(x * x + y * y) <= px * px)
 
 
+def grow_halo(mask, img, max_px, tol=28):
+    """Как ObjectMask.growHalo: маска растёт до [max_px] пикселей только в пиксели, отличные от фона вокруг
+    (кайма, тень, сглаженный край объекта), связно с объектом. Фон — медиана кольца за пределами роста;
+    соседний объект, отделённый полосой фона, не захватывается."""
+    if not mask.any() or max_px < 1:
+        return mask
+    ring = dilate(mask, max_px + 6) & ~dilate(mask, max_px + 2)
+    if not ring.any():
+        return mask
+    bg = np.median(img[ring].astype(np.float32), axis=0)
+    differs = np.abs(img.astype(np.float32) - bg).max(axis=2) > tol
+    grown = mask.copy()
+    cross = ndimage.generate_binary_structure(2, 1)
+    for _ in range(int(max_px)):
+        nxt = grown | (ndimage.binary_dilation(grown, structure=cross) & differs)
+        if (nxt == grown).all():
+            break
+        grown = nxt
+    return grown
+
+
+def object_side(m):
+    ys, xs = np.nonzero(m)
+    return max(ys.max() - ys.min(), xs.max() - xs.min()) + 1
+
+
+def removal_halo(user, sam_mask, img, frac=0.012, halo=0.08):
+    """Маска удаления «кайма»: объект растёт по кайме до [halo] своего размера, мазок — без роста;
+    затем общий запас [frac] стороны области, как InpaintMath.dilationPx."""
+    grown = grow_halo(sam_mask, img, object_side(sam_mask) * halo) if sam_mask.any() else sam_mask
+    m = user | grown
+    side = object_side(m) * 3
+    return dilate(m, max(3, side * frac))
+
+
 def removal_mask(user, sam_mask, h, w, frac=0.012):
     """Итоговая маска удаления: мазок ∪ объект, расширенные на [frac] стороны области (≈3 стороны маски, как InpaintMath)."""
     m = user | sam_mask
@@ -298,6 +339,177 @@ def overlay(img, mask, color=(255, 59, 48)):
     return Image.fromarray(o.astype(np.uint8))
 
 
+def label_scene(with_qr):
+    """Этикетка модуля Wi-Fi, как на фото владельца: светлая наклейка на плате, строки текста, а справа QR-код
+    вплотную к строке серийного номера. Без QR — чистая этикетка для сравнения. Возвращает (изображение, маска QR)."""
+    w, h = 1200, 900
+    rng = np.random.default_rng(11)
+    base = np.empty((h, w, 3), np.float32)
+    base[:] = (40, 95, 60)
+    base += rng.normal(0, 9, (h, w, 3))
+    img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    d.rectangle((150, 150, 1050, 750), fill=(232, 233, 230), outline=(168, 170, 165), width=6)
+    for i, t in enumerate(["MAC ID:", "23S18CF5E511D67", "FRU P/N:04X6022", "EC#:640130"]):
+        d.text((300, 190 + i * 66), t, font=font(46), fill=(25, 25, 25))
+    d.text((420, 472), "8SSW10A11527L1CZ46705BN", font=font(38), fill=(25, 25, 25))
+    d.text((200, 688), "11S20200558ZZ1004675BN", font=font(38), fill=(25, 25, 25))
+    arr = np.asarray(img).copy()
+
+    def matrix(x0, y0, side, seed):
+        cells = 18
+        grid = np.random.default_rng(seed).random((cells, cells)) > 0.5
+        grid[:, 0] = True
+        grid[-1, :] = True
+        cell = side // cells
+        block = np.kron(grid, np.ones((cell, cell), bool))
+        arr[y0:y0 + block.shape[0], x0:x0 + block.shape[1]][block] = (20, 20, 20)
+        m = np.zeros((h, w), bool)
+        m[y0:y0 + block.shape[0], x0:x0 + block.shape[1]] = True
+        return m
+
+    matrix(195, 500, 162, 3)
+    qr = np.zeros((h, w), bool)
+    if with_qr:
+        qr = matrix(790, 200, 252, 5)
+    return arr, qr
+
+
+def tap_candidates(seg, e, pt, user):
+    """Варианты декодера для касания после разбора (касание, без дыр, не фон): [(маска, оценка, доля кадра)]."""
+    masks, scores, _ = seg.mask_all(e, [(pt[0], pt[1], 1), (0, 0, -1)])
+    out = []
+    for i in (1, 2, 3):
+        m = postprocess(masks[i], user)
+        out.append((m, float(scores[i]), float(m.mean())))
+    return out
+
+
+def choose(cands, policy):
+    """Выбор варианта касания: best — лучшая оценка (как сейчас); larger — самый большой из почти таких же
+    уверенных (оценка не ниже лучшей − 0,05); largest — самый большой с оценкой ≥ 0,75."""
+    ok = [c for c in cands if c[0].any()]
+    if not ok:
+        return np.zeros_like(cands[0][0]), 0.0
+    best = max(ok, key=lambda c: c[1])
+    if policy == "best":
+        pick = best
+    elif policy == "larger":
+        pick = max((c for c in ok if c[1] >= best[1] - 0.05), key=lambda c: c[2])
+    else:
+        conf = [c for c in ok if c[1] >= 0.75] or [best]
+        pick = max(conf, key=lambda c: c[2])
+    return pick[0], pick[1]
+
+
+def panel(photo, pt, cands, path):
+    """Касание и три варианта маски рядом — для глазной проверки."""
+    tiles = []
+    for m, score, frac in cands:
+        t = overlay(photo, m)
+        d = ImageDraw.Draw(t)
+        d.ellipse((pt[0] - 6, pt[1] - 6, pt[0] + 6, pt[1] + 6), outline=(0, 255, 0), width=3)
+        d.rectangle((0, 0, 230, 26), fill=(0, 0, 0))
+        d.text((4, 4), f"{score:.2f} / {frac * 100:.1f}%", fill=(255, 255, 255), font=font(18))
+        tiles.append(t)
+    w, h = tiles[0].size
+    sheet = Image.new("RGB", (w * 3, h))
+    for i, t in enumerate(tiles):
+        sheet.paste(t, (i * w, 0))
+    k = min(1.0, 1800 / sheet.width)
+    sheet.resize((int(sheet.width * k), int(sheet.height * k))).save(path)
+
+
+# Касания по фото для глазной проверки: человек, предметы, тонкие конструкции.
+PHOTO_TAPS = {
+    "astronaut": {"face": (225, 120), "suit": (110, 330), "helmet": (390, 430), "shuttle": (400, 180), "flag": (40, 200)},
+    "coffee": {"cup": (290, 150), "spoon": (365, 285), "saucer": (130, 300)},
+    "rocket": {"rocket": (322, 260), "tower": (600, 200), "mast": (190, 280)},
+    "chelsea": {"eye": (170, 115), "nose": (262, 243)},
+}
+
+
+def label_eval(seg, lama, out):
+    """Этикетка с QR вплотную к тексту: качество удаления QR и порча соседних строк при разных запасах маски."""
+    img, gt = label_scene(True)
+    clean, _ = label_scene(False)
+    Image.fromarray(img).save(os.path.join(out, "label.png"))
+    e = seg.embed(img)
+    h, w = gt.shape
+    ys, xs = np.nonzero(gt)
+    cx, cy = int(xs.mean()), int(ys.mean())
+    strokes = {
+        "tap": ([(cx, cy)], 40),
+        # Как у владельца: небрежный мазок по QR с заходом за край этикетки на плату.
+        "scribble": ([(800, 230), (1080, 260), (810, 330), (1085, 360), (800, 430), (1070, 445)], 44),
+        "thin": ([(830, 320), (990, 330)], 18),
+    }
+    rows = []
+    diff = dilate(gt, 6)
+    near = dilate(gt, 120) & ~diff
+    for sname, (pts, width) in strokes.items():
+        user = stroke_mask(h, w, pts, width)
+        sam, score, ms, chosen = detect(seg, e, pts, width, user)
+        row = {"image": "label", "object": "qr", "stroke": sname, "prompt": chosen, "iou_pred": round(score, 3),
+               "iou_sam": round(iou(sam, gt), 3), "decoder_ms": round(ms)}
+        if lama is not None:
+            variants = [("brush", dilate(user, max(3, object_side(user) * 3 * 0.012))),
+                        ("ideal", removal_mask(gt, np.zeros_like(gt), h, w))]
+            variants += [(f"auto{round(f * 1000)}", removal_mask(user, sam, h, w, f))
+                         for f in (0.012, 0.03)]
+            variants += [("halo", removal_halo(user, sam, img))]
+            for label, m in variants:
+                res, _ = lama_remove(lama, img, m)
+                err = np.abs(res.astype(np.float32) - clean)
+                row[f"err_{label}"] = round(float(err[diff].mean()), 2)
+                row[f"near_{label}"] = round(float(err[near].mean()), 2)
+                crop = (slice(140, 760), slice(380, 1110))
+                Image.fromarray(res[crop]).save(os.path.join(out, f"label_{sname}_{label}.png"))
+                if label in ("auto30", "halo", "brush"):
+                    Image.fromarray(np.asarray(overlay(img, m))[crop]).save(os.path.join(out, f"label_{sname}_{label}_mask.png"))
+        rows.append(row)
+    return rows
+
+
+def tap_eval(seg, poster_img, objects, out):
+    """Касание: три варианта декодера и правила выбора. Постер и этикетка — IoU с точной маской; фото — картинки."""
+    rows = []
+    scenes = [("poster", poster_img, objects)]
+    limg, lgt = label_scene(True)
+    scenes.append(("label", limg, {"qr": lgt}))
+    for scene, img, objs in scenes:
+        e = seg.embed(img)
+        h, w = img.shape[:2]
+        for name, gt in objs.items():
+            dist = ndimage.distance_transform_edt(gt)
+            y, x = np.unravel_index(np.argmax(dist), dist.shape)
+            user = stroke_mask(h, w, [(x, y)], 24)
+            cands = tap_candidates(seg, e, (x, y), user)
+            row = {"image": scene, "object": name, "stroke": "tap-candidates",
+                   "cands": [f"{c[1]:.2f}/{c[2] * 100:.1f}%/iou{iou(c[0], gt):.2f}" for c in cands]}
+            for policy in ("best", "larger", "largest"):
+                m, sc = choose(cands, policy)
+                row[f"iou_{policy}"] = round(iou(m, gt), 3)
+            rows.append(row)
+            if name in ("icon0", "text2", "qr"):
+                panel(img, (x, y), cands, os.path.join(out, f"tap_{scene}_{name}.png"))
+    for case, taps in PHOTO_TAPS.items():
+        photo = np.asarray(Image.open(os.path.join(IMAGES, case + ".png")).convert("RGB")).copy()
+        e = seg.embed(photo)
+        h, w = photo.shape[:2]
+        for name, pt in taps.items():
+            user = stroke_mask(h, w, [pt], 24)
+            cands = tap_candidates(seg, e, pt, user)
+            row = {"image": case, "object": name, "stroke": "tap-candidates",
+                   "cands": [f"{c[1]:.2f}/{c[2] * 100:.1f}%" for c in cands]}
+            for policy in ("best", "larger", "largest"):
+                m, sc = choose(cands, policy)
+                row[f"area_{policy}"] = round(float(m.mean()) * 100, 1)
+            rows.append(row)
+            panel(photo, pt, cands, os.path.join(out, f"tap_{case}_{name}.png"))
+    return rows
+
+
 def main(models, lama_path, out):
     os.makedirs(out, exist_ok=True)
     seg = Segmenter(os.path.join(models, "mobilesam_encoder.onnx"), os.path.join(models, "mobilesam_decoder.onnx"))
@@ -328,9 +540,14 @@ def main(models, lama_path, out):
                     diff = dilate(gt, 6)
                     variants = [("brush", dilate(user, max(3, width * 0.1))), ("ideal", removal_mask(gt, np.zeros_like(gt), h, w))]
                     variants += [(f"auto{round(f * 1000)}", removal_mask(user, sam, h, w, f)) for f in (0.012, 0.03)]
+                    variants += [("halo", removal_halo(user, sam, img))]
+                    near = dilate(gt, 120) & ~diff
                     for label, m in variants:
                         res, lms = lama_remove(lama, img, m)
-                        row[f"err_{label}"] = round(float(np.abs(res.astype(np.float32) - clean)[diff].mean()), 2)
+                        err = np.abs(res.astype(np.float32) - clean)
+                        row[f"err_{label}"] = round(float(err[diff].mean()), 2)
+                        # Порча соседнего: отличие от чистого фона рядом с объектом, но вне него.
+                        row[f"near_{label}"] = round(float(err[near].mean()), 2)
                         row["lama_ms"] = round(lms)
                         ys, xs = np.nonzero(dilate(gt, 60))
                         crop = (slice(ys.min(), ys.max()), slice(xs.min(), xs.max()))
@@ -339,6 +556,9 @@ def main(models, lama_path, out):
                             Image.fromarray(np.asarray(overlay(img, m))[crop]).save(
                                 os.path.join(out, f"poster_{name}_{sname}_{label}_mask.png"))
                 rows.append(row)
+
+    rows += label_eval(seg, lama, out)
+    rows += tap_eval(seg, img, objects, out)
 
     for f in sorted(os.listdir(IMAGES)):
         if not f.endswith("_mask.png"):

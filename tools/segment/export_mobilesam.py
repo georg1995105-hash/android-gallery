@@ -3,10 +3,12 @@
 
 - mobilesam_encoder.onnx: image [1,3,1024,1024] float RGB 0..255 (длинная сторона вписана в 1024, остаток
   залит средним цветом SAM 123.675/116.28/103.53) → image_embeddings [1,256,64,64]. Нормализация внутри модели.
-- mobilesam_decoder.onnx: стандартный декодер SAM (SamOnnxModel, одна лучшая маска):
+- mobilesam_decoder.onnx: стандартный декодер SAM (SamOnnxModel, все четыре маски):
   image_embeddings, point_coords [1,N,2] (пиксели 1024-кадра), point_labels [1,N] (1 — объект, 0 — фон,
   2/3 — углы рамки, -1 — пустая точка), mask_input [1,1,256,256], has_mask_input [1], orig_im_size [2] (h, w)
-  → masks [1,1,h,w] (логиты, > 0 — объект), iou_predictions [1,1], low_res_masks [1,1,256,256].
+  → masks [1,4,h,w] (логиты, > 0 — объект), iou_predictions [1,4], low_res_masks [1,4,256,256].
+  Маска 0 — ответ на подсказку из многих точек (рамка мазка), 1–3 — варианты для одной точки: часть объекта,
+  объект, объект целиком. Выбирает приложение (ObjectMask.choose), как SamOnnxModel.select_masks.
 
 Запускается только в GitHub Actions (segment-eval.yml): python export_mobilesam.py <клон MobileSAM> <mobile_sam.pt> <каталог>
 """
@@ -42,7 +44,7 @@ def main(repo, weights, out):
             dynamo=False,
         )
 
-    decoder = SamOnnxModel(sam, return_single_mask=True)
+    decoder = SamOnnxModel(sam, return_single_mask=False)
     dummy = {
         "image_embeddings": torch.randn(1, 256, 64, 64),
         "point_coords": torch.randint(0, 1024, (1, 5, 2), dtype=torch.float),
