@@ -112,22 +112,14 @@ object ObjectMask {
         clippedAxes(mask, w, h, box).let { it.first || it.second }
 
     /**
-     * Шире выделен тот же объект: внутри прежней рамки [box] новая маска [wider] почти совпадает с прежней
-     * [prev] (IoU не меньше 0,6). Иначе модель перешла на объект-подложку — например, плашку под надписью.
+     * Шире выделено продолжение прежнего объекта: новая маска [wider] сохраняет не меньше 80 % прежней [prev].
+     * Иначе модель перешла на другой объект рядом — тогда остаётся прежнее выделение.
      */
-    fun continues(prev: BooleanArray, wider: BooleanArray, w: Int, h: Int, box: FloatArray): Boolean {
-        val (l, t, r, b) = box
-        var inter = 0
-        var union = 0
-        for (y in t.toInt().coerceIn(0, h - 1)..b.toInt().coerceIn(0, h - 1)) {
-            for (x in l.toInt().coerceIn(0, w - 1)..r.toInt().coerceIn(0, w - 1)) {
-                val a = prev[y * w + x]
-                val c = wider[y * w + x]
-                if (a && c) inter++
-                if (a || c) union++
-            }
-        }
-        return union > 0 && inter >= union * 0.6f
+    fun continues(prev: BooleanArray, wider: BooleanArray): Boolean {
+        var kept = 0
+        var total = 0
+        for (i in prev.indices) if (prev[i]) { total++; if (wider[i]) kept++ }
+        return total > 0 && kept >= total * 0.8f
     }
 
     /** Мазок на сетке w×h (true — закрашено); [stroke] в долях изображения, ширина — доля длинной стороны. */

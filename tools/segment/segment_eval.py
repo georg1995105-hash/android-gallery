@@ -136,14 +136,10 @@ def clipped_axes(mask, box, limit=0.1):
 MAX_WIDEN = 3
 
 
-def continues(prev, wider, box, limit=0.6):
-    """Как ObjectMask.continues: внутри прежней рамки шире выделен тот же объект, а не подложка (IoU >= limit)."""
-    h, w = prev.shape
-    x0, x1 = int(np.clip(box[0], 0, w - 1)), int(np.clip(box[2], 0, w - 1))
-    y0, y1 = int(np.clip(box[1], 0, h - 1)), int(np.clip(box[3], 0, h - 1))
-    a, b = prev[y0:y1 + 1, x0:x1 + 1], wider[y0:y1 + 1, x0:x1 + 1]
-    union = (a | b).sum()
-    return union > 0 and (a & b).sum() >= union * limit
+def continues(prev, wider, limit=0.8):
+    """Как ObjectMask.continues: шире выделено продолжение прежнего объекта (сохранено >= limit его пикселей)."""
+    total = prev.sum()
+    return total > 0 and (prev & wider).sum() >= total * limit
 
 
 def detect(seg, e, pts, width, user):
@@ -165,7 +161,7 @@ def detect(seg, e, pts, width, user):
         raw, s2, ms2 = seg.mask(e, prompt(pts, width, "box+points", wider))
         ms += ms2
         found = postprocess(raw, user)
-        if not found.any() or not continues(selected, found, box):
+        if not found.any() or not continues(selected, found):
             steps += "x"
             break
         steps += ("h" if horizontal else "") + ("v" if vertical else "") + "."
