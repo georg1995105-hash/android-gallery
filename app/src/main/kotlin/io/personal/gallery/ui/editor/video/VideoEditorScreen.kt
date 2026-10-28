@@ -288,7 +288,8 @@ private class FrameSampler {
     fun sample(dw: Int, dh: Int, turns: Int, blur: Float?): Boolean {
         val tv = view ?: return false
         if (!tv.isAvailable) return false
-        val k = 320f / max(dw, dh)
+        // Фон холста — из копии не меньше BoxBlur.MAX_SIZE: слабое размытие и сила 0 остаются чёткими.
+        val k = (if (blur != null) io.personal.gallery.core.edit.BoxBlur.MAX_SIZE else 320).toFloat() / max(dw, dh)
         val rw = max(8, (dw * k).roundToInt())
         val rh = max(8, (dh * k).roundToInt())
         val b = raw?.takeIf { it.width == rw && it.height == rh } ?: Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888).also {

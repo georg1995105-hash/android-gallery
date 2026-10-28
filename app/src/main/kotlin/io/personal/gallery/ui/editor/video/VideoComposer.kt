@@ -39,8 +39,8 @@ data class ComposerSpec(
 /**
  * Обработка кадра видео при экспорте (OpenGL ES 2), повторяющая предпросмотр:
  * 1) мозаика — настоящая пикселизация по сетке блоков, привязанной к кадру, с мягким краем маски;
- * 2) холст — кадр выбранного формата, размытая копия текущего кадра ([BoxBlur]: усреднение до 64–320 px
- *    по силе размытия, три прохода блочного размытия) и само видео в заданном положении;
+ * 2) холст — кадр выбранного формата, фон из текущего кадра ([BoxBlur.params]: усреднение до 64–480 px и
+ *    до трёх проходов блочного размытия по силе; сила 0 — сам кадр без размытия) и само видео в заданном положении;
  * 3) надписи — растр [TextRenderer] в своём интервале времени.
  */
 class ComposerEffect(private val spec: ComposerSpec) : GlEffect {
@@ -58,6 +58,7 @@ private class ComposerProgram(private val spec: ComposerSpec, useHdr: Boolean) :
     private var quadProgram = 0
     private var downProgram = 0
     private var blurProgram = 0
+    private var blurParams = BoxBlur.params(1f)
     private var mosaicProgram = 0
 
     private var mosaicTex = 0
@@ -81,6 +82,7 @@ private class ComposerProgram(private val spec: ComposerSpec, useHdr: Boolean) :
         outW = fw
         outH = fh
         val (sw, sh) = BoxBlur.smallSize(inputWidth, inputHeight, spec.canvas.blur)
+        blurParams = BoxBlur.params(spec.canvas.blur)
         smallW = sw
         smallH = sh
         try {
@@ -147,14 +149,15 @@ private class ComposerProgram(private val spec: ComposerSpec, useHdr: Boolean) :
 
             val placement = CanvasMath.placement(inW.toFloat(), inH.toFloat(), outW.toFloat(), outH.toFloat(), spec.canvas)
             val needBlur = !spec.canvas.isIdentity && !placement.covers(outW.toFloat(), outH.toFloat())
-            if (needBlur) {
-                // Усреднение до маленького кадра, затем 3 прохода размытия по каждой оси.
+            val sharp = BoxBlur.isSharp(spec.canvas.blur)
+            if (needBlur && !sharp) {
+                // Усреднение до маленького кадра, затем проходы размытия по каждой оси (BoxBlur.params).
                 bind(smallFbo[0], smallW, smallH)
                 GLES20.glUseProgram(downProgram)
                 uniform2(downProgram, "uCell", 1f / smallW, 1f / smallH)
                 bindTexture(downProgram, "uTex", source, 0)
                 drawRect(downProgram, 0f, 0f, smallW.toFloat(), smallH.toFloat(), smallW, smallH, 0f, 1f, 1f, 0f)
-                repeat(BoxBlur.PASSES) {
+                repeat(blurParams.passes) {
                     blurPass(smallTex[0], smallFbo[1], 1f / smallW, 0f)
                     blurPass(smallTex[1], smallFbo[0], 0f, 1f / smallH)
                 }
@@ -164,16 +167,20 @@ private class ComposerProgram(private val spec: ComposerSpec, useHdr: Boolean) :
             if (needBlur) {
                 // Фон закрывает кадр без полей (обрезка по центру), как BlurBackground.drawCover.
                 val frameRatio = outW.toFloat() / outH
-                val ratio = smallW.toFloat() / smallH
+                val bw = if (sharp) inW.toFloat() else smallW.toFloat()
+                val bh = if (sharp) inH.toFloat() else smallH.toFloat()
+                val ratio = bw / bh
                 var u0 = 0f; var u1 = 1f; var vTop = 0f; var vBottom = 1f
                 if (ratio > frameRatio) {
-                    val w = smallH * frameRatio / smallW
+                    val w = bh * frameRatio / bw
                     u0 = (1 - w) / 2; u1 = (1 + w) / 2
                 } else {
-                    val h = smallW / frameRatio / smallH
+                    val h = bw / frameRatio / bh
                     vTop = (1 - h) / 2; vBottom = (1 + h) / 2
                 }
-                drawQuad(quadProgram, smallTex[0], 0f, 0f, outW.toFloat(), outH.toFloat(), outW, outH, u0, 1 - vTop, u1, 1 - vBottom)
+                // Сила 0 — сам кадр без размытия, в полном разрешении.
+                val bg = if (sharp) source else smallTex[0]
+                drawQuad(quadProgram, bg, 0f, 0f, outW.toFloat(), outH.toFloat(), outW, outH, u0, 1 - vTop, u1, 1 - vBottom)
             }
             drawQuad(quadProgram, source, placement.left, placement.top, placement.right, placement.bottom, outW, outH, 0f, 1f, 1f, 0f)
 
@@ -215,6 +222,7 @@ private class ComposerProgram(private val spec: ComposerSpec, useHdr: Boolean) :
         bind(dstFbo, smallW, smallH)
         GLES20.glUseProgram(blurProgram)
         uniform2(blurProgram, "uStep", dx, dy)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(blurProgram, "uRadius"), blurParams.radius.toFloat())
         bindTexture(blurProgram, "uTex", src, 0)
         drawRect(blurProgram, 0f, 0f, smallW.toFloat(), smallH.toFloat(), smallW, smallH, 0f, 1f, 1f, 0f)
     }
@@ -429,18 +437,19 @@ private class ComposerProgram(private val spec: ComposerSpec, useHdr: Boolean) :
             }
         """
 
-        /** Блочное размытие радиусом 3 (как BoxBlur.RADIUS) по одной оси; края — повтор крайнего пикселя. */
+        /** Блочное размытие радиусом uRadius ≤ 3 (BoxBlur.params) по одной оси; края — повтор крайнего пикселя. */
         private const val FRAG_BLUR = """
             precision highp float;
             uniform sampler2D uTex;
             uniform vec2 uStep;
+            uniform float uRadius;
             varying vec2 vUv;
             void main() {
                 vec4 sum = vec4(0.0);
                 for (int i = -3; i <= 3; i++) {
-                    sum += texture2D(uTex, vUv + uStep * float(i));
+                    if (abs(float(i)) <= uRadius) sum += texture2D(uTex, vUv + uStep * float(i));
                 }
-                gl_FragColor = vec4((sum / 7.0).rgb, 1.0);
+                gl_FragColor = vec4((sum / (2.0 * uRadius + 1.0)).rgb, 1.0);
             }
         """
 

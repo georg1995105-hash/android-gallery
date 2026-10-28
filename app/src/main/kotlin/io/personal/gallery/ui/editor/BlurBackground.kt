@@ -39,9 +39,10 @@ object BlurBackground {
 
     /** Из пикселей ARGB (например, кадра видео, считанного с экрана). */
     fun fromPixels(px: IntArray, w: Int, h: Int, strength: Float, out: IntArray? = null): IntArray {
+        val params = BoxBlur.params(strength)
         val (sw, sh) = BoxBlur.smallSize(w, h, strength)
         val small = BoxBlur.downsample(px, w, h, sw, sh)
-        BoxBlur.blur(small, sw, sh)
+        BoxBlur.blur(small, sw, sh, params.radius, params.passes)
         if (out != null && out.size == small.size) {
             small.copyInto(out)
             return out

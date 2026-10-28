@@ -108,6 +108,7 @@ import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.AspectPreset
 import io.personal.gallery.core.edit.CanvasAspect
 import io.personal.gallery.core.edit.CanvasMath
+import io.personal.gallery.core.edit.BoxBlur
 import io.personal.gallery.core.edit.CanvasState
 import io.personal.gallery.core.edit.CropMath
 import io.personal.gallery.core.edit.CropState
@@ -829,8 +830,11 @@ private fun CompositionView(
     val frame = Rect(Offset((boxW - fw * fit) / 2, (boxH - fh * fit) / 2), Size(fw * fit, fh * fit))
     val placement = CanvasMath.placement(imgW, imgH, fw, fh, canvasState)
     val image = remember(shown.bitmap) { shown.bitmap.asImageBitmap() }
-    // Фон из уже уменьшенной основы: пересчёт за доли миллисекунды, ползунок «Размытие» отзывается сразу.
-    val blurBitmap = remember(shown.blurBase, canvasState.blur) { BlurBackground.fromBase(shown.blurBase, canvasState.blur) }
+    // Фон из уже уменьшенной основы — пересчёт без отрисовки кадра, ползунок «Размытие» отзывается сразу.
+    // Сила 0 — сам кадр без размытия, как в экспорте (PhotoRenderer.canvasBlur).
+    val blurBitmap = remember(shown, canvasState.blur) {
+        if (BoxBlur.isSharp(canvasState.blur)) shown.bitmap else BlurBackground.fromBase(shown.blurBase, canvasState.blur)
+    }
     val blur = remember(blurBitmap) { blurBitmap.asImageBitmap() }
     val currentCanvas by rememberUpdatedState(canvasState)
     val currentFrame by rememberUpdatedState(frame)

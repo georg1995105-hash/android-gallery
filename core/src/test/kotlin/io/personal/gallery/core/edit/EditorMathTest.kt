@@ -160,12 +160,35 @@ class EditorMathTest {
         val small = BoxBlur.downsample(IntArray(4 * 4) { if (it % 2 == 0) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }, 4, 4, 2, 2)
         assertTrue(small.all { (it and 255) in 126..128 })
         assertEquals(64 to 36, BoxBlur.smallSize(3840, 2160))
-        assertEquals(320 to 180, BoxBlur.smallSize(3840, 2160, 0f))
-        // Сила размытия: чем больше, тем меньше копия; середина — между крайними значениями.
-        val sizes = listOf(0f, 0.25f, 0.5f, 0.75f, 1f).map { BoxBlur.size(it) }
-        assertTrue(sizes.zipWithNext().all { (a, b) -> b < a })
-        assertEquals(BoxBlur.MAX_SIZE, BoxBlur.size(-1f))
-        assertEquals(BoxBlur.SIZE, BoxBlur.size(2f))
+        assertEquals(480 to 270, BoxBlur.smallSize(3840, 2160, 0f))
         assertEquals(CanvasState.DEFAULT_BLUR, CanvasState().blur, 0f)
+    }
+
+    @Test
+    fun blurStrengthGoesFromSharpToStrongSmoothly() {
+        // Сила 0 — без размытия; сила 1 — прежний фон (64 px, радиус 3, три прохода).
+        assertTrue(BoxBlur.isSharp(0f))
+        assertEquals(0, BoxBlur.params(0f).passes)
+        assertEquals(BoxBlur.Params(BoxBlur.SIZE, BoxBlur.RADIUS, BoxBlur.PASSES), BoxBlur.params(1f))
+        assertEquals(BoxBlur.params(1f), BoxBlur.params(5f))
+        // Радиус размытия в долях кадра растёт с силой без провалов и без скачков больше ~1.5 раза на 5 % хода.
+        val steps = (1..100).map { it / 100f }
+        val sigma = steps.map { s -> BoxBlur.params(s).let { BoxBlur.sigma(it.radius, it.passes) / it.size } }
+        assertTrue(sigma.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(sigma.windowed(6).all { it.last() / it.first() < 1.6f })
+        assertEquals(BoxBlur.MIN_SIGMA, sigma.first(), BoxBlur.MIN_SIGMA * 0.5f)
+        assertEquals(BoxBlur.MAX_SIGMA, sigma.last(), 1e-4f)
+        // Полосы: при слабой силе остаются, при сильной — исчезают.
+        fun contrastAfter(strength: Float): Int {
+            val w = 480
+            val h = 8
+            val px = IntArray(w * h) { i -> if (i % w / 10 % 2 == 0) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+            val p = BoxBlur.params(strength)
+            BoxBlur.blur(px, w, h, p.radius, p.passes)
+            val row = (0 until w).map { px[4 * w + it] and 255 }
+            return row.max() - row.min()
+        }
+        assertEquals(255, contrastAfter(0f))
+        assertTrue(contrastAfter(0.05f) > 200)
     }
 }

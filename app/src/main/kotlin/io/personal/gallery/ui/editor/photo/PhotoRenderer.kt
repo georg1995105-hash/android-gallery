@@ -19,6 +19,7 @@ import java.nio.ByteBuffer
 import io.personal.gallery.core.edit.Affine
 import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.CanvasMath
+import io.personal.gallery.core.edit.BoxBlur
 import io.personal.gallery.core.edit.CanvasState
 import io.personal.gallery.core.edit.TextItem
 import io.personal.gallery.ui.editor.BlurBackground
@@ -498,9 +499,13 @@ object PhotoRenderer {
         return out
     }
 
-    /** Размытый фон холста для состояния [state]: из того же уменьшенного кадра, что и предпросмотр. */
+    /**
+     * Фон холста для состояния [state]: из того же уменьшенного кадра, что и предпросмотр. Сила размытия 0 —
+     * сам этот кадр без размытия.
+     */
     fun canvasBlur(source: EditorSource, state: PhotoEditState, patches: Map<String, Bitmap>): Bitmap {
         val preview = renderPreview(source, PhotoEditState(crop = state.crop, annotations = state.annotations), patches = patches)
+        if (BoxBlur.isSharp(state.canvas.blur)) return preview
         return try { BlurBackground.fromBitmap(preview, state.canvas.blur) } finally { preview.recycle() }
     }
 

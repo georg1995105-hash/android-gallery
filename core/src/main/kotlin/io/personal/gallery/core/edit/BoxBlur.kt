@@ -1,26 +1,55 @@
 package io.personal.gallery.core.edit
 
+import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Размытый фон холста. Один алгоритм для фото и видео, для предпросмотра и экспорта:
- * усреднение до [size] пикселей по длинной стороне → [PASSES] прохода блочного размытия радиусом [RADIUS]
- * (≈ гауссово) → сглаженное увеличение на весь кадр. Шейдер экспорта видео повторяет эти шаги.
- * Сила размытия задаётся размером уменьшенной копии: чем она меньше, тем сильнее размыт фон.
+ * усреднение до [Params.size] пикселей по длинной стороне → [Params.passes] проходов блочного размытия
+ * радиусом [Params.radius] (≈ гауссово) → сглаженное увеличение на весь кадр. Шейдер экспорта видео повторяет эти шаги.
+ *
+ * Сила 0..1 — радиус размытия в долях длинной стороны, от [MIN_SIGMA] до [MAX_SIGMA] по экспоненте (шаги ползунка
+ * равномерны на глаз); сила 0 — фон без размытия (см. [isSharp]). Слабое размытие — на копии [MAX_SIZE] с малым
+ * радиусом, сильное — на всё меньшей копии с радиусом [RADIUS].
  */
 object BoxBlur {
-    /** Длинная сторона при наибольшей силе размытия (1). */
+    /** Длинная сторона копии при наибольшей силе (прежний фон 0.7.0). */
     const val SIZE = 64
-    /** Длинная сторона при наименьшей силе размытия (0). */
-    const val MAX_SIZE = 320
+    /** Длинная сторона копии при слабом размытии. */
+    const val MAX_SIZE = 480
     const val RADIUS = 3
     const val PASSES = 3
+    /** Радиус размытия (σ) в долях длинной стороны: сила чуть больше 0 и сила 1. */
+    const val MIN_SIGMA = 0.002f
+    val MAX_SIGMA: Float = sigma(RADIUS, PASSES) / SIZE
 
-    /** Длинная сторона уменьшенной копии для силы [strength] 0..1; шаги ползунка равномерны на глаз. */
-    fun size(strength: Float): Int =
-        (MAX_SIZE / (MAX_SIZE.toFloat() / SIZE).pow(strength.coerceIn(0f, 1f))).roundToInt()
+    /** Копия [size] по длинной стороне, [passes] проходов радиусом [radius]; passes = 0 — без размытия. */
+    data class Params(val size: Int, val radius: Int, val passes: Int)
+
+    /** Сила 0: фон — само изображение без размытия. */
+    fun isSharp(strength: Float): Boolean = strength <= 0f
+
+    /** σ блочного размытия радиусом [radius] за [passes] проходов, пиксели копии. */
+    fun sigma(radius: Int, passes: Int): Float = sqrt(passes * radius * (radius + 1) / 3f)
+
+    private val combos = (1..RADIUS).flatMap { r -> (1..PASSES).map { p -> r to p } }
+
+    fun params(strength: Float): Params {
+        val s = strength.coerceIn(0f, 1f)
+        if (isSharp(s)) return Params(MAX_SIZE, 0, 0)
+        val target = MIN_SIGMA * (MAX_SIGMA / MIN_SIGMA).pow(s)
+        val size = (sigma(RADIUS, PASSES) / target).roundToInt()
+        if (size <= MAX_SIZE) return Params(max(SIZE, size), RADIUS, PASSES)
+        val (r, p) = combos.minBy { (r, p) -> abs(ln(sigma(r, p) / (target * MAX_SIZE))) }
+        return Params(MAX_SIZE, r, p)
+    }
+
+    /** Длинная сторона копии для силы [strength]. */
+    fun size(strength: Float): Int = params(strength).size
 
     /** Размер уменьшенной копии для изображения w×h при силе [strength]. */
     fun smallSize(w: Int, h: Int, strength: Float = 1f): Pair<Int, Int> {
