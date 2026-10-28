@@ -215,15 +215,47 @@ def grow_halo(mask, img, max_px, tol=28):
     return grown
 
 
+def grow_shadow(mask, img, max_px, darker=0.88, deepest=0.3, hue=0.06):
+    """Как ObjectMask.growShadow: маска растёт до [max_px] шагов в примыкающую тень — пиксели темнее фона вокруг
+    (яркость ниже [darker] от фона, но не чернее [deepest]) того же оттенка (доли каналов отличаются не больше
+    [hue]). Фон — медиана кольца за пределом роста. Тень больше полутора площадей объекта не берётся."""
+    if not mask.any() or max_px < 1:
+        return mask
+    ring = dilate(mask, max_px + 8) & ~dilate(mask, max_px + 3)
+    if not ring.any():
+        return mask
+    f = img.astype(np.float32)
+    bg = np.median(f[ring], axis=0)
+    lb = bg.sum()
+    if lb < 30:
+        return mask
+    lum = f.sum(-1)
+    share = f / np.maximum(lum, 1)[..., None]
+    bshare = bg / lb
+    shadow = (lum < darker * lb) & (lum > deepest * lb) & (np.abs(share - bshare).max(-1) < hue)
+    grown = mask.copy()
+    cross = ndimage.generate_binary_structure(2, 1)
+    for _ in range(int(max_px)):
+        nxt = grown | (ndimage.binary_dilation(grown, structure=cross) & shadow)
+        if (nxt == grown).all():
+            break
+        grown = nxt
+    if (grown & ~mask).sum() > 1.5 * mask.sum():
+        return mask
+    return grown
+
+
 def object_side(m):
     ys, xs = np.nonzero(m)
     return max(ys.max() - ys.min(), xs.max() - xs.min()) + 1
 
 
-def removal_halo(user, sam_mask, img, frac=0.012, halo=0.08):
-    """Маска удаления «кайма»: объект растёт по кайме до [halo] своего размера, мазок — без роста;
-    затем общий запас [frac] стороны области, как InpaintMath.dilationPx."""
+def removal_halo(user, sam_mask, img, frac=0.012, halo=0.08, shadow=0.0):
+    """Маска удаления «кайма»: объект растёт по кайме до [halo] своего размера (и в тень до [shadow]), мазок —
+    без роста; затем общий запас [frac] стороны области, как InpaintMath.dilationPx."""
     grown = grow_halo(sam_mask, img, object_side(sam_mask) * halo) if sam_mask.any() else sam_mask
+    if shadow and grown.any():
+        grown = grow_shadow(grown, img, object_side(sam_mask) * shadow)
     m = user | grown
     side = object_side(m) * 3
     return dilate(m, max(3, side * frac))
@@ -275,7 +307,32 @@ def declutter(crop, hole, zone=48, tol=40, flat=14):
     return out.astype(np.uint8)
 
 
-def lama_remove(lama, img, mask, context=1.0, clean_zone=0):
+def noise_level(img, where):
+    """Уровень мелкого шума (зерна) в [where]: устойчивое СКО разности с размытием σ=1 по каналам."""
+    f = img.astype(np.float32)
+    hp = f - ndimage.gaussian_filter(f, (1, 1, 0))
+    v = hp[where]
+    if len(v) < 50:
+        return np.zeros(3, np.float32)
+    return 1.4826 * np.median(np.abs(v - np.median(v, axis=0)), axis=0)
+
+
+def add_grain(res, img, hole, seed=1):
+    """Как PhotoRenderer (зерно): в заливку добавляется шум до уровня зерна фото вокруг дыры — заплатка не
+    выглядит гладким пятном. Шум яркостный (общий для каналов) с поправкой по каналам."""
+    ring = dilate(hole, 12) & ~dilate(hole, 3)
+    target = noise_level(img, ring)
+    have = noise_level(res, hole & ~dilate(~hole, 3))
+    add = np.sqrt(np.maximum(target ** 2 - have ** 2, 0))
+    if add.max() < 0.5:
+        return res
+    n = np.random.default_rng(seed).normal(0, 1, hole.shape).astype(np.float32)
+    out = res.astype(np.float32).copy()
+    out[hole] += n[hole][:, None] * add[None, :]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def lama_remove(lama, img, mask, context=1.0, clean_zone=0, grain=False):
     h, w = mask.shape
     ys, xs = np.nonzero(mask)
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
@@ -304,7 +361,10 @@ def lama_remove(lama, img, mask, context=1.0, clean_zone=0):
                    np.float32)[..., None] / 255 * cm[..., None]
     res = img.astype(np.float32).copy()
     res[top:top + ch, left:left + cw] = crop * (1 - a) + patch * a
-    return np.clip(res, 0, 255).astype(np.uint8), ms
+    res = np.clip(res, 0, 255).astype(np.uint8)
+    if grain:
+        res = add_grain(res, img, mask)
+    return res, ms
 
 
 # ---------- синтетический постер ----------
@@ -543,6 +603,33 @@ def wire_scene(with_bird):
     return np.asarray(img).copy(), bird, wire
 
 
+def shadow_scene(with_object):
+    """Предмет с мягкой тенью на светлом полу и тёмное пятно рядом (не тень — не трогать).
+    (изображение, маска предмета, маска тени, маска пятна)."""
+    w, h = 900, 700
+    rng = np.random.default_rng(9)
+    y = np.linspace(0, 1, h)[:, None, None]
+    floor = np.array([214, 206, 196]) * (1 - y) + np.array([190, 182, 170]) * y + rng.normal(0, 2.5, (h, w, 3))
+    img = np.clip(floor, 0, 255).astype(np.float32)
+    # Тёмное пятно (коврик) правее: того же оттенка, что тень, отдельно от предмета.
+    spot = np.zeros((h, w), bool)
+    spot[300:420, 690:780] = True
+    img[spot] *= 0.62
+    obj = np.zeros((h, w), bool)
+    shadow = np.zeros((h, w), bool)
+    if with_object:
+        sm = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(sm).ellipse((360, 430, 640, 520), fill=255)
+        soft = np.asarray(sm.filter(ImageFilter.GaussianBlur(9)), np.float32) / 255
+        shadow = soft > 0.08
+        img *= (1 - 0.4 * soft)[..., None]
+        om = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(om).rounded_rectangle((380, 230, 560, 470), 18, fill=255)
+        obj = np.asarray(om) > 127
+        img[obj] = (40, 70, 150)
+    return np.clip(img, 0, 255).astype(np.uint8), obj, shadow & ~obj, spot
+
+
 def removal_eval(lama, out):
     """Удаление: LaMa как есть и с очисткой окрестности (declutter) — этикетка, постер, провод в небе."""
     rows = []
@@ -559,15 +646,27 @@ def removal_eval(lama, out):
     wimg, bird, wire = wire_scene(True)
     wclean, _, _ = wire_scene(False)
     cases.append(("wire", wimg, wclean, bird))
+    simg, sobj, sshadow, sspot = shadow_scene(True)
+    sclean, _, _, _ = shadow_scene(False)
+    cases.append(("shadow", simg, sclean, sobj))
     for name, img, clean, gt in cases:
         h, w = gt.shape
-        halo = removal_halo(np.zeros_like(gt), gt, img)
         diff = dilate(gt, 6)
         near = dilate(gt, 120) & ~diff
+        if name == "shadow":
+            diff = dilate(gt | sshadow, 6)
+            near = dilate(gt, 160) & ~diff
         row = {"image": name, "object": "removal", "stroke": "ideal-halo"}
-        for label, zone in (("lama", 0), ("clean", 48)):
-            res, _ = lama_remove(lama, img, halo, clean_zone=zone)
+        variants = [("lama", 0, 0.0, False), ("clean", 48, 0.0, False), ("shadow", 48, 0.5, False), ("grain", 48, 0.5, True)]
+        for label, zone, sh, gr in variants:
+            m = removal_halo(np.zeros_like(gt), gt, img, shadow=sh)
+            if name == "shadow":
+                row[f"shadow_cover_{label}"] = round(float((m & sshadow).sum() / max(1, sshadow.sum())), 3)
+                row[f"spot_taken_{label}"] = round(float((m & sspot).sum() / sspot.sum()), 3)
+            res, _ = lama_remove(lama, img, m, clean_zone=zone, grain=gr)
             err = np.abs(res.astype(np.float32) - clean)
+            row[f"noise_{label}"] = round(float(noise_level(res, gt & ~dilate(~gt, 3)).mean()), 2)
+            row["noise_truth"] = round(float(noise_level(clean, gt & ~dilate(~gt, 3)).mean()), 2)
             row[f"err_{label}"] = round(float(err[diff].mean()), 2)
             row[f"near_{label}"] = round(float(err[near].mean()), 2)
             if name == "wire":

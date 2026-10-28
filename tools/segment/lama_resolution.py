@@ -15,6 +15,8 @@ import time
 
 import numpy as np
 import onnx
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image
 from scipy import ndimage
 
@@ -82,7 +84,7 @@ def main(lama, out):
     report = {"sizes": {}, "cases": []}
     try:
         sess = session(dyn)
-        for side in (512, 768, 1024):
+        for side in (512,):
             z = np.zeros((side, side, 3), np.uint8)
             hole = np.zeros((side, side), bool)
             hole[side // 3:side // 2, side // 3:side // 2] = True
@@ -111,7 +113,13 @@ def main(lama, out):
         crop = photo[top:top + side, left:left + side]
         ch = hole[top:top + crop.shape[0], left:left + crop.shape[1]]
         row = {"case": name, "region_px": int(max(crop.shape[:2])), "detail_truth": round(detail(crop, ch), 2)}
-        for s in (512, 768, 1024):
+        import segment_eval as ev
+        res, _ = run(sess, crop, ch, 512)
+        g = ev.add_grain(res.astype(np.uint8), crop, ch)
+        row["err_512_grain"] = round(float(np.abs(g.astype(np.float32) - crop.astype(np.float32))[ch].mean()), 2)
+        row["detail_512_grain"] = round(detail(g, ch), 2)
+        Image.fromarray(g).save(os.path.join(out, f"hires_{name}_512_grain.png"))
+        for s in (512,):
             res, ms = run(sess, crop, ch, s)
             row[f"err_{s}"] = round(float(np.abs(res - crop.astype(np.float32))[ch].mean()), 2)
             row[f"detail_{s}"] = round(detail(res, ch), 2)
