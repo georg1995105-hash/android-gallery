@@ -37,6 +37,9 @@ class VitTracker(private val model: (template: FloatArray, search: FloatArray) -
     var score = 0f
         private set
 
+    /** Ещё один трекер с той же моделью (свой шаблон и рамка). */
+    fun fork() = VitTracker(model)
+
     fun init(pixels: IntArray, w: Int, h: Int, box: Box) {
         template = blob(pixels, w, h, crop(box, 2), TEMPLATE)
         rect = box

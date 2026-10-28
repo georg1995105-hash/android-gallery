@@ -190,9 +190,10 @@ fun main(args: Array<String>) {
     val variants = linkedMapOf<String, ObjectFollow.Params?>("hold" to null)
     variants["hyst8 re0.45"] = ObjectFollow.Params(lostAfter = 8)
     for ((re, acc, col) in listOf(Triple(0.35f, 0.40f, 0.80f), Triple(0.35f, 0.45f, 0.80f), Triple(0.40f, 0.45f, 0.85f),
-        Triple(0.35f, 0.40f, 0.85f), Triple(0.30f, 0.40f, 0.85f))) {
+        Triple(0.35f, 0.40f, 0.85f), Triple(0.30f, 0.40f, 0.85f), Triple(0.35f, 0.50f, 0.85f), Triple(0.40f, 0.50f, 0.85f))) {
         variants["v3 re$re acc$acc col$col"] = ObjectFollow.Params(reacquire = re, acceptScore = acc, acceptColor = col, minColor = 0.6f)
     }
+    variants["v3 re0.35 acc0.45 col0.85 val16"] = ObjectFollow.Params(reacquire = 0.35f, acceptScore = 0.45f, acceptColor = 0.85f, minColor = 0.6f, validateFrames = 16)
     val cutStats = variants.keys.associateWith { Stats() }
     val plainStats = variants.keys.associateWith { Stats() }
     var prev: Seq? = null

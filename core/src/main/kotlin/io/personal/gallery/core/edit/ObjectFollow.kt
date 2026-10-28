@@ -74,6 +74,14 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     private val provColors = ArrayList<Float>()
     private val rejected = ArrayList<VitTracker.Box>()
 
+    /**
+     * Свежий вид объекта: второй шаблон VitTrack и цвет из недавнего уверенного кадра (не чаще раза в
+     * [RECENT_EVERY] кадров). Вернувшийся объект обычно похож на себя перед уходом больше, чем на первый кадр.
+     */
+    private val recent = tracker.fork()
+    private var recentColor = FloatArray(0)
+    private var sinceRecent = 0
+
     /** Для проверки: лучшая уверенность последнего поиска ушедшего объекта (−1 — поиска на этом кадре не было). */
     var lastSearchScore = -1f
         private set
@@ -101,6 +109,9 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         steps.clear()
         provStart = -1
         rejected.clear()
+        recent.init(frame.pixels, frame.w, frame.h, start)
+        recentColor = colorRef
+        sinceRecent = 0
     }
 
     /**
@@ -123,7 +134,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         steps += step
         if (provStart >= 0) {
             provScores += step.score
-            if (step.box != null && (steps.size - provStart) % 2 == 1) provColors += similarity(colorRef, colorHist(frame, step.box))
+            if (step.box != null && (steps.size - provStart) % 2 == 1) provColors += colorOf(frame, step.box)
             if (step.box == null || steps.size - provStart >= params.validateFrames) decide()
         }
         return steps.last()
@@ -156,12 +167,32 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         provColors.clear()
     }
 
+    /** Поиск вокруг [around] обоими шаблонами (исходным и свежим): лучшая рамка и уверенность. */
+    private fun probe(frame: Frame, around: VitTracker.Box, both: Boolean): Pair<VitTracker.Box, Float> {
+        val a = tracker.probe(frame.pixels, frame.w, frame.h, around)
+        if (!both) return a
+        val b = recent.probe(frame.pixels, frame.w, frame.h, around)
+        return if (b.second > a.second) b else a
+    }
+
+    /** Сходство цвета рамки [b] с исходным или свежим видом объекта. */
+    private fun colorOf(frame: Frame, b: VitTracker.Box): Float {
+        val h = colorHist(frame, b)
+        return max(similarity(colorRef, h), similarity(recentColor, h))
+    }
+
     private fun step(frame: Frame, cut: Boolean): Step {
+        sinceRecent++
         if (present) {
-            val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, box)
+            val first = tracker.probe(frame.pixels, frame.w, frame.h, box)
+            // Свежий шаблон — когда исходный не уверен (объект повернулся, изменился) и после склейки.
+            val (found, score) = if (first.second >= params.reacquire && !cut) first else {
+                val second = recent.probe(frame.pixels, frame.w, frame.h, box)
+                if (second.second > first.second) second else first
+            }
             if (cut) {
                 // После склейки объект должен подтвердиться и уверенностью, и цветом — иначе это другой план.
-                if (score >= params.reacquire && similarity(colorRef, colorHist(frame, found)) >= params.minColor) {
+                if (score >= params.reacquire && colorOf(frame, found) >= params.minColor) {
                     startProvisional(found)
                     return accept(frame, found, score)
                 }
@@ -203,6 +234,11 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         weak = 0
         lostFor = 0
         if (score >= 0.6f && templates.size < 2) templates += Gray.cut(frame, b)
+        if (score >= 0.5f && provStart < 0 && sinceRecent >= RECENT_EVERY) {
+            recent.init(frame.pixels, frame.w, frame.h, b)
+            recentColor = colorHist(frame, b)
+            sinceRecent = 0
+        }
         return Step(frame.timeMs, b, score)
     }
 
@@ -216,10 +252,10 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         }
         var bestColor = 0f
         for (c in near + propose(frame)) {
-            val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, c)
+            val (found, score) = probe(frame, c, both = true)
             if (score < params.reacquire * 0.5f || !plausibleSize(found, frame)) continue
             if (rejected.any { iou(it, found) > 0.3f }) continue
-            val color = similarity(colorRef, colorHist(frame, found))
+            val color = colorOf(frame, found)
             if (score >= params.reacquire && color < params.minColor) continue
             if (score > bestScore) {
                 bestScore = score
@@ -316,6 +352,10 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         var s = 0f
         for (i in a.indices) s += sqrt(a[i] * b[i])
         return s
+    }
+
+    private companion object {
+        const val RECENT_EVERY = 8
     }
 
     /** Яркость кадра 32×N для поиска склеек. */
