@@ -80,6 +80,27 @@ fun bbox(m: BooleanArray, w: Int): IntArray? {
     return if (x1 < 0) null else intArrayOf(x0, y0, x1 + 1, y1 + 1)
 }
 
+/** Для подбора порогов: уверенность поиска на чужом плане (ложные находки) и после возврата объекта. */
+object Diag {
+    val distractor = mutableListOf<Float>()
+    val returned = mutableListOf<Float>()
+    val distractorColor = mutableListOf<Float>()
+    val returnedColor = mutableListOf<Float>()
+    var gapStarts = 0
+    var gapCutsFound = 0
+    var returnStarts = 0
+    var returnCutsFound = 0
+    var falseCutsPlain = 0
+    var plainFrames = 0
+    fun pct(l: List<Float>, q: Double) = l.sorted().let { if (it.isEmpty()) -1f else it[min(it.size - 1, (q * it.size).toInt())] }
+    fun json() = "{\"gap_cut_found\":$gapCutsFound,\"gap_starts\":$gapStarts,\"return_cut_found\":$returnCutsFound,\"return_starts\":$returnStarts," +
+        "\"false_cuts_plain\":$falseCutsPlain,\"plain_frames\":$plainFrames," +
+        "\"distractor_p50\":${pct(distractor, .5)},\"distractor_p90\":${pct(distractor, .9)},\"distractor_p99\":${pct(distractor, .99)},\"distractor_n\":${distractor.size}," +
+        "\"returned_p10\":${pct(returned, .1)},\"returned_p50\":${pct(returned, .5)},\"returned_n\":${returned.size}," +
+        "\"distractor_color_p50\":${pct(distractorColor, .5)},\"distractor_color_p90\":${pct(distractorColor, .9)}," +
+        "\"returned_color_p10\":${pct(returnedColor, .1)},\"returned_color_p50\":${pct(returnedColor, .5)}}"
+}
+
 class Stats {
     var present = 0; var hidden = 0; var mostly = 0
     var absent = 0; var falseShown = 0; var blown = 0
@@ -93,7 +114,8 @@ class Stats {
 }
 
 /** Прогон: рамки по кадрам → точки мозаики (как в приложении) → меры. [returnAt] — кадр возвращения объекта. */
-fun evaluate(clip: Clip, first: Int, variant: String, params: ObjectFollow.Params?, env: Env, stats: Stats, returnAt: Int?) {
+fun evaluate(clip: Clip, first: Int, variant: String, params: ObjectFollow.Params?, env: Env, stats: Stats, returnAt: Int?,
+             gapAt: Int? = null, diag: Boolean = false) {
     val w = clip.w; val h = clip.h
     val g = bbox(clip.gt[first]!!, w)!!
     val start = VitTracker.Box(g[0], g[1], g[2] - g[0], g[3] - g[1])
@@ -115,6 +137,15 @@ fun evaluate(clip: Clip, first: Int, variant: String, params: ObjectFollow.Param
         for (i in first + 1 until clip.frames.size) {
             val step = follow.next(ObjectFollow.Frame(time(i), clip.frames[i], w, h))
             samples += MosaicTracking.Sample(time(i), step.box?.let(frac))
+            if (diag) {
+                if (gapAt == null) { Diag.plainFrames++; if (follow.lastCut) Diag.falseCutsPlain++ }
+                if (i == gapAt) { Diag.gapStarts++; if (follow.lastCut) Diag.gapCutsFound++ }
+                if (i == returnAt) { Diag.returnStarts++; if (follow.lastCut) Diag.returnCutsFound++ }
+                if (follow.lastSearchScore >= 0) {
+                    if (clip.gt[i] == null) { Diag.distractor += follow.lastSearchScore; Diag.distractorColor += follow.lastSearchColor }
+                    else if (returnAt != null && i in returnAt until returnAt + 6) { Diag.returned += follow.lastSearchScore; Diag.returnedColor += follow.lastSearchColor }
+                }
+            }
         }
     }
     stats.ms += (System.nanoTime() - t0) / 1_000_000
@@ -158,12 +189,13 @@ fun main(args: Array<String>) {
     val names = File(root, "ImageSets/2017/val.txt").readLines().map { it.trim() }.filter { it.isNotEmpty() }
     val variants = linkedMapOf<String, ObjectFollow.Params?>("hold" to null)
     variants["cutonly re0.45"] = ObjectFollow.Params(lostAfter = Int.MAX_VALUE, reacquire = 0.45f)
-    variants["cutonly re0.55"] = ObjectFollow.Params(lostAfter = Int.MAX_VALUE, reacquire = 0.55f)
-    variants["hyst4 re0.45"] = ObjectFollow.Params(lostAfter = 4)
     variants["hyst8 re0.45"] = ObjectFollow.Params(lostAfter = 8)
     variants["hyst8 re0.55"] = ObjectFollow.Params(lostAfter = 8, reacquire = 0.55f)
-    variants["hyst16 re0.45"] = ObjectFollow.Params(lostAfter = 16)
     variants["hyst8 keep0.3 re0.45"] = ObjectFollow.Params(lostAfter = 8, keep = 0.3f)
+    variants["hyst8 re0.45 cut-low"] = ObjectFollow.Params(lostAfter = 8, cut = 0.08f, cutHist = 0.12f)
+    variants["hyst8 re0.5 cut-low"] = ObjectFollow.Params(lostAfter = 8, reacquire = 0.5f, cut = 0.08f, cutHist = 0.12f)
+    variants["hyst8 re0.45 color0.6"] = ObjectFollow.Params(lostAfter = 8, minColor = 0.6f)
+    variants["hyst8 re0.45 color0.75 cut-low"] = ObjectFollow.Params(lostAfter = 8, minColor = 0.75f, cut = 0.08f, cutHist = 0.12f)
     val cutStats = variants.keys.associateWith { Stats() }
     val plainStats = variants.keys.associateWith { Stats() }
     var prev: Seq? = null
@@ -184,8 +216,9 @@ fun main(args: Array<String>) {
             val gts: List<BooleanArray?> = gt.subList(0, split) + List(gap) { null } + gt.subList(split, gt.size)
             val cut = Clip(frames, gts, a.w, a.h)
             for ((v, p) in variants) {
-                evaluate(plain, first, v, p, env, plainStats.getValue(v), null)
-                evaluate(cut, first, v, p, env, cutStats.getValue(v), split + gap)
+                val d = v == "hyst8 re0.45"
+                evaluate(plain, first, v, p, env, plainStats.getValue(v), null, null, d)
+                evaluate(cut, first, v, p, env, cutStats.getValue(v), split + gap, split, d)
             }
         }
         println("$name done")
@@ -196,7 +229,7 @@ fun main(args: Array<String>) {
         append(cutStats.entries.joinToString(",\n") { "  \"${it.key}\": ${it.value.json()}" })
         append("\n },\n \"plain\": {\n")
         append(plainStats.entries.joinToString(",\n") { "  \"${it.key}\": ${it.value.json()}" })
-        append("\n }\n}\n")
+        append("\n },\n \"diag_hyst8\": ${Diag.json()}\n}\n")
     }
     File(out, "follow_eval.json").writeText(json)
     println(json)

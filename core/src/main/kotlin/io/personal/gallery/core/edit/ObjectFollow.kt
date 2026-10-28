@@ -43,6 +43,11 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         val redetectEvery: Int = 3,
         /** Сколько лучших мест поиска по шаблону проверять трекером. */
         val candidates: Int = 4,
+        /**
+         * Возврат объекта — ещё и по сходству цвета с исходным видом (коэффициент Бхаттачарии гистограмм 0..1):
+         * VitTrack один даёт чужим объектам уверенность до 0,4.
+         */
+        val minColor: Float = 0f,
     )
 
     private var box: VitTracker.Box = VitTracker.Box(0, 0, 1, 1)
@@ -51,7 +56,20 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     private var lostFor = 0
     private var prevThumb: Gray? = null
     private val templates = ArrayList<Gray>(2)
+    private var colorRef = FloatArray(0)
     private var initialArea = 1f
+
+    /** Для проверки: лучшая уверенность последнего поиска ушедшего объекта (−1 — поиска на этом кадре не было). */
+    var lastSearchScore = -1f
+        private set
+
+    /** Для проверки: сходство цвета лучшей находки последнего поиска. */
+    var lastSearchColor = -1f
+        private set
+
+    /** Для проверки: на последнем кадре найдена склейка. */
+    var lastCut = false
+        private set
 
     /** Начало: объект в рамке [start] на кадре [frame]. */
     fun init(frame: Frame, start: VitTracker.Box) {
@@ -64,6 +82,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         initialArea = (start.w * start.h).toFloat()
         templates.clear()
         templates += Gray.cut(frame, start)
+        colorRef = colorHist(frame, start)
     }
 
     /** Следующий кадр (по порядку слежения — вперёд или назад по времени). */
@@ -71,10 +90,16 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         val t = thumb(frame)
         val cut = prevThumb?.let { isCut(it, t) } ?: false
         prevThumb = t
+        lastCut = cut
+        lastSearchScore = -1f
+        lastSearchColor = -1f
         if (present) {
             val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, box)
             if (cut) {
-                if (score >= params.reacquire) return accept(frame, found, score)
+                // После склейки объект должен подтвердиться и уверенностью, и цветом — иначе это другой план.
+                if (score >= params.reacquire && similarity(colorRef, colorHist(frame, found)) >= params.minColor) {
+                    return accept(frame, found, score)
+                }
                 present = false
                 lostFor = 0
                 return redetect(frame) ?: Step(frame.timeMs, null, score)
@@ -124,13 +149,20 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
             VitTracker.clip(VitTracker.Box((box.cx - box.w * s / 2).roundToInt(), (box.cy - box.h * s / 2).roundToInt(),
                 max(4, (box.w * s).roundToInt()), max(4, (box.h * s).roundToInt())), frame.w, frame.h, 4)
         }
+        var bestColor = 0f
         for (c in near + propose(frame)) {
             val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, c)
-            if (score > bestScore && plausibleSize(found, frame)) {
+            if (score < params.reacquire * 0.5f || !plausibleSize(found, frame)) continue
+            val color = similarity(colorRef, colorHist(frame, found))
+            if (score >= params.reacquire && color < params.minColor) continue
+            if (score > bestScore) {
                 bestScore = score
                 bestBox = found
+                bestColor = color
             }
         }
+        lastSearchScore = bestScore
+        lastSearchColor = bestColor
         val b = bestBox ?: return null
         if (bestScore < params.reacquire) return null
         box = b
@@ -182,6 +214,34 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
             }
         }
         return scored.sortedByDescending { it.first }.take(params.candidates).map { VitTracker.clip(it.third, frame.w, frame.h, 10) }
+    }
+
+    /** Гистограмма цвета рамки: 4×4×4 корзины RGB, доли. */
+    private fun colorHist(f: Frame, b: VitTracker.Box): FloatArray {
+        val h = FloatArray(64)
+        val x0 = b.x.coerceIn(0, f.w - 1)
+        val y0 = b.y.coerceIn(0, f.h - 1)
+        val x1 = (b.x + b.w).coerceIn(x0 + 1, f.w)
+        val y1 = (b.y + b.h).coerceIn(y0 + 1, f.h)
+        val step = max(1, ((x1 - x0) * (y1 - y0) / 4000))
+        var n = 0
+        var i = 0
+        for (y in y0 until y1) for (x in x0 until x1) {
+            if (i++ % step != 0) continue
+            val p = f.pixels[y * f.w + x]
+            h[(((p shr 16) and 255) shr 6) * 16 + (((p shr 8) and 255) shr 6) * 4 + ((p and 255) shr 6)]++
+            n++
+        }
+        for (k in h.indices) h[k] /= max(1, n)
+        return h
+    }
+
+    /** Коэффициент Бхаттачарии двух гистограмм (1 — одинаковы). */
+    private fun similarity(a: FloatArray, b: FloatArray): Float {
+        if (a.size != b.size) return 0f
+        var s = 0f
+        for (i in a.indices) s += sqrt(a[i] * b[i])
+        return s
     }
 
     /** Яркость кадра 32×N для поиска склеек. */
