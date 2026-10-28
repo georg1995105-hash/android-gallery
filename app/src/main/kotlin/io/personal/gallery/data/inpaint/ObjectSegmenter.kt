@@ -36,9 +36,6 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         /** Обводка контура найденного объекта (доля длинной стороны): запас на неточность края маски модели. */
         const val OUTLINE_WIDTH = 0.006f
 
-        /** Наибольший рост по кайме объекта ([ObjectMask.growHalo]) — доля его размера. */
-        const val HALO = 0.08f
-
         private const val SIDE = ObjectMask.MODEL_SIDE
 
         /** Выходы кодировщика: image_embed, high_res_feats_0, high_res_feats_1. */
@@ -66,7 +63,6 @@ class ObjectSegmenter(private val context: Context) : Closeable {
 
     private var embeddingKey: Any? = null
     private var embedding: List<FloatBuffer>? = null
-    private var framePixels: IntArray? = null
     private var frameW = 0
     private var frameH = 0
 
@@ -139,10 +135,6 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         val k = SIDE.toFloat() / max(src.width, src.height)
         val w = max(1, (src.width * k).roundToInt())
         val h = max(1, (src.height * k).roundToInt())
-        val scaled = if (w == src.width && h == src.height) src else Bitmap.createScaledBitmap(src, w, h, true)
-        val pixels = IntArray(w * h)
-        scaled.getPixels(pixels, 0, w, 0, 0, w, h)
-        if (scaled !== src) scaled.recycle()
         // Вход SAM 2.1 — кадр, растянутый до 1024×1024 (как SAM2Transforms), RGB 0..255; нормализация в модели.
         val square = Bitmap.createScaledBitmap(src, SIDE, SIDE, true)
         val squarePixels = IntArray(SIDE * SIDE)
@@ -169,7 +161,6 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         }
         lastEncoderMs = (System.nanoTime() - start) / 1_000_000
         embedding = out
-        framePixels = pixels
         frameW = w
         frameH = h
         embeddingKey = key
@@ -204,11 +195,9 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             }
             if (isCancelled()) throw InpaintException("Отменено")
             if (selected.none { it }) return@synchronized emptyList()
-            // Кайма и ореол — по пикселям, отличным от фона рядом; соседей не задевает. Тень не добирается:
-            // на текстуре (гранитный стол) её признаки дают и крапинки — выделение расползалось по столу.
-            val halo = (ObjectMask.side(selected, w, h) * HALO).roundToInt()
-            val grown = framePixels?.let { ObjectMask.growHalo(selected, it, w, h, halo) } ?: selected
-            ObjectMask.outlines(grown, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }
+            // Маска модели без роста по кайме: рост по «непохожим на фон» пикселям захватывал соседей (ободок
+            // чашки при выделении блюдца) и на 60 вклейках COCO ухудшал удаление. Запас края — InpaintMath.dilationPx.
+            ObjectMask.outlines(selected, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }
         }
 
     /** Касание: вариант модели по [ObjectMask.chooseTap]; при [larger] — следующий по размеру ([ObjectMask.nextOption]). */
@@ -306,7 +295,6 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         encoder = null
         decoder = null
         embedding = null
-        framePixels = null
         embeddingKey = null
     }
 

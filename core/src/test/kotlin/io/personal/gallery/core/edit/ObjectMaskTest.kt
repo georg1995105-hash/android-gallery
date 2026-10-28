@@ -139,33 +139,6 @@ class ObjectMaskTest {
     }
 
     @Test
-    fun haloGrowsOverObjectRimButNotIntoSeparateNeighbour() {
-        val w = 120
-        val h = 100
-        val white = 0xFFE8E8E8.toInt()
-        val pixels = IntArray(w * h) { white }
-        // Объект: тёмный круг r=20 со светло-голубой каймой 3 px; справа через 6 px фона — строка «текста».
-        val rim = disc(w, h, 50f, 50f, 23f)
-        val core = disc(w, h, 50f, 50f, 20f)
-        for (i in pixels.indices) {
-            if (rim[i]) pixels[i] = 0xFFB4D2DC.toInt()
-            if (core[i]) pixels[i] = 0xFF2C7076.toInt()
-            val x = i % w
-            val y = i / w
-            if (x in 79..110 && y in 45..55) pixels[i] = 0xFF191919.toInt()
-        }
-        // Модель выделила круг чуть меньше (как SAM по краю): кайма должна добраться, текст — нет.
-        val model = disc(w, h, 50f, 50f, 18f)
-        val grown = ObjectMask.growHalo(model, pixels, w, h, maxPx = 8)
-        assertTrue("Кайма не добрана", rim.indices.all { !rim[it] || grown[it] })
-        assertTrue("Рост ушёл на фон", grown.indices.none { grown[it] && !rim[it] })
-        assertTrue("Задет соседний текст", (45..55).none { y -> (79..110).any { x -> grown[y * w + x] } })
-        // Пустая маска и нулевой рост — без изменений.
-        assertTrue(ObjectMask.growHalo(BooleanArray(w * h), pixels, w, h, 8).none { it })
-        assertEquals(model.toList(), ObjectMask.growHalo(model, pixels, w, h, 0).toList())
-    }
-
-    @Test
     fun outlineFillAndContainmentMatchMask() {
         val w = 100
         val h = 80
