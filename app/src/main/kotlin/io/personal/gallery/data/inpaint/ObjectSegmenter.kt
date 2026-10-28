@@ -38,9 +38,6 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         /** Наибольший рост по кайме объекта ([ObjectMask.growHalo]) — доля его размера. */
         const val HALO = 0.08f
 
-        /** Наибольший рост в тень объекта ([ObjectMask.growShadow]) — доля его размера. */
-        const val SHADOW = 0.5f
-
         private val MEAN = floatArrayOf(123.675f, 116.28f, 103.53f)
         private const val SIDE = ObjectMask.MODEL_SIDE
         private const val EMBEDDING = 256 * 64 * 64
@@ -169,9 +166,9 @@ class ObjectSegmenter(private val context: Context) : Closeable {
 
     /**
      * Объект под мазком [stroke] (доли исходника). [key] — что изображено на кадре: при том же ключе кодировщик
-     * не пересчитывается. [larger] — уже выделенный объект, по которому коснулись ещё раз: тогда ищется
-     * следующий по размеру вариант (часть → объект → объект целиком). Пустой список — объект не найден
-     * (модель выделила фон или крупнее нечего). Вызывать не из главного потока.
+     * не пересчитывается. [larger] — уже выделенный объект, по которому коснулись ещё раз: тогда берётся
+     * следующий по размеру вариант (часть → объект → объект целиком → снова часть). Пустой список — объект
+     * не найден (модель выделила фон или других вариантов нет). Вызывать не из главного потока.
      */
     fun detect(
         key: Any,
@@ -196,16 +193,14 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             }
             if (isCancelled()) throw InpaintException("Отменено")
             if (selected.none { it }) return@synchronized emptyList()
-            // Кайма и ореол — по пикселям, отличным от фона рядом; затем примыкающая тень. Соседей не задевает.
-            val side = ObjectMask.side(selected, w, h)
-            val grown = framePixels?.let { pixels ->
-                val halo = ObjectMask.growHalo(selected, pixels, w, h, (side * HALO).roundToInt())
-                ObjectMask.growShadow(halo, pixels, w, h, (side * SHADOW).roundToInt())
-            } ?: selected
+            // Кайма и ореол — по пикселям, отличным от фона рядом; соседей не задевает. Тень не добирается:
+            // на текстуре (гранитный стол) её признаки дают и крапинки — выделение расползалось по столу.
+            val halo = (ObjectMask.side(selected, w, h) * HALO).roundToInt()
+            val grown = framePixels?.let { ObjectMask.growHalo(selected, it, w, h, halo) } ?: selected
             ObjectMask.outlines(grown, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }
         }
 
-    /** Касание: вариант модели по [ObjectMask.chooseTap]; при [larger] — следующий крупнее уже выделенного. */
+    /** Касание: вариант модели по [ObjectMask.chooseTap]; при [larger] — следующий по размеру ([ObjectMask.nextOption]). */
     private fun tapObject(
         dec: OrtSession,
         environment: OrtEnvironment,
@@ -222,7 +217,7 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         val pick = if (larger == null) {
             ObjectMask.chooseTap(areas, scores)
         } else {
-            ObjectMask.nextLarger(areas, ObjectMask.fill(larger.map { it.points }, w, h).count { it })
+            ObjectMask.nextOption(areas, ObjectMask.fill(larger.map { it.points }, w, h).count { it })
         }
         return if (pick < 0) BooleanArray(w * h) else options[pick]
     }

@@ -244,43 +244,6 @@ object ObjectMask {
         }
     }
 
-    /**
-     * Тень объекта: маска растёт до [maxPx] шагов в примыкающие пиксели темнее фона вокруг (яркость ниже
-     * [darker] от фона, но не чернее [deepest]) того же оттенка (доли каналов отличаются не больше [hue]) —
-     * тень на полу или стене уходит вместе с объектом. Отдельное тёмное пятно рядом не захватывается: рост
-     * идёт только связно от объекта. Если «тень» вышла больше полутора площадей объекта — это не тень, маска
-     * не меняется. Как grow_shadow в tools/segment/segment_eval.py.
-     */
-    fun growShadow(
-        mask: BooleanArray,
-        pixels: IntArray,
-        w: Int,
-        h: Int,
-        maxPx: Int,
-        darker: Float = 0.88f,
-        deepest: Float = 0.3f,
-        hue: Float = 0.06f,
-    ): BooleanArray {
-        if (maxPx < 1) return mask
-        val area = Area.of(mask, w, h, maxPx + 9) ?: return mask
-        val bg = area.ringMedian(pixels, maxPx + 3, maxPx + 8) ?: return mask
-        val lb = (bg[0] + bg[1] + bg[2]).toFloat()
-        if (lb < 30f) return mask
-        val shares = FloatArray(3) { bg[it] / lb }
-        val grown = area.grow(maxPx) { i ->
-            val p = pixels[i]
-            val r = (p shr 16) and 255
-            val g = (p shr 8) and 255
-            val b = p and 255
-            val lum = (r + g + b).toFloat()
-            lum < darker * lb && lum > deepest * lb && lum > 0f &&
-                abs(r / lum - shares[0]) < hue && abs(g / lum - shares[1]) < hue && abs(b / lum - shares[2]) < hue
-        }
-        val before = mask.count { it }
-        val added = grown.count { it } - before
-        return if (added > before * 1.5f) mask else grown
-    }
-
     /** Рамка маски с запасом [pad], расстояния от маски (шаги по 4 соседям) в ней; общая часть роста маски. */
     private class Area(
         val mask: BooleanArray,
@@ -419,11 +382,14 @@ object ObjectMask {
 
     /**
      * Повторное касание уже выделенного объекта площадью [current]: наименьший вариант заметно крупнее
-     * (больше чем на 15 %). -1 — крупнее нет.
+     * (больше чем на 15 %); если крупнее нет — по кругу самый мелкий заметно меньше (снова только чашка, а не
+     * чашка с блюдцем). -1 — других вариантов нет.
      */
-    fun nextLarger(areas: IntArray, current: Int): Int {
+    fun nextOption(areas: IntArray, current: Int): Int {
         var pick = -1
         for (i in areas.indices) if (areas[i] > current * 1.15f && (pick < 0 || areas[i] < areas[pick])) pick = i
+        if (pick >= 0) return pick
+        for (i in areas.indices) if (areas[i] > 0 && areas[i] * 1.15f < current && (pick < 0 || areas[i] < areas[pick])) pick = i
         return pick
     }
 

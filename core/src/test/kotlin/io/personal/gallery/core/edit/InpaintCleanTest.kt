@@ -30,6 +30,16 @@ class InpaintCleanTest {
     }
 
     @Test
+    fun largeObjectNextToHoleStaysVisibleToModel() {
+        // «Рука» 50×50 на ровной тёмной «футболке» рядом с дырой — не мелкая деталь, остаётся.
+        val shirt = 0xFF1C1C1E.toInt()
+        val skin = 0xFFC8987A.toInt()
+        val pixels = IntArray(size * size) { shirt }
+        for (y in 65..114) for (x in 15..64) pixels[y * size + x] = skin
+        assertSame(pixels, InpaintClean.declutter(pixels, hole(), size))
+    }
+
+    @Test
     fun textureIsLeftAlone() {
         val random = Random(3)
         val pixels = IntArray(size * size) {

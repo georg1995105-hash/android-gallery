@@ -402,7 +402,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         detecting?.cancel()
         segmenter.cancel()
         val inpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
-        // Касание внутри уже найденного контура — выделить крупнее (часть → объект → объект целиком).
+        // Касание внутри уже найденного контура — другой размер выделения (часть → объект → целиком → часть).
         val tapped = if (ObjectMask.isTap(stroke, src.srcWidth, src.srcHeight)) stroke.points[stroke.points.size / 2] else null
         val previous = tapped?.let { p -> controller.state.maskStrokes.filter { it.fill && ObjectMask.contains(it.points, p) } }
             ?.takeIf { it.isNotEmpty() }
@@ -423,9 +423,9 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 when {
                     stroke !in now.maskStrokes -> Unit // мазок уже отменён
                     previous != null && found.isEmpty() -> {
-                        // Крупнее нечего: касание по выделенному ничего не добавляет.
+                        // Других вариантов нет: касание по выделенному ничего не добавляет.
                         controller.commit(now.copy(maskStrokes = now.maskStrokes - stroke))
-                        ops.message("Крупнее объекта не найдено")
+                        ops.message("Другого размера выделения нет")
                     }
                     previous != null -> controller.commit(now.copy(maskStrokes = now.maskStrokes - stroke - previous.toSet() + found))
                     found.isEmpty() -> ops.message("Объект не выделен — уберётся только закрашенное")
@@ -433,7 +433,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                         controller.commit(now.copy(maskStrokes = now.maskStrokes + found))
                         if (tapped != null && !expandHintShown) {
                             expandHintShown = true
-                            ops.message("Коснитесь выделенного ещё раз — выделится крупнее")
+                            ops.message("Коснитесь выделенного ещё раз — выделение станет крупнее или меньше")
                         }
                     }
                 }

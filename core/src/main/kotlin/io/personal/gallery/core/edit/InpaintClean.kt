@@ -7,7 +7,7 @@ import kotlin.math.sqrt
 
 /**
  * Подготовка входа LaMa: вокруг дыры на ровной поверхности компактные мелкие детали (буквы, значки, пятна)
- * заменяются фоном рядом, чтобы модель не продолжала их в дыру. Без этого на этикетке с текстом LaMa даже
+ * заменяются фоном рядом, чтобы модель не продолжала их в дыру. Только мелкие — размером с букву. Без этого на этикетке с текстом LaMa даже
  * с идеальной маской дорисовывала в месте QR-кода «строку» из обрывков букв (фото владельца; ошибка 10,1
  * против 4,3 с очисткой в tools/segment/segment_eval.py). Длинные тонкие линии — край этикетки, провод —
  * остаются: их модель должна достроить. На текстуре (трава, дерево) ничего не меняется. Меняется только вход
@@ -29,6 +29,13 @@ object InpaintClean {
 
     /** Окно оценки разброса поверхности. */
     private const val SPREAD = 15
+
+    /**
+     * Наибольшая очищаемая деталь (пиксели сетки 512): размер буквы или значка. Крупное рядом с дырой — рука,
+     * лицо, предмет — модель должна видеть: без руки на чёрной футболке LaMa протянула футболку на стол.
+     */
+    private const val MAX_DETAIL_SIDE = 40
+    private const val MAX_DETAIL_AREA = 400
 
     /**
      * [pixels] — ARGB сетки size×size, [hole] — дыра. Возвращает новый массив с очищенной окрестностью
@@ -131,12 +138,17 @@ object InpaintClean {
             var sxx = 0.0
             var syy = 0.0
             var sxy = 0.0
+            var minX = size
+            var minY = size
+            var maxX = -1
+            var maxY = -1
             while (top > 0) {
                 val i = stack[--top]
                 members[size0++] = i
                 val x = i % size
                 val y = i / size
                 sx += x; sy += y; sxx += x.toDouble() * x; syy += y.toDouble() * y; sxy += x.toDouble() * y
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
                 for (dy in -1..1) for (dx in -1..1) {
                     val nx = x + dx
                     val ny = y + dy
@@ -146,6 +158,7 @@ object InpaintClean {
                 }
             }
             if (size0 >= 3 && isLine(size0, sx, sy, sxx, syy, sxy)) continue
+            if (size0 > MAX_DETAIL_AREA || max(maxX - minX, maxY - minY) + 1 > MAX_DETAIL_SIDE) continue
             for (k in 0 until size0) clean[members[k]] = true
         }
         if (clean.none { it }) return pixels

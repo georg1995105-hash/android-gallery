@@ -300,6 +300,8 @@ def declutter(crop, hole, zone=48, tol=40, flat=14):
         thin = np.sqrt(max(ev_[0], 0)) / max(np.sqrt(ev_[1]), 1e-6)
         if length >= 60 and thin <= 0.2:
             continue  # длинная тонкая линия — оставить
+        if len(ys) > 400 or max(xs.max() - xs.min(), ys.max() - ys.min()) + 1 > 40:
+            continue  # крупное (рука, лицо, предмет) — модель должна это видеть
         clean[sl] |= comp
     clean = dilate(clean, 2) & zone_m
     out = img.copy()
@@ -676,7 +678,7 @@ def removal_eval(lama, out):
     return rows
 
 
-def tap_eval(seg, poster_img, objects, out):
+def tap_eval(seg, poster_img, objects, out, lama=None):
     """Касание: три варианта декодера и правила выбора. Постер и этикетка — IoU с точной маской; фото — картинки."""
     rows = []
     scenes = [("poster", poster_img, objects)]
@@ -712,6 +714,16 @@ def tap_eval(seg, poster_img, objects, out):
                 row[f"area_{policy}"] = round(float(m.mean()) * 100, 1)
             rows.append(row)
             panel(photo, pt, cands, os.path.join(out, f"tap_{case}_{name}.png"))
+            if lama is not None:
+                # Весь путь приложения: касание → вариант «объект» → кайма → очистка окрестности → LaMa → зерно.
+                m, _ = choose(cands, "middle")
+                if m.any():
+                    rm = removal_halo(user, m, photo)
+                    res, _ = lama_remove(lama, photo, rm, clean_zone=48, grain=True)
+                    ys, xs = np.nonzero(dilate(rm, 40))
+                    crop = (slice(ys.min(), ys.max() + 1), slice(xs.min(), xs.max() + 1))
+                    pair = np.concatenate([np.asarray(overlay(photo, rm))[crop], res[crop]], 1)
+                    Image.fromarray(pair).save(os.path.join(out, f"app_{case}_{name}.png"))
     return rows
 
 
@@ -764,7 +776,7 @@ def main(models, lama_path, out):
 
     rows += removal_eval(lama, out)
     rows += label_eval(seg, lama, out)
-    rows += tap_eval(seg, img, objects, out)
+    rows += tap_eval(seg, img, objects, out, lama)
 
     for f in sorted(os.listdir(IMAGES)):
         if not f.endswith("_mask.png"):
