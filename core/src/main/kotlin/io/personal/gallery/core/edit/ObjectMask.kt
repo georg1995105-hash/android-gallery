@@ -33,33 +33,40 @@ object ObjectMask {
         return max(xs.max() - xs.min(), ys.max() - ys.min()) < max(stroke.width * maxSide / 2, maxSide * 0.01f)
     }
 
-    /** Рамка мазка с его шириной в пикселях изображения: left, top, right, bottom. */
-    fun box(stroke: MaskStroke, imageW: Int, imageH: Int): FloatArray {
+    /** Сколько раз рамка поиска расширяется, пока объект в неё упирается. */
+    const val MAX_WIDEN = 3
+
+    /**
+     * Рамка поиска в пикселях изображения: left, top, right, bottom. [level] 0 — рамка мазка с его шириной;
+     * дальше — квадрат с тем же центром и стороной 2^level длинных сторон рамки мазка: тонкий мазок по части
+     * объекта не обрезает его рамкой поперёк мазка.
+     */
+    fun box(stroke: MaskStroke, imageW: Int, imageH: Int, level: Int = 0): FloatArray {
         val r = stroke.width * max(imageW, imageH) / 2
+        val l = stroke.points.minOf { it.x } * imageW - r
+        val t = stroke.points.minOf { it.y } * imageH - r
+        val rt = stroke.points.maxOf { it.x } * imageW + r
+        val b = stroke.points.maxOf { it.y } * imageH + r
+        if (level == 0) return floatArrayOf(l, t, rt, b)
+        val half = max(rt - l, b - t) * (1 shl level) / 2
+        val cx = (l + rt) / 2
+        val cy = (t + b) / 2
         return floatArrayOf(
-            stroke.points.minOf { it.x } * imageW - r, stroke.points.minOf { it.y } * imageH - r,
-            stroke.points.maxOf { it.x } * imageW + r, stroke.points.maxOf { it.y } * imageH + r,
+            max(0f, cx - half), max(0f, cy - half), min(imageW.toFloat(), cx + half), min(imageH.toFloat(), cy + half),
         )
     }
 
     /**
-     * Касание — одна точка; мазок — рамка мазка и точки вдоль него. [wide] — рамка вдвое больше: мазок прошёл
-     * только по части объекта, и тесная рамка его обрезала ([clipped]).
+     * Касание — одна точка; мазок — рамка поиска [box] уровня [level] и точки вдоль мазка. Уровень выше нуля —
+     * мазок прошёл только по части объекта, и рамка меньшего уровня его обрезала ([clipped]).
      */
-    fun prompt(stroke: MaskStroke, imageW: Int, imageH: Int, wide: Boolean = false): List<PromptPoint> {
+    fun prompt(stroke: MaskStroke, imageW: Int, imageH: Int, level: Int = 0): List<PromptPoint> {
         val pts = stroke.points.map { it.x * imageW to it.y * imageH }
         if (isTap(stroke, imageW, imageH)) {
             val (x, y) = pts[pts.size / 2]
             return listOf(PromptPoint(x, y, 1), PromptPoint(0f, 0f, -1))
         }
-        var (x0, y0, x1, y1) = box(stroke, imageW, imageH)
-        if (wide) {
-            val cx = (x0 + x1) / 2
-            val cy = (y0 + y1) / 2
-            val hw = x1 - x0
-            val hh = y1 - y0
-            x0 = cx - hw; x1 = cx + hw; y0 = cy - hh; y1 = cy + hh
-        }
+        val (x0, y0, x1, y1) = box(stroke, imageW, imageH, level)
         val box = listOf(PromptPoint(x0, y0, 2), PromptPoint(x1, y1, 3))
         val n = min(STROKE_POINTS, pts.size)
         val along = (0 until n).map { i ->
@@ -69,18 +76,27 @@ object ObjectMask {
         return box + along
     }
 
-    /** Объект упирается в рамку мазка (занимает больше 10 % её периметра) — значит, он больше мазка. */
-    fun clipped(mask: BooleanArray, w: Int, h: Int, stroke: MaskStroke): Boolean {
-        val (l, t, r, b) = box(stroke, w, h)
+    /**
+     * Объект упирается в рамку поиска [box] (занимает больше 10 % её периметра) — значит, он больше рамки.
+     * Стороны рамки на краю кадра не считаются: там объект обрезан снимком, а не рамкой.
+     */
+    fun clipped(mask: BooleanArray, w: Int, h: Int, box: FloatArray): Boolean {
+        val (l, t, r, b) = box
         val x0 = l.toInt().coerceIn(0, w - 1)
         val x1 = r.toInt().coerceIn(0, w - 1)
         val y0 = t.toInt().coerceIn(0, h - 1)
         val y1 = b.toInt().coerceIn(0, h - 1)
         var on = 0
         var total = 0
-        for (x in x0..x1) { total += 2; if (mask[y0 * w + x]) on++; if (mask[y1 * w + x]) on++ }
-        for (y in y0..y1) { total += 2; if (mask[y * w + x0]) on++; if (mask[y * w + x1]) on++ }
-        return on > total * 0.1f
+        fun side(inside: Boolean, cells: IntProgression, at: (Int) -> Int) {
+            if (!inside) return
+            for (c in cells) { total++; if (mask[at(c)]) on++ }
+        }
+        side(y0 > 0, x0..x1) { y0 * w + it }
+        side(y1 < h - 1, x0..x1) { y1 * w + it }
+        side(x0 > 0, y0..y1) { it * w + x0 }
+        side(x1 < w - 1, y0..y1) { it * w + x1 }
+        return total > 0 && on > total * 0.1f
     }
 
     /** Мазок на сетке w×h (true — закрашено); [stroke] в долях изображения, ширина — доля длинной стороны. */

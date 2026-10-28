@@ -177,6 +177,11 @@ class EditorTouchIsolationUiTest {
         tool("Убрать")
         dot(Offset(0f, 0f))
         val masked = state()
+        // После включения жестовой навигации отступы окна приходят в композицию не сразу.
+        pollUntil(10_000) {
+            val c = boundsInWindow("editor_canvas")
+            c.left >= insets.left && c.right <= windowWidth() - insets.right
+        }
         val canvas = boundsInWindow("editor_canvas")
         val width = windowWidth()
         val side = min(canvas.width, canvas.height)

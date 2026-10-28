@@ -89,14 +89,25 @@ class ObjectMaskTest {
         val obj = disc(w, h, 50f, 50f, 30f)
         // Мазок по трети круга: круг упирается в рамку мазка → нужна рамка шире.
         val partial = MaskStroke(listOf(NPoint(0.4f, 0.5f), NPoint(0.6f, 0.5f)), 0.04f, false)
-        assertTrue(ObjectMask.clipped(obj, w, h, partial))
+        assertTrue(ObjectMask.clipped(obj, w, h, ObjectMask.box(partial, w, h)))
         // Мазок, охвативший весь круг: рамка круг не режет.
         val around = MaskStroke(listOf(NPoint(0.1f, 0.1f), NPoint(0.9f, 0.9f)), 0.04f, false)
-        assertTrue(!ObjectMask.clipped(obj, w, h, around))
+        assertTrue(!ObjectMask.clipped(obj, w, h, ObjectMask.box(around, w, h)))
+        // Рамка шире — квадрат по длинной стороне рамки мазка: 24 px → 48 px, центр прежний.
         val tight = ObjectMask.prompt(partial, w, h)
-        val wide = ObjectMask.prompt(partial, w, h, wide = true)
+        val wide = ObjectMask.prompt(partial, w, h, level = 1)
         assertEquals((tight[1].x - tight[0].x) * 2, wide[1].x - wide[0].x, 0.01f)
+        assertEquals(wide[1].x - wide[0].x, wide[1].y - wide[0].y, 0.01f)
         assertEquals((tight[0].x + tight[1].x) / 2, (wide[0].x + wide[1].x) / 2, 0.01f)
+        assertEquals((tight[0].y + tight[1].y) / 2, (wide[0].y + wide[1].y) / 2, 0.01f)
+        // Круг диаметром 60 px: рамка 48 px его ещё режет, 96 px — уже нет.
+        assertTrue(ObjectMask.clipped(obj, w, h, ObjectMask.box(partial, w, h, 1)))
+        assertTrue(!ObjectMask.clipped(obj, w, h, ObjectMask.box(partial, w, h, 2)))
+        // Рамка не выходит за кадр, а объект у края кадра рамкой не считается обрезанным.
+        val big = ObjectMask.box(partial, w, h, 3)
+        assertTrue(big[0] >= 0f && big[1] >= 0f && big[2] <= w && big[3] <= h)
+        val edge = BooleanArray(w * h) { it % w < 30 }
+        assertTrue(!ObjectMask.clipped(edge, w, h, floatArrayOf(0f, 0f, 50f, 100f)))
         assertTrue(ObjectMask.isTap(MaskStroke(listOf(NPoint(0.5f, 0.5f), NPoint(0.502f, 0.5f)), 0.03f, false), w, h))
     }
 

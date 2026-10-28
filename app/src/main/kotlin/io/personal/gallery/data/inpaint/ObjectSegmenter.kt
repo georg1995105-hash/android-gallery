@@ -173,11 +173,18 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             val w = frameW
             val h = frameH
             val seed = ObjectMask.rasterize(stroke, w, h)
-            // Мазок: сначала рамка мазка; если объект в неё упёрся (мазок прошёл по части объекта) — рамка шире.
+            // Мазок: сначала рамка мазка; пока объект в неё упирается (мазок прошёл по части объекта) — рамка шире.
+            // Если шире модель выделила уже фон (select его отбросил), остаётся последний найденный объект.
             var selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h), w, h), seed, w, h)
-            if (!ObjectMask.isTap(stroke, w, h) && ObjectMask.clipped(selected, w, h, stroke)) {
+            var level = 0
+            while (!ObjectMask.isTap(stroke, w, h) && level < ObjectMask.MAX_WIDEN &&
+                ObjectMask.clipped(selected, w, h, ObjectMask.box(stroke, w, h, level))
+            ) {
                 if (isCancelled()) throw InpaintException("Отменено")
-                selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, wide = true), w, h), seed, w, h)
+                level++
+                val wider = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, level), w, h), seed, w, h)
+                if (wider.none { it }) break
+                selected = wider
             }
             if (isCancelled()) throw InpaintException("Отменено")
             ObjectMask.outlines(selected, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }

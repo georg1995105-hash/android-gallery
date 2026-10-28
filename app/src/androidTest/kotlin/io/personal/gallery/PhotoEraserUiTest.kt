@@ -23,6 +23,7 @@ import io.personal.gallery.core.edit.PhotoViewport
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.AspectPreset
+import io.personal.gallery.data.inpaint.ObjectSegmenter
 import io.personal.gallery.ui.editor.photo.PhotoEditorStateKey
 import io.personal.gallery.ui.editor.photo.PhotoRenderedStateKey
 import io.personal.gallery.ui.editor.photo.PhotoViewportKey
@@ -168,7 +169,12 @@ class PhotoEraserUiTest {
         // Контур — вокруг квадрата 252..260 из 512, не весь кадр.
         assertTrue("Контур не вокруг объекта: ${xs.minOrNull()}..${xs.maxOrNull()}", xs.min() > 0.4f && xs.max() < 0.6f)
         assertTrue("Контур не вокруг объекта: ${ys.minOrNull()}..${ys.maxOrNull()}", ys.min() > 0.4f && ys.max() < 0.6f)
-        assertTrue("Контур не охватывает квадрат", xs.min() < 252f / 512 && xs.max() > 260f / 512)
+        // Контур идёт по центрам крайних пикселей маски модели; край закрывает его обводка (OUTLINE_WIDTH).
+        val pad = ObjectSegmenter.OUTLINE_WIDTH / 2
+        assertTrue(
+            "Контур не охватывает квадрат 252..260/512: x ${xs.min()}..${xs.max()}, y ${ys.min()}..${ys.max()}, обводка ±$pad",
+            xs.min() - pad < 252f / 512 && xs.max() + pad > 260f / 512 && ys.min() - pad < 252f / 512 && ys.max() + pad > 260f / 512,
+        )
         undo(PhotoEditState(maskStrokes = listOf(brush)))
         redo(found)
         compose.onNodeWithTag("remove_apply").performClick()

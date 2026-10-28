@@ -79,19 +79,28 @@ def stroke_mask(h, w, pts, width):
     return np.asarray(m) > 127
 
 
-def prompt(pts, width, mode):
-    """Подсказка SAM из мазка — так же строит приложение (ObjectSegmenter.prompt)."""
-    if len(pts) == 1 or mode == "tap":
-        x, y = pts[len(pts) // 2]
-        return [(x, y, 1), (0, 0, -1)]
+def search_box(pts, width, level, shape):
+    """Рамка поиска, как ObjectMask.box: 0 — рамка мазка; дальше квадрат 2^level длинных сторон с тем же центром."""
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     r = width / 2
     x0, y0, x1, y1 = min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r
+    if level == 0:
+        return x0, y0, x1, y1
+    h, w = shape
+    half = max(x1 - x0, y1 - y0) * (2 ** level) / 2
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    return max(0, cx - half), max(0, cy - half), min(w, cx + half), min(h, cy + half)
+
+
+def prompt(pts, width, mode, level=0, shape=(1 << 30, 1 << 30)):
+    """Подсказка SAM из мазка — так же строит приложение (ObjectMask.prompt)."""
+    if len(pts) == 1 or mode == "tap":
+        x, y = pts[len(pts) // 2]
+        return [(x, y, 1), (0, 0, -1)]
     if mode.startswith("wide"):
-        # Рамка вдвое больше мазка: мазок по части объекта не обрезает объект рамкой.
-        cx, cy, hw, hh = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0), (y1 - y0)
-        x0, y0, x1, y1 = cx - hw, cy - hh, cx + hw, cy + hh
+        level = max(level, 1)
+    x0, y0, x1, y1 = search_box(pts, width, level, shape)
     box = [(x0, y0, 2), (x1, y1, 3)]
     if mode in ("box", "wide"):
         return box
@@ -103,29 +112,46 @@ def prompt(pts, width, mode):
     return box + along
 
 
-def clipped(mask, pts, width, limit=0.1):
-    """Объект упирается в рамку мазка (занимает больше [limit] её периметра) — значит, он больше мазка."""
+def clipped(mask, box, limit=0.1):
+    """Как ObjectMask.clipped: объект упирается в рамку (больше [limit] периметра); стороны на краю кадра не считаются."""
     h, w = mask.shape
-    r = width / 2
-    x0 = int(np.clip(min(p[0] for p in pts) - r, 0, w - 1))
-    x1 = int(np.clip(max(p[0] for p in pts) + r, 0, w - 1))
-    y0 = int(np.clip(min(p[1] for p in pts) - r, 0, h - 1))
-    y1 = int(np.clip(max(p[1] for p in pts) + r, 0, h - 1))
-    edge = np.concatenate([mask[y0, x0:x1 + 1], mask[y1, x0:x1 + 1], mask[y0:y1 + 1, x0], mask[y0:y1 + 1, x1]])
-    return edge.mean() > limit
+    x0, x1 = int(np.clip(box[0], 0, w - 1)), int(np.clip(box[2], 0, w - 1))
+    y0, y1 = int(np.clip(box[1], 0, h - 1)), int(np.clip(box[3], 0, h - 1))
+    sides = []
+    if y0 > 0:
+        sides.append(mask[y0, x0:x1 + 1])
+    if y1 < h - 1:
+        sides.append(mask[y1, x0:x1 + 1])
+    if x0 > 0:
+        sides.append(mask[y0:y1 + 1, x0])
+    if x1 < w - 1:
+        sides.append(mask[y0:y1 + 1, x1])
+    if not sides:
+        return False
+    return np.concatenate(sides).mean() > limit
+
+
+MAX_WIDEN = 3
 
 
 def detect(seg, e, pts, width, user):
-    """Как в приложении: касание — точка; мазок — рамка мазка с точками, а если объект в неё упёрся — рамка вдвое шире."""
+    """Как в приложении: касание — точка; мазок — рамка мазка с точками, а пока объект в неё упирается — рамка шире."""
     if len(pts) == 1:
         raw, score, ms = seg.mask(e, prompt(pts, width, "tap"))
         return postprocess(raw, user), score, ms, "tap"
-    raw, score, ms = seg.mask(e, prompt(pts, width, "box+points"))
-    tight = postprocess(raw, user)
-    if not clipped(tight, pts, width):
-        return tight, score, ms, "box+points"
-    raw, score, ms2 = seg.mask(e, prompt(pts, width, "wide+points"))
-    return postprocess(raw, user), score, ms + ms2, "wide+points"
+    shape = user.shape
+    raw, score, ms = seg.mask(e, prompt(pts, width, "box+points", 0, shape))
+    selected = postprocess(raw, user)
+    level = 0
+    while level < MAX_WIDEN and clipped(selected, search_box(pts, width, level, shape)):
+        level += 1
+        raw, s2, ms2 = seg.mask(e, prompt(pts, width, "box+points", level, shape))
+        ms += ms2
+        wider = postprocess(raw, user)
+        if not wider.any():
+            break
+        selected, score = wider, s2
+    return selected, score, ms, f"level{level}"
 
 
 def postprocess(sam, user, max_fraction=0.5):
@@ -238,6 +264,8 @@ def strokes_for(obj):
     return {
         "tap": ([(cx, cy)], width),
         "partial": ([(cx - bw * 0.25, cy - bh * 0.1), (cx + bw * 0.2, cy + bh * 0.05)], width),
+        # Тонкая кисть через часть объекта: рамка мазка узкая поперёк — как в ObjectSegmenterTest.
+        "thin": ([(cx - bw * 0.25, cy - bh * 0.05), (cx + bw * 0.2, cy + bh * 0.03)], max(8, min(bw, bh) * 0.15)),
         "scribble": ([(cx - bw * 0.4, cy - bh * 0.3), (cx + bw * 0.35, cy - bh * 0.25), (cx - bw * 0.3, cy + bh * 0.1),
                       (cx + bw * 0.4, cy + bh * 0.3)], width),
     }
