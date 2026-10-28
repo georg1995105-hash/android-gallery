@@ -79,28 +79,34 @@ def stroke_mask(h, w, pts, width):
     return np.asarray(m) > 127
 
 
-def search_box(pts, width, level, shape):
-    """Рамка поиска, как ObjectMask.box: 0 — рамка мазка; дальше квадрат 2^level длинных сторон с тем же центром."""
+def stroke_box(pts, width):
+    """Как ObjectMask.box: рамка мазка с его шириной."""
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     r = width / 2
-    x0, y0, x1, y1 = min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r
-    if level == 0:
-        return x0, y0, x1, y1
+    return min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r
+
+
+def widen(box, horizontal, vertical, shape):
+    """Как ObjectMask.widen: рамка вдвое больше по осям, где объект упёрся, с тем же центром и в пределах кадра."""
     h, w = shape
-    half = max(x1 - x0, y1 - y0) * (2 ** level) / 2
+    x0, y0, x1, y1 = box
+    hw = (x1 - x0) if horizontal else (x1 - x0) / 2
+    hh = (y1 - y0) if vertical else (y1 - y0) / 2
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    return max(0, cx - half), max(0, cy - half), min(w, cx + half), min(h, cy + half)
+    return max(0, cx - hw), max(0, cy - hh), min(w, cx + hw), min(h, cy + hh)
 
 
-def prompt(pts, width, mode, level=0, shape=(1 << 30, 1 << 30)):
-    """Подсказка SAM из мазка — так же строит приложение (ObjectMask.prompt)."""
+def prompt(pts, width, mode, box=None):
+    """Подсказка SAM из мазка — так же строит приложение (ObjectMask.prompt); [box] — рамка поиска."""
     if len(pts) == 1 or mode == "tap":
         x, y = pts[len(pts) // 2]
         return [(x, y, 1), (0, 0, -1)]
-    if mode.startswith("wide"):
-        level = max(level, 1)
-    x0, y0, x1, y1 = search_box(pts, width, level, shape)
+    if box is None:
+        box = stroke_box(pts, width)
+        if mode.startswith("wide"):
+            box = widen(box, True, True, (1 << 30, 1 << 30))
+    x0, y0, x1, y1 = box
     box = [(x0, y0, 2), (x1, y1, 3)]
     if mode in ("box", "wide"):
         return box
@@ -112,23 +118,19 @@ def prompt(pts, width, mode, level=0, shape=(1 << 30, 1 << 30)):
     return box + along
 
 
-def clipped(mask, box, limit=0.1):
-    """Как ObjectMask.clipped: объект упирается в рамку (больше [limit] периметра); стороны на краю кадра не считаются."""
+def clipped_axes(mask, box, limit=0.1):
+    """Как ObjectMask.clippedAxes: (бока, верх/низ) — объект занимает больше [limit] пары сторон; края кадра не в счёт."""
     h, w = mask.shape
     x0, x1 = int(np.clip(box[0], 0, w - 1)), int(np.clip(box[2], 0, w - 1))
     y0, y1 = int(np.clip(box[1], 0, h - 1)), int(np.clip(box[3], 0, h - 1))
-    sides = []
-    if y0 > 0:
-        sides.append(mask[y0, x0:x1 + 1])
-    if y1 < h - 1:
-        sides.append(mask[y1, x0:x1 + 1])
-    if x0 > 0:
-        sides.append(mask[y0:y1 + 1, x0])
-    if x1 < w - 1:
-        sides.append(mask[y0:y1 + 1, x1])
-    if not sides:
-        return False
-    return np.concatenate(sides).mean() > limit
+
+    def touches(sides):
+        sides = [s for inside, s in sides if inside]
+        return bool(sides) and np.concatenate(sides).mean() > limit
+
+    horizontal = touches([(x0 > 0, mask[y0:y1 + 1, x0]), (x1 < w - 1, mask[y0:y1 + 1, x1])])
+    vertical = touches([(y0 > 0, mask[y0, x0:x1 + 1]), (y1 < h - 1, mask[y1, x0:x1 + 1])])
+    return horizontal, vertical
 
 
 MAX_WIDEN = 3
@@ -145,23 +147,30 @@ def continues(prev, wider, box, limit=0.6):
 
 
 def detect(seg, e, pts, width, user):
-    """Как в приложении: касание — точка; мазок — рамка мазка с точками, а пока объект в неё упирается — рамка шире."""
+    """Как в приложении: касание — точка; мазок — рамка мазка с точками, а пока объект в неё упирается —
+    рамка вдвое больше по оси упора; подложку (другой объект внутри прежней рамки) не берём."""
     if len(pts) == 1:
         raw, score, ms = seg.mask(e, prompt(pts, width, "tap"))
         return postprocess(raw, user), score, ms, "tap"
     shape = user.shape
-    raw, score, ms = seg.mask(e, prompt(pts, width, "box+points", 0, shape))
+    box = stroke_box(pts, width)
+    raw, score, ms = seg.mask(e, prompt(pts, width, "box+points", box))
     selected = postprocess(raw, user)
-    level = 0
-    while level < MAX_WIDEN and clipped(selected, search_box(pts, width, level, shape)):
-        level += 1
-        raw, s2, ms2 = seg.mask(e, prompt(pts, width, "box+points", level, shape))
-        ms += ms2
-        wider = postprocess(raw, user)
-        if not wider.any() or not continues(selected, wider, search_box(pts, width, level - 1, shape)):
+    steps = ""
+    for _ in range(MAX_WIDEN):
+        horizontal, vertical = clipped_axes(selected, box)
+        if not (horizontal or vertical):
             break
-        selected, score = wider, s2
-    return selected, score, ms, f"level{level}"
+        wider = widen(box, horizontal, vertical, shape)
+        raw, s2, ms2 = seg.mask(e, prompt(pts, width, "box+points", wider))
+        ms += ms2
+        found = postprocess(raw, user)
+        if not found.any() or not continues(selected, found, box):
+            steps += "x"
+            break
+        steps += ("h" if horizontal else "") + ("v" if vertical else "") + "."
+        selected, score, box = found, s2, wider
+    return selected, score, ms, f"widen{steps or '0'}"
 
 
 def postprocess(sam, user, max_fraction=0.5):

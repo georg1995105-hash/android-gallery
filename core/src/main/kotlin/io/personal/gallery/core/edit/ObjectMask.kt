@@ -36,68 +36,80 @@ object ObjectMask {
     /** Сколько раз рамка поиска расширяется, пока объект в неё упирается. */
     const val MAX_WIDEN = 3
 
-    /**
-     * Рамка поиска в пикселях изображения: left, top, right, bottom. [level] 0 — рамка мазка с его шириной;
-     * дальше — квадрат с тем же центром и стороной 2^level длинных сторон рамки мазка: тонкий мазок по части
-     * объекта не обрезает его рамкой поперёк мазка.
-     */
-    fun box(stroke: MaskStroke, imageW: Int, imageH: Int, level: Int = 0): FloatArray {
+    /** Рамка мазка с его шириной в пикселях изображения: left, top, right, bottom. */
+    fun box(stroke: MaskStroke, imageW: Int, imageH: Int): FloatArray {
         val r = stroke.width * max(imageW, imageH) / 2
-        val l = stroke.points.minOf { it.x } * imageW - r
-        val t = stroke.points.minOf { it.y } * imageH - r
-        val rt = stroke.points.maxOf { it.x } * imageW + r
-        val b = stroke.points.maxOf { it.y } * imageH + r
-        if (level == 0) return floatArrayOf(l, t, rt, b)
-        val half = max(rt - l, b - t) * (1 shl level) / 2
-        val cx = (l + rt) / 2
-        val cy = (t + b) / 2
         return floatArrayOf(
-            max(0f, cx - half), max(0f, cy - half), min(imageW.toFloat(), cx + half), min(imageH.toFloat(), cy + half),
+            stroke.points.minOf { it.x } * imageW - r, stroke.points.minOf { it.y } * imageH - r,
+            stroke.points.maxOf { it.x } * imageW + r, stroke.points.maxOf { it.y } * imageH + r,
         )
     }
 
     /**
-     * Касание — одна точка; мазок — рамка поиска [box] уровня [level] и точки вдоль мазка. Уровень выше нуля —
-     * мазок прошёл только по части объекта, и рамка меньшего уровня его обрезала ([clipped]).
+     * Рамка [box] вдвое больше по выбранным осям, с тем же центром и в пределах кадра. Только по оси, где объект
+     * упёрся в рамку: тонкий мазок через значок растит рамку поперёк мазка, мазок по части надписи — вдоль
+     * строки, не захватывая плашку под ней.
      */
-    fun prompt(stroke: MaskStroke, imageW: Int, imageH: Int, level: Int = 0): List<PromptPoint> {
+    fun widen(box: FloatArray, horizontal: Boolean, vertical: Boolean, imageW: Int, imageH: Int): FloatArray {
+        val (l, t, r, b) = box
+        val hw = if (horizontal) r - l else (r - l) / 2
+        val hh = if (vertical) b - t else (b - t) / 2
+        val cx = (l + r) / 2
+        val cy = (t + b) / 2
+        return floatArrayOf(
+            max(0f, cx - hw), max(0f, cy - hh), min(imageW.toFloat(), cx + hw), min(imageH.toFloat(), cy + hh),
+        )
+    }
+
+    /** Касание — одна точка; мазок — рамка поиска [box] (по умолчанию рамка мазка) и точки вдоль мазка. */
+    fun prompt(
+        stroke: MaskStroke,
+        imageW: Int,
+        imageH: Int,
+        box: FloatArray = box(stroke, imageW, imageH),
+    ): List<PromptPoint> {
         val pts = stroke.points.map { it.x * imageW to it.y * imageH }
         if (isTap(stroke, imageW, imageH)) {
             val (x, y) = pts[pts.size / 2]
             return listOf(PromptPoint(x, y, 1), PromptPoint(0f, 0f, -1))
         }
-        val (x0, y0, x1, y1) = box(stroke, imageW, imageH, level)
-        val box = listOf(PromptPoint(x0, y0, 2), PromptPoint(x1, y1, 3))
+        val (x0, y0, x1, y1) = box
+        val corners = listOf(PromptPoint(x0, y0, 2), PromptPoint(x1, y1, 3))
         val n = min(STROKE_POINTS, pts.size)
         val along = (0 until n).map { i ->
             val (x, y) = pts[if (n == 1) 0 else (i * (pts.size - 1).toFloat() / (n - 1)).roundToInt()]
             PromptPoint(x, y, 1)
         }
-        return box + along
+        return corners + along
     }
 
     /**
-     * Объект упирается в рамку поиска [box] (занимает больше 10 % её периметра) — значит, он больше рамки.
-     * Стороны рамки на краю кадра не считаются: там объект обрезан снимком, а не рамкой.
+     * Оси, по которым объект упирается в рамку поиска [box]: (левая/правая стороны, верх/низ). Упор — объект
+     * занимает больше 10 % пары сторон. Стороны на краю кадра не считаются: там объект обрезан снимком.
      */
-    fun clipped(mask: BooleanArray, w: Int, h: Int, box: FloatArray): Boolean {
+    fun clippedAxes(mask: BooleanArray, w: Int, h: Int, box: FloatArray): Pair<Boolean, Boolean> {
         val (l, t, r, b) = box
         val x0 = l.toInt().coerceIn(0, w - 1)
         val x1 = r.toInt().coerceIn(0, w - 1)
         val y0 = t.toInt().coerceIn(0, h - 1)
         val y1 = b.toInt().coerceIn(0, h - 1)
-        var on = 0
-        var total = 0
-        fun side(inside: Boolean, cells: IntProgression, at: (Int) -> Int) {
-            if (!inside) return
-            for (c in cells) { total++; if (mask[at(c)]) on++ }
+        fun touches(sides: List<Pair<Boolean, (Int) -> Int>>, cells: IntRange): Boolean {
+            var on = 0
+            var total = 0
+            for ((inside, at) in sides) {
+                if (!inside) continue
+                for (c in cells) { total++; if (mask[at(c)]) on++ }
+            }
+            return total > 0 && on > total * 0.1f
         }
-        side(y0 > 0, x0..x1) { y0 * w + it }
-        side(y1 < h - 1, x0..x1) { y1 * w + it }
-        side(x0 > 0, y0..y1) { it * w + x0 }
-        side(x1 < w - 1, y0..y1) { it * w + x1 }
-        return total > 0 && on > total * 0.1f
+        val horizontal = touches(listOf((x0 > 0) to { y: Int -> y * w + x0 }, (x1 < w - 1) to { y: Int -> y * w + x1 }), y0..y1)
+        val vertical = touches(listOf((y0 > 0) to { x: Int -> y0 * w + x }, (y1 < h - 1) to { x: Int -> y1 * w + x }), x0..x1)
+        return horizontal to vertical
     }
+
+    /** Объект упирается в рамку поиска [box] хотя бы по одной оси ([clippedAxes]) — значит, он больше рамки. */
+    fun clipped(mask: BooleanArray, w: Int, h: Int, box: FloatArray): Boolean =
+        clippedAxes(mask, w, h, box).let { it.first || it.second }
 
     /**
      * Шире выделен тот же объект: внутри прежней рамки [box] новая маска [wider] почти совпадает с прежней

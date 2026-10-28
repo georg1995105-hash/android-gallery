@@ -173,20 +173,22 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             val w = frameW
             val h = frameH
             val seed = ObjectMask.rasterize(stroke, w, h)
-            // Мазок: сначала рамка мазка; пока объект в неё упирается (мазок прошёл по части объекта) — рамка шире.
-            // Если шире модель выделила уже фон (select его отбросил) или подложку объекта (плашку под надписью —
-            // внутри прежней рамки маска другая), остаётся последний найденный объект.
-            var selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h), w, h), seed, w, h)
-            var level = 0
-            while (!ObjectMask.isTap(stroke, w, h) && level < ObjectMask.MAX_WIDEN &&
-                ObjectMask.clipped(selected, w, h, ObjectMask.box(stroke, w, h, level))
-            ) {
+            // Мазок: сначала рамка мазка; пока объект в неё упирается (мазок прошёл по части объекта) — рамка
+            // вдвое больше по той оси, где упёрся. Если шире модель выделила уже фон (select его отбросил) или
+            // подложку объекта (внутри прежней рамки маска другая), остаётся последний найденный объект.
+            var box = ObjectMask.box(stroke, w, h)
+            var selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, box), w, h), seed, w, h)
+            var widened = 0
+            while (!ObjectMask.isTap(stroke, w, h) && widened < ObjectMask.MAX_WIDEN) {
+                val (horizontal, vertical) = ObjectMask.clippedAxes(selected, w, h, box)
+                if (!horizontal && !vertical) break
                 if (isCancelled()) throw InpaintException("Отменено")
-                level++
-                val wider = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, level), w, h), seed, w, h)
-                val previousBox = ObjectMask.box(stroke, w, h, level - 1)
-                if (wider.none { it } || !ObjectMask.continues(selected, wider, w, h, previousBox)) break
-                selected = wider
+                widened++
+                val wider = ObjectMask.widen(box, horizontal, vertical, w, h)
+                val found = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, wider), w, h), seed, w, h)
+                if (found.none { it } || !ObjectMask.continues(selected, found, w, h, box)) break
+                selected = found
+                box = wider
             }
             if (isCancelled()) throw InpaintException("Отменено")
             ObjectMask.outlines(selected, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }

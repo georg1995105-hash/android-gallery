@@ -93,19 +93,24 @@ class ObjectMaskTest {
         // Мазок, охвативший весь круг: рамка круг не режет.
         val around = MaskStroke(listOf(NPoint(0.1f, 0.1f), NPoint(0.9f, 0.9f)), 0.04f, false)
         assertTrue(!ObjectMask.clipped(obj, w, h, ObjectMask.box(around, w, h)))
-        // Рамка шире — квадрат по длинной стороне рамки мазка: 24 px → 48 px, центр прежний.
-        val tight = ObjectMask.prompt(partial, w, h)
-        val wide = ObjectMask.prompt(partial, w, h, level = 1)
-        assertEquals((tight[1].x - tight[0].x) * 2, wide[1].x - wide[0].x, 0.01f)
-        assertEquals(wide[1].x - wide[0].x, wide[1].y - wide[0].y, 0.01f)
-        assertEquals((tight[0].x + tight[1].x) / 2, (wide[0].x + wide[1].x) / 2, 0.01f)
-        assertEquals((tight[0].y + tight[1].y) / 2, (wide[0].y + wide[1].y) / 2, 0.01f)
-        // Круг диаметром 60 px: рамка 48 px его ещё режет, 96 px — уже нет.
-        assertTrue(ObjectMask.clipped(obj, w, h, ObjectMask.box(partial, w, h, 1)))
-        assertTrue(!ObjectMask.clipped(obj, w, h, ObjectMask.box(partial, w, h, 2)))
+        // Тонкий мазок через круг: круг упирается и в бока, и в верх/низ рамки 38..62 × 48..52.
+        val tight = ObjectMask.box(partial, w, h)
+        assertEquals(true to true, ObjectMask.clippedAxes(obj, w, h, tight))
+        // Рамка растёт вдвое по нужным осям с тем же центром: 24×4 → 48×8 → 96×16 → … пока круг не поместится.
+        val wide = ObjectMask.widen(tight, horizontal = true, vertical = true, imageW = w, imageH = h)
+        assertEquals(48f, wide[2] - wide[0], 0.01f)
+        assertEquals(8f, wide[3] - wide[1], 0.01f)
+        assertEquals((tight[0] + tight[2]) / 2, (wide[0] + wide[2]) / 2, 0.01f)
+        val prompt = ObjectMask.prompt(partial, w, h, wide)
+        assertEquals(listOf(wide[0], wide[1], wide[2], wide[3]), listOf(prompt[0].x, prompt[0].y, prompt[1].x, prompt[1].y))
+        // Надпись-полоса шире рамки только по горизонтали: рамка растёт вдоль строки, высота прежняя.
+        val line = BooleanArray(w * h) { it / w in 47..53 && it % w in 10..90 }
+        assertEquals(true to false, ObjectMask.clippedAxes(line, w, h, floatArrayOf(38f, 40f, 62f, 60f)))
+        val along = ObjectMask.widen(floatArrayOf(38f, 40f, 62f, 60f), horizontal = true, vertical = false, imageW = w, imageH = h)
+        assertEquals(listOf(26f, 40f, 74f, 60f), along.toList())
         // Рамка не выходит за кадр, а объект у края кадра рамкой не считается обрезанным.
-        val big = ObjectMask.box(partial, w, h, 3)
-        assertTrue(big[0] >= 0f && big[1] >= 0f && big[2] <= w && big[3] <= h)
+        val big = ObjectMask.widen(floatArrayOf(10f, 10f, 90f, 90f), horizontal = true, vertical = true, imageW = w, imageH = h)
+        assertEquals(listOf(0f, 0f, 100f, 100f), big.toList())
         val edge = BooleanArray(w * h) { it % w < 30 }
         assertTrue(!ObjectMask.clipped(edge, w, h, floatArrayOf(0f, 0f, 50f, 100f)))
         assertTrue(ObjectMask.isTap(MaskStroke(listOf(NPoint(0.5f, 0.5f), NPoint(0.502f, 0.5f)), 0.03f, false), w, h))
