@@ -302,6 +302,17 @@ def declutter(crop, hole, zone=48, tol=40, flat=14):
             continue  # длинная тонкая линия — оставить
         if len(ys) > 400 or max(xs.max() - xs.min(), ys.max() - ys.min()) + 1 > 40:
             continue  # крупное (рука, лицо, предмет) — модель должна это видеть
+        # Как InpaintClean.partOfLarger: продолжение по похожему цвету больше буквы — часть крупного предмета.
+        full = np.zeros_like(cand)
+        full[sl] = comp
+        mean = img[full].mean(0)
+        sim = np.abs(img - mean).max(-1) <= 30
+        sim |= full
+        lab2, _ = ndimage.label(sim, structure=np.ones((3, 3)))
+        grown = np.isin(lab2, np.unique(lab2[full]))
+        gy, gx = np.nonzero(grown)
+        if grown.sum() > 800 or max(gx.max() - gx.min(), gy.max() - gy.min()) + 1 > 40:
+            continue
         clean[sl] |= comp
     clean = dilate(clean, 2) & zone_m
     out = img.copy()

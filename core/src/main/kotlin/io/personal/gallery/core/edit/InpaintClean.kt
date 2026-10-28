@@ -125,6 +125,8 @@ object InpaintClean {
         val label = IntArray(n)
         val stack = IntArray(n)
         val members = IntArray(n)
+        val seen = IntArray(n)
+        val flood = IntArray(n)
         var current = 0
         for (start in 0 until n) {
             if (!candidate[start] || label[start] != 0) continue
@@ -159,6 +161,7 @@ object InpaintClean {
             }
             if (size0 >= 3 && isLine(size0, sx, sy, sxx, syy, sxy)) continue
             if (size0 > MAX_DETAIL_AREA || max(maxX - minX, maxY - minY) + 1 > MAX_DETAIL_SIDE) continue
+            if (partOfLarger(pixels, size, members, size0, current, seen, flood)) continue
             for (k in 0 until size0) clean[members[k]] = true
         }
         if (clean.none { it }) return pixels
@@ -179,6 +182,50 @@ object InpaintClean {
             }
         }
         return out
+    }
+
+    /**
+     * Деталь — только часть крупного предмета того же цвета: заливка по похожему цвету (не дальше 30 по каналам
+     * от среднего детали) от её пикселей выходит за размер буквы. Так уголок руки, который оценка фона приняла
+     * за деталь, остаётся, а буква на этикетке (вокруг другой цвет) — нет.
+     */
+    private fun partOfLarger(pixels: IntArray, size: Int, members: IntArray, count: Int, stamp: Int, seen: IntArray, queue: IntArray): Boolean {
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        for (k in 0 until count) {
+            val p = pixels[members[k]]
+            r += (p shr 16) and 255; g += (p shr 8) and 255; b += p and 255
+        }
+        val mr = (r / count).toInt()
+        val mg = (g / count).toInt()
+        val mb = (b / count).toInt()
+        var head = 0
+        var tail = 0
+        for (k in 0 until count) { seen[members[k]] = stamp; queue[tail++] = members[k] }
+        var minX = size
+        var minY = size
+        var maxX = -1
+        var maxY = -1
+        while (head < tail) {
+            val i = queue[head++]
+            val x = i % size
+            val y = i / size
+            minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+            if (tail > MAX_DETAIL_AREA * 2 || max(maxX - minX, maxY - minY) + 1 > MAX_DETAIL_SIDE) return true
+            for (dy in -1..1) for (dx in -1..1) {
+                val nx = x + dx
+                val ny = y + dy
+                if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue
+                val j = ny * size + nx
+                if (seen[j] == stamp) continue
+                val p = pixels[j]
+                if (abs(((p shr 16) and 255) - mr) > 30 || abs(((p shr 8) and 255) - mg) > 30 || abs((p and 255) - mb) > 30) continue
+                seen[j] = stamp
+                queue[tail++] = j
+            }
+        }
+        return false
     }
 
     /** Длинная тонкая линия: длина (4σ вдоль) не меньше 60 px, толщина не больше 0,2 длины (по моментам). */
