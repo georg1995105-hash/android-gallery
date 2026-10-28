@@ -4,6 +4,11 @@ name: Mosaic tracking evaluation
 # DaSiamRPN) на DAVIS 2017 val. Результаты — в ветку eval-track-results. Видео DAVIS не сохраняются.
 on:
   workflow_dispatch:
+    inputs:
+      stage:
+        description: 'choose — сравнение трекеров; refine — доводка VitTrack (перенос, объединение рамок, SAM 2.1)'
+        required: false
+        default: 'refine'
 
 permissions:
   contents: write
@@ -24,7 +29,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install tools
-        run: pip install --quiet opencv-contrib-python-headless numpy pillow
+        run: pip install --quiet opencv-contrib-python-headless numpy pillow onnxruntime scipy
 
       - name: DAVIS 2017 val and tracker models
         run: |
@@ -42,8 +47,20 @@ jobs:
           (cd tm && sha256sum *.onnx) | tee -a out/models.txt
           python -c "import cv2; print('opencv', cv2.__version__)" | tee -a out/models.txt
 
-      - name: Evaluate
+      - name: Evaluate (choose tracker)
+        if: inputs.stage == 'choose'
         run: python tools/track/track_eval.py DAVIS tm out
+
+      - name: Evaluate (refine VitTrack)
+        if: inputs.stage == 'refine'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p sam2
+          gh release download models-sam2-1 --pattern 'sam2_small_*.onnx' --dir sam2
+          (cd sam2 && sha256sum -c ../tools/models/sam2.sha256)
+          mv sam2/sam2_small_encoder.onnx sam2/sam2_encoder.onnx && mv sam2/sam2_small_decoder.onnx sam2/sam2_decoder.onnx
+          python tools/track/track_eval2.py DAVIS tm/vittrack.onnx sam2 out
 
       - name: Publish results to branch eval-track-results
         if: always()
