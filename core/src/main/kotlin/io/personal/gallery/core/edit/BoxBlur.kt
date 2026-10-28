@@ -1,21 +1,30 @@
 package io.personal.gallery.core.edit
 
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
  * Размытый фон холста. Один алгоритм для фото и видео, для предпросмотра и экспорта:
- * усреднение до [SIZE] пикселей по длинной стороне → [PASSES] прохода блочного размытия радиусом [RADIUS]
+ * усреднение до [size] пикселей по длинной стороне → [PASSES] прохода блочного размытия радиусом [RADIUS]
  * (≈ гауссово) → сглаженное увеличение на весь кадр. Шейдер экспорта видео повторяет эти шаги.
+ * Сила размытия задаётся размером уменьшенной копии: чем она меньше, тем сильнее размыт фон.
  */
 object BoxBlur {
+    /** Длинная сторона при наибольшей силе размытия (1). */
     const val SIZE = 64
+    /** Длинная сторона при наименьшей силе размытия (0). */
+    const val MAX_SIZE = 320
     const val RADIUS = 3
     const val PASSES = 3
 
-    /** Размер уменьшенной копии для изображения w×h. */
-    fun smallSize(w: Int, h: Int): Pair<Int, Int> {
-        val k = SIZE.toFloat() / max(w, h)
+    /** Длинная сторона уменьшенной копии для силы [strength] 0..1; шаги ползунка равномерны на глаз. */
+    fun size(strength: Float): Int =
+        (MAX_SIZE / (MAX_SIZE.toFloat() / SIZE).pow(strength.coerceIn(0f, 1f))).roundToInt()
+
+    /** Размер уменьшенной копии для изображения w×h при силе [strength]. */
+    fun smallSize(w: Int, h: Int, strength: Float = 1f): Pair<Int, Int> {
+        val k = size(strength).toFloat() / max(w, h)
         return max(1, (w * k).roundToInt()) to max(1, (h * k).roundToInt())
     }
 

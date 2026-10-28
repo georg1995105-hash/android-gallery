@@ -173,11 +173,10 @@ private data class PreviewRequest(val annotations: List<Annotation>, val crop: C
 private data class DetailRequest(val preview: PreviewRequest, val viewport: PhotoViewport, val width: Float, val height: Float, val comparing: Boolean)
 private data class PhotoDetail(val request: DetailRequest, val image: PhotoDetailPreview)
 
-/** Готовый кадр предпросмотра (без надписей) и размытый фон холста из него же. */
-private class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap, val blur: Bitmap) {
+/** Готовый кадр предпросмотра (без надписей) и основа размытого фона холста из него же. */
+private class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap, val blurBase: BlurBackground.Base) {
     fun recycle() {
         bitmap.recycle()
-        blur.recycle()
     }
 }
 
@@ -680,7 +679,7 @@ private fun PhotoStage(
                 synchronized(source) {
                     val bitmap = PhotoRenderer.renderPreview(source, PhotoEditState(crop = request.crop, annotations = request.annotations),
                         patches = controller.patches)
-                    PhotoPreview(request, bitmap, BlurBackground.fromBitmap(bitmap)).also { pending = it }
+                    PhotoPreview(request, bitmap, BlurBackground.base(bitmap)).also { pending = it }
                 }
             }
             value = ready
@@ -830,7 +829,9 @@ private fun CompositionView(
     val frame = Rect(Offset((boxW - fw * fit) / 2, (boxH - fh * fit) / 2), Size(fw * fit, fh * fit))
     val placement = CanvasMath.placement(imgW, imgH, fw, fh, canvasState)
     val image = remember(shown.bitmap) { shown.bitmap.asImageBitmap() }
-    val blur = remember(shown.blur) { shown.blur.asImageBitmap() }
+    // Фон из уже уменьшенной основы: пересчёт за доли миллисекунды, ползунок «Размытие» отзывается сразу.
+    val blurBitmap = remember(shown.blurBase, canvasState.blur) { BlurBackground.fromBase(shown.blurBase, canvasState.blur) }
+    val blur = remember(blurBitmap) { blurBitmap.asImageBitmap() }
     val currentCanvas by rememberUpdatedState(canvasState)
     val currentFrame by rememberUpdatedState(frame)
     val currentDims by rememberUpdatedState(floatArrayOf(imgW, imgH, fw, fh))
@@ -849,7 +850,7 @@ private fun CompositionView(
     ) {
         clipRect(frame.left, frame.top, frame.right, frame.bottom) {
             if (!placement.covers(fw, fh)) {
-                val src = BlurBackground.coverSource(shown.blur.width, shown.blur.height, fw, fh)
+                val src = BlurBackground.coverSource(blurBitmap.width, blurBitmap.height, fw, fh)
                 val so = IntOffset(src.left.roundToInt(), src.top.roundToInt())
                 drawImage(
                     blur,
@@ -1278,7 +1279,7 @@ private fun PhotoPanel(
             Tool.CANVAS -> {
                 val canvas = settings.draftCanvas ?: state.canvas
                 ChipRow(CanvasAspect.entries, canvas.aspect, { it.label }) {
-                    if (it != state.canvas.aspect) controller.commit(state.copy(canvas = CanvasState(aspect = it)))
+                    if (it != state.canvas.aspect) controller.commit(state.copy(canvas = CanvasState(aspect = it, blur = state.canvas.blur)))
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
@@ -1287,11 +1288,17 @@ private fun PhotoPanel(
                             onDone = { settings.draftCanvas?.let { controller.commit(state.copy(canvas = it)) } },
                             tag = "canvas_scale")
                     }
-                    IconButton(onClick = { controller.commit(state.copy(canvas = CanvasState(aspect = state.canvas.aspect))) },
+                    IconButton(onClick = { controller.commit(state.copy(canvas = CanvasState(aspect = state.canvas.aspect, blur = state.canvas.blur))) },
                         enabled = !state.canvas.copy(aspect = CanvasAspect.ORIGINAL).isIdentity,
                         modifier = Modifier.testTag("canvas_reset")) {
                         Icon(Icons.Outlined.RestartAlt, "Вписать целиком", tint = GalleryColors.PrimaryText)
                     }
+                }
+                Box(Modifier.fillMaxWidth().padding(end = 48.dp)) {
+                    ParamSlider("Размытие", canvas.blur, 0f..1f,
+                        onChange = { settings.draftCanvas = canvas.copy(blur = it) },
+                        onDone = { settings.draftCanvas?.let { controller.commit(state.copy(canvas = it)) } },
+                        tag = "canvas_blur")
                 }
             }
             Tool.TEXT -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.Center) {

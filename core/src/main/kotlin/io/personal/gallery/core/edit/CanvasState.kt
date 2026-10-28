@@ -21,15 +21,21 @@ enum class CanvasAspect(val label: String, val ratio: Float?) {
 /**
  * Холст: изображение внутри кадра выбранного формата. [scale] — множитель относительно «вписанного» размера
  * (1 — изображение целиком видно); [offsetX], [offsetY] — сдвиг центра изображения в долях кадра.
- * Свободные области заполняет размытая копия того же изображения.
+ * Свободные области заполняет размытая копия того же изображения; [blur] — сила размытия 0..1 ([BoxBlur.size]).
  */
 data class CanvasState(
     val aspect: CanvasAspect = CanvasAspect.ORIGINAL,
     val scale: Float = 1f,
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
+    val blur: Float = DEFAULT_BLUR,
 ) {
+    /** Изображение вписано в собственный кадр; сила размытия не важна — фон не виден. */
     val isIdentity: Boolean get() = aspect == CanvasAspect.ORIGINAL && scale == 1f && offsetX == 0f && offsetY == 0f
+
+    companion object {
+        const val DEFAULT_BLUR = 0.5f
+    }
 }
 
 /** Положение изображения в кадре, пиксели кадра. */

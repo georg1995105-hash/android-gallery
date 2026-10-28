@@ -39,8 +39,8 @@ data class ComposerSpec(
 /**
  * Обработка кадра видео при экспорте (OpenGL ES 2), повторяющая предпросмотр:
  * 1) мозаика — настоящая пикселизация по сетке блоков, привязанной к кадру, с мягким краем маски;
- * 2) холст — кадр выбранного формата, размытая копия текущего кадра ([BoxBlur]: усреднение до 64 px,
- *    три прохода блочного размытия) и само видео в заданном положении;
+ * 2) холст — кадр выбранного формата, размытая копия текущего кадра ([BoxBlur]: усреднение до 64–320 px
+ *    по силе размытия, три прохода блочного размытия) и само видео в заданном положении;
  * 3) надписи — растр [TextRenderer] в своём интервале времени.
  */
 class ComposerEffect(private val spec: ComposerSpec) : GlEffect {
@@ -80,7 +80,7 @@ private class ComposerProgram(private val spec: ComposerSpec, useHdr: Boolean) :
         else CanvasMath.frameSize(inputWidth, inputHeight, spec.canvas.aspect, even = true)
         outW = fw
         outH = fh
-        val (sw, sh) = BoxBlur.smallSize(inputWidth, inputHeight)
+        val (sw, sh) = BoxBlur.smallSize(inputWidth, inputHeight, spec.canvas.blur)
         smallW = sw
         smallH = sh
         try {

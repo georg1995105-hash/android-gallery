@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -235,6 +237,9 @@ class PhotoTextCanvasUiTest {
             up()
         }
         assertTrue("Сдвиг не применился: ${state().canvas}", state().canvas.offsetY < -0.02f)
+        // Ползунок «Размытие»: слабее, чем по умолчанию; копия должна совпасть с предпросмотром и при этой силе.
+        compose.onNodeWithTag("canvas_blur").performSemanticsAction(SemanticsActions.SetProgress) { it(0.1f) }
+        assertEquals("Сила размытия: ${state().canvas}", 0.1f, state().canvas.blur, 0.01f)
 
         compose.onNodeWithTag("tool_Текст").performClick()
         compose.onNodeWithTag("text_input").performTextInput("ХОЛСТ")

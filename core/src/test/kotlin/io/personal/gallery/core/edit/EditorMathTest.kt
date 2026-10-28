@@ -160,5 +160,12 @@ class EditorMathTest {
         val small = BoxBlur.downsample(IntArray(4 * 4) { if (it % 2 == 0) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }, 4, 4, 2, 2)
         assertTrue(small.all { (it and 255) in 126..128 })
         assertEquals(64 to 36, BoxBlur.smallSize(3840, 2160))
+        assertEquals(320 to 180, BoxBlur.smallSize(3840, 2160, 0f))
+        // Сила размытия: чем больше, тем меньше копия; середина — между крайними значениями.
+        val sizes = listOf(0f, 0.25f, 0.5f, 0.75f, 1f).map { BoxBlur.size(it) }
+        assertTrue(sizes.zipWithNext().all { (a, b) -> b < a })
+        assertEquals(BoxBlur.MAX_SIZE, BoxBlur.size(-1f))
+        assertEquals(BoxBlur.SIZE, BoxBlur.size(2f))
+        assertEquals(CanvasState.DEFAULT_BLUR, CanvasState().blur, 0f)
     }
 }

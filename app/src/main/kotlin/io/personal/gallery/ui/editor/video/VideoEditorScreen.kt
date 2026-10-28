@@ -281,8 +281,11 @@ private class FrameSampler {
     var version by mutableIntStateOf(0)
         private set
 
-    /** [dw]×[dh] — размер кадра видео до поворота пользователя; [turns] — поворот по часовой. */
-    fun sample(dw: Int, dh: Int, turns: Int, withBlur: Boolean): Boolean {
+    /**
+     * [dw]×[dh] — размер кадра видео до поворота пользователя; [turns] — поворот по часовой;
+     * [blur] — сила размытия фона 0..1, null — фон не нужен.
+     */
+    fun sample(dw: Int, dh: Int, turns: Int, blur: Float?): Boolean {
         val tv = view ?: return false
         if (!tv.isAvailable) return false
         val k = 320f / max(dw, dh)
@@ -309,10 +312,10 @@ private class FrameSampler {
         pixels = dst
         width = w
         height = h
-        if (withBlur) {
-            val small = BlurBackground.fromPixels(dst, w, h)
-            val (sw, sh) = io.personal.gallery.core.edit.BoxBlur.smallSize(w, h)
-            val target = blur?.takeIf { it.width == sw && it.height == sh } ?: Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888).also { blur = it }
+        if (blur != null) {
+            val small = BlurBackground.fromPixels(dst, w, h, blur)
+            val (sw, sh) = io.personal.gallery.core.edit.BoxBlur.smallSize(w, h, blur)
+            val target = this.blur?.takeIf { it.width == sw && it.height == sh } ?: Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888).also { this.blur = it }
             target.setPixels(small, 0, sw, 0, 0, sw, sh)
         }
         version++
@@ -957,7 +960,7 @@ private fun VideoStage(
         derivedStateOf { tool == VTool.MOSAIC || mosaics.any { it.visibleAt(playback.positionMs) } }
     }
     val needSample = needBlur || activeMosaic
-    val currentNeeds by rememberUpdatedState(Triple(needSample, needBlur, turns))
+    val currentNeeds by rememberUpdatedState(Triple(needSample, canvas.blur.takeIf { needBlur }, turns))
 
     // Новый кадр → чтение кадра для фона и мозаики (на следующем кадре экрана текстура уже обновлена).
     LaunchedEffect(sampler) {
@@ -1373,7 +1376,7 @@ private fun CanvasPanel(controller: VideoController) {
     val state = controller.state
     val canvas = controller.shown.canvas
     ChipRow(CanvasAspect.entries, canvas.aspect, { it.label }) {
-        if (it != state.canvas.aspect) controller.commit(state.copy(canvas = CanvasState(aspect = it)))
+        if (it != state.canvas.aspect) controller.commit(state.copy(canvas = CanvasState(aspect = it, blur = state.canvas.blur)))
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { controller.commit(state.copy(quarterTurns = (state.quarterTurns + 1) % 4, canvas = state.canvas.copy(offsetX = 0f, offsetY = 0f))) },
@@ -1386,10 +1389,16 @@ private fun CanvasPanel(controller: VideoController) {
                 onDone = { controller.draft?.let { controller.commit(it) } },
                 tag = "canvas_scale")
         }
-        IconButton(onClick = { controller.commit(state.copy(canvas = CanvasState(aspect = state.canvas.aspect))) },
+        IconButton(onClick = { controller.commit(state.copy(canvas = CanvasState(aspect = state.canvas.aspect, blur = state.canvas.blur))) },
             modifier = Modifier.testTag("canvas_reset")) {
             Icon(Icons.Outlined.RestartAlt, "Вписать целиком", tint = GalleryColors.PrimaryText)
         }
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 52.dp)) {
+        ParamSlider("Размытие", canvas.blur, 0f..1f,
+            onChange = { controller.preview(state.copy(canvas = state.canvas.copy(blur = it))) },
+            onDone = { controller.draft?.let { controller.commit(it) } },
+            tag = "canvas_blur")
     }
 }
 

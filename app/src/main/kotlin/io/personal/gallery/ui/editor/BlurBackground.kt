@@ -11,25 +11,35 @@ import kotlin.math.roundToInt
 
 /** Размытый фон холста из изображения ([BoxBlur]): маленький непрозрачный bitmap, растягиваемый на кадр. */
 object BlurBackground {
-    /** Размытая копия [src] (≤ [BoxBlur.SIZE] пикселей по длинной стороне). [src] не изменяется. */
-    fun fromBitmap(src: Bitmap): Bitmap {
-        val (sw, sh) = BoxBlur.smallSize(src.width, src.height)
-        // Промежуточное уменьшение в 4 раза крупнее итога — затем точное усреднение по площади.
-        val mw = minOf(src.width, sw * 4)
-        val mh = minOf(src.height, sh * 4)
+    /** Основа фона: пиксели [src], усреднённые до [BoxBlur.MAX_SIZE] по длинной стороне. [src] не изменяется. */
+    class Base(val pixels: IntArray, val width: Int, val height: Int)
+
+    fun base(src: Bitmap): Base {
+        val (bw, bh) = BoxBlur.smallSize(src.width, src.height, 0f)
+        // Промежуточное уменьшение в 4 раза крупнее основы — затем точное усреднение по площади.
+        val mw = minOf(src.width, bw * 4)
+        val mh = minOf(src.height, bh * 4)
         val mid = if (mw == src.width && mh == src.height && src.config == Bitmap.Config.ARGB_8888) src
         else Bitmap.createScaledBitmap(src, mw, mh, true)
         val px = IntArray(mw * mh)
         mid.getPixels(px, 0, mw, 0, 0, mw, mh)
         if (mid !== src) mid.recycle()
-        val small = BoxBlur.downsample(px, mw, mh, sw, sh)
-        BoxBlur.blur(small, sw, sh)
+        return Base(BoxBlur.downsample(px, mw, mh, bw, bh), bw, bh)
+    }
+
+    /** Размытая копия основы с силой [strength] 0..1 (≤ [BoxBlur.MAX_SIZE] пикселей по длинной стороне). */
+    fun fromBase(base: Base, strength: Float): Bitmap {
+        val small = fromPixels(base.pixels, base.width, base.height, strength)
+        val (sw, sh) = BoxBlur.smallSize(base.width, base.height, strength)
         return Bitmap.createBitmap(small, sw, sh, Bitmap.Config.ARGB_8888)
     }
 
+    /** Размытая копия [src] с силой [strength]; тот же результат, что [fromBase] от [base]([src]). */
+    fun fromBitmap(src: Bitmap, strength: Float): Bitmap = fromBase(base(src), strength)
+
     /** Из пикселей ARGB (например, кадра видео, считанного с экрана). */
-    fun fromPixels(px: IntArray, w: Int, h: Int, out: IntArray? = null): IntArray {
-        val (sw, sh) = BoxBlur.smallSize(w, h)
+    fun fromPixels(px: IntArray, w: Int, h: Int, strength: Float, out: IntArray? = null): IntArray {
+        val (sw, sh) = BoxBlur.smallSize(w, h, strength)
         val small = BoxBlur.downsample(px, w, h, sw, sh)
         BoxBlur.blur(small, sw, sh)
         if (out != null && out.size == small.size) {

@@ -501,7 +501,7 @@ object PhotoRenderer {
     /** Размытый фон холста для состояния [state]: из того же уменьшенного кадра, что и предпросмотр. */
     fun canvasBlur(source: EditorSource, state: PhotoEditState, patches: Map<String, Bitmap>): Bitmap {
         val preview = renderPreview(source, PhotoEditState(crop = state.crop, annotations = state.annotations), patches = patches)
-        return try { BlurBackground.fromBitmap(preview) } finally { preview.recycle() }
+        return try { BlurBackground.fromBitmap(preview, state.canvas.blur) } finally { preview.recycle() }
     }
 
     /** Превью результата целиком (с геометрией) из уменьшенной копии. */
