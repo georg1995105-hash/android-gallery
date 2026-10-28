@@ -347,8 +347,17 @@ class PhotoEraserUiTest {
         compose.onNodeWithTag("editor_save").performClick()
         compose.onNodeWithTag("export_confirm").performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("photo_editor").fetchSemanticsNodes().isEmpty() }
-        val copy = copies().single()
-        val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, copy)) { d, _, _ ->
+        // Сразу после публикации MediaStore на медленном эмуляторе иногда ещё отвечает «No item» — ждём, пока копия
+        // откроется (до 10 с). Копия при этом должна быть ровно одна.
+        var copy: Uri? = null
+        compose.waitUntil(10_000) {
+            copy = copies().singleOrNull()?.takeIf { c ->
+                runCatching { context.contentResolver.openInputStream(c)!!.use { it.read() } }.isSuccess
+            }
+            copy != null
+        }
+        assertEquals(1, copies().size)
+        val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, copy!!)) { d, _, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
         assertEquals(512, decoded.width)
