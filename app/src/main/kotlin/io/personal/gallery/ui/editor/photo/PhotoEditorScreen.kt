@@ -342,6 +342,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     val segmenter = remember { ObjectSegmenter(context.applicationContext) }
     DisposableEffect(segmenter) { onDispose { segmenter.close() } }
     var detecting by remember { mutableStateOf<Job?>(null) }
+    var preparing by remember { mutableStateOf<Job?>(null) }
     /** Подсказка о повторном касании показывается один раз за сеанс редактора. */
     var expandHintShown by remember { mutableStateOf(false) }
 
@@ -353,7 +354,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     BackHandler(enabled = textEditing == null) { requestExit() }
 
     val source = loaded?.getOrNull()
-    val activeJobs by rememberUpdatedState(listOfNotNull(saving, removing, detecting))
+    val activeJobs by rememberUpdatedState(listOfNotNull(saving, removing, detecting, preparing))
     DisposableEffect(source, controller) {
         onDispose {
             val jobs = activeJobs
@@ -392,6 +393,11 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         }
     }
 
+    /** Кадр, который видит пользователь: превью с уже сделанными удалениями [inpaints]. */
+    fun detectionFrame(src: EditorSource, inpaints: List<Annotation.Inpaint>) = synchronized(src) {
+        PhotoRenderer.composite(src.preview, inpaints, src.srcWidth, src.srcHeight, scale = src.previewScale, patches = controller.patches)
+    }
+
     /**
      * Автоопределение: объект под мазком [stroke] добавляется в маску закрашенным контуром — отдельной записью
      * в истории (отмена убирает только найденный контур, мазок остаётся). Новый мазок отменяет прежний поиск.
@@ -400,8 +406,9 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         val src = source ?: return
         if (!ObjectSegmenter.isAvailable(context)) return
         detecting?.cancel()
-        segmenter.cancel()
         val inpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
+        // Заранее начатый расчёт этого же кадра (prepareDetection) продолжается — касание его дождётся.
+        segmenter.cancelStale(inpaints)
         // Касание внутри уже найденного контура — другой размер выделения (часть → объект → целиком → часть).
         val tapped = if (ObjectMask.isTap(stroke, src.srcWidth, src.srcHeight)) stroke.points[stroke.points.size / 2] else null
         val previous = tapped?.let { p -> controller.state.maskStrokes.filter { it.fill && ObjectMask.contains(it.points, p) } }
@@ -411,13 +418,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             try {
                 val found = withContext(Dispatchers.Default) {
                     val operation = currentCoroutineContext()
-                    segmenter.detect(inpaints, {
-                        // Кадр, который видит пользователь: превью с уже сделанными удалениями.
-                        synchronized(src) {
-                            PhotoRenderer.composite(src.preview, inpaints, src.srcWidth, src.srcHeight,
-                                scale = src.previewScale, patches = controller.patches)
-                        }
-                    }, stroke, previous) { !operation.isActive }
+                    segmenter.detect(inpaints, { detectionFrame(src, inpaints) }, stroke, previous) { !operation.isActive }
                 }
                 val now = controller.state
                 when {
@@ -454,6 +455,27 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         }
     }
 
+    // Кодировщик выделения считается заранее — при открытии «Убрать» и после каждого удаления, — чтобы касание
+    // занимало только декодер (доли секунды), а не ещё и разбор кадра (секунды). Во время удаления не считается:
+    // LaMa и SAM не делят процессор.
+    val shownInpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
+    LaunchedEffect(source, tool, settings.autoDetect, shownInpaints, removing == null) {
+        val src = source ?: return@LaunchedEffect
+        if (tool != Tool.REMOVE || !settings.autoDetect || removing != null || !ObjectSegmenter.isAvailable(context)) return@LaunchedEffect
+        preparing?.cancel()
+        preparing = scope.launch(Dispatchers.Default) {
+            val operation = currentCoroutineContext()
+            try {
+                segmenter.prepare(shownInpaints, { detectionFrame(src, shownInpaints) }) { !operation.isActive }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Заранее — молча: при касании detect повторит и покажет ошибку.
+            } catch (e: OutOfMemoryError) {
+            }
+        }
+    }
+
     /**
      * Удаление в стороннем ластике (Google Фото, галерея телефона): бесплатные генеративные ластики крупных
      * компаний. Передаётся исходное фото только на чтение — чужой редактор сохраняет копию, оригинал не меняется.
@@ -476,6 +498,11 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         LamaInpainter.unsupportedReason(context)?.let {
             ops.message(it)
             return
+        }
+        // Заранее начатый разбор кадра больше не нужен (после удаления кадр другой) — процессор отдаётся LaMa.
+        if (preparing?.isActive == true && detecting == null) {
+            preparing?.cancel()
+            segmenter.cancel()
         }
         removing = scope.launch {
             var uncommitted: ObjectRemover.Result? = null

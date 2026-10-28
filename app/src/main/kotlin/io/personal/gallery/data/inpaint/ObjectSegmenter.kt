@@ -61,6 +61,9 @@ class ObjectSegmenter(private val context: Context) : Closeable {
     private var decoder: OrtSession? = null
     private var running: OrtSession.RunOptions? = null
 
+    /** Ключ кадра, который сейчас считает кодировщик (null — кодировщик не работает). */
+    private var encodingKey: Any? = null
+
     private var embeddingKey: Any? = null
     private var embedding: List<FloatBuffer>? = null
     private var frameW = 0
@@ -106,19 +109,28 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         }
     }
 
-    private fun <T> run(session: OrtSession, inputs: Map<String, OnnxTensor>, read: (OrtSession.Result) -> T): T {
+    private fun <T> run(
+        session: OrtSession,
+        inputs: Map<String, OnnxTensor>,
+        key: Any? = null,
+        read: (OrtSession.Result) -> T,
+    ): T {
         val options = OrtSession.RunOptions()
         try {
             synchronized(lock) {
                 if (closed) throw InpaintException("Отменено")
                 running = options
+                encodingKey = key
             }
             return session.run(inputs, options).use(read)
         } catch (e: OrtException) {
             if (e.message.orEmpty().contains("terminate", ignoreCase = true)) throw InpaintException("Отменено")
             throw InpaintException("Не удалось выделить объект: ${e.message.orEmpty().take(160)}")
         } finally {
-            synchronized(lock) { running = null }
+            synchronized(lock) {
+                running = null
+                encodingKey = null
+            }
             options.close()
             inputs.values.forEach { it.close() }
         }
@@ -150,7 +162,7 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         }
         val start = System.nanoTime()
         val tensor = OnnxTensor.createTensor(environment, input, longArrayOf(1, 3, SIDE.toLong(), SIDE.toLong()))
-        val out = run(encoder, mapOf(encoder.inputNames.first() to tensor)) { result ->
+        val out = run(encoder, mapOf(encoder.inputNames.first() to tensor), key) { result ->
             FEATURES.map { (name, _) ->
                 val buffer = (result.get(name).get() as OnnxTensor).floatBuffer
                 ByteBuffer.allocateDirect(buffer.remaining() * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
@@ -165,6 +177,19 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         frameH = h
         embeddingKey = key
     }
+
+    /**
+     * Заранее загружает модели и считает кодировщик для кадра [key] (из [image]), чтобы касание потом
+     * занимало только декодер. Тот же ключ, что у [detect]; если кадр уже посчитан — ничего не делает.
+     * Вызывать не из главного потока.
+     */
+    fun prepare(key: Any, image: () -> Bitmap, isCancelled: () -> Boolean = { false }) =
+        synchronized(workLock) {
+            if (closed || isCancelled()) return@synchronized
+            val (enc, _) = sessions()
+            if (isCancelled()) return@synchronized
+            embed(key, image, enc, env!!)
+        }
 
     /**
      * Объект под мазком [stroke] (доли исходника). [key] — что изображено на кадре: при том же ключе кодировщик
@@ -287,6 +312,14 @@ class ObjectSegmenter(private val context: Context) : Closeable {
     /** Прерывает текущий расчёт модели (если он идёт). */
     fun cancel() {
         synchronized(lock) { running?.runCatching { setTerminate(true) } }
+    }
+
+    /**
+     * Прерывает текущий расчёт, кроме кодировщика кадра [key]: его результат нужен новому касанию (заранее
+     * начатый расчёт того же кадра не выбрасывается).
+     */
+    fun cancelStale(key: Any) {
+        synchronized(lock) { if (encodingKey != key) running?.runCatching { setTerminate(true) } }
     }
 
     private fun release() {

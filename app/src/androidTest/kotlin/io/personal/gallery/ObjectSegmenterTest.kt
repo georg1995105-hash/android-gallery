@@ -125,6 +125,41 @@ class ObjectSegmenterTest {
         }
     }
 
+    @Test
+    fun preparedFrameMakesTapUseOnlyDecoder() {
+        val image = poster()
+        val segmenter = ObjectSegmenter(testContext)
+        try {
+            var start = System.nanoTime()
+            segmenter.prepare("poster", { image })
+            val prepareMs = (System.nanoTime() - start) / 1_000_000
+            val encoderMs = segmenter.lastEncoderMs
+            assertTrue("Кодировщик не посчитан заранее", encoderMs > 0)
+            val tap = MaskStroke(listOf(NPoint(cx / w, cy / h)), 0.03f, false)
+            // Касание того же кадра: «отмена устаревшего» не трогает готовый кадр, кодировщик не пересчитывается.
+            segmenter.cancelStale("poster")
+            start = System.nanoTime()
+            val found = segmenter.detect("poster", { error("Кодировщик не должен пересчитываться для того же кадра") }, tap)
+            val tapMs = (System.nanoTime() - start) / 1_000_000
+            Log.i(TAG, "prepared: prepare $prepareMs ms (encoder $encoderMs ms), tap $tapMs ms")
+            assertTrue("Касание не нашло значок", found.isNotEmpty())
+            assertEquals(0L, segmenter.lastEncoderMs)
+
+            // Касание во время заранее начатого расчёта того же кадра ждёт его, а не начинает заново.
+            val other = poster()
+            val background = Thread { runCatching { segmenter.prepare("other", { other }) } }.apply { start() }
+            Thread.sleep(300)
+            segmenter.cancelStale("other")
+            val again = segmenter.detect("other", { error("Расчёт заранее того же кадра должен использоваться") }, tap)
+            background.join()
+            assertTrue("Касание во время расчёта заранее не нашло значок", again.isNotEmpty())
+            other.recycle()
+        } finally {
+            segmenter.close()
+            image.recycle()
+        }
+    }
+
     private companion object {
         const val TAG = "ObjectSegmenterTest"
     }
