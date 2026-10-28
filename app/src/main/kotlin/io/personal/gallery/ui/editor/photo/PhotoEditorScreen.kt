@@ -338,6 +338,8 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     val segmenter = remember { ObjectSegmenter(context.applicationContext) }
     DisposableEffect(segmenter) { onDispose { segmenter.close() } }
     var detecting by remember { mutableStateOf<Job?>(null) }
+    /** Подсказка о повторном касании показывается один раз за сеанс редактора. */
+    var expandHintShown by remember { mutableStateOf(false) }
 
     fun requestExit() {
         detecting?.cancel()
@@ -423,7 +425,13 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     }
                     previous != null -> controller.commit(now.copy(maskStrokes = now.maskStrokes - stroke - previous.toSet() + found))
                     found.isEmpty() -> ops.message("Объект не выделен — уберётся только закрашенное")
-                    else -> controller.commit(now.copy(maskStrokes = now.maskStrokes + found))
+                    else -> {
+                        controller.commit(now.copy(maskStrokes = now.maskStrokes + found))
+                        if (tapped != null && !expandHintShown) {
+                            expandHintShown = true
+                            ops.message("Коснитесь выделенного ещё раз — выделится крупнее")
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e

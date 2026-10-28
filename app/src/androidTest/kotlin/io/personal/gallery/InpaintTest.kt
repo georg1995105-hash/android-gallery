@@ -1,8 +1,10 @@
 package io.personal.gallery
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Paint
 import android.graphics.Rect
 import android.content.ContentUris
 import android.content.ContentValues
@@ -180,6 +182,41 @@ class InpaintTest {
         // С уменьшением: большая сторона не меньше 512.
         val small = RegionReader.read(context, uri, rect, w, h, minSide = 300)
         assertEquals(400, small.width)
+    }
+
+    /**
+     * Фото владельца: QR-код на этикетке вплотную к строкам текста. На месте QR должна остаться ровная этикетка,
+     * а не «строка» из обрывков соседних букв (LaMa продолжала текст в дыру).
+     */
+    @Test
+    fun holeNextToTextOnLabelFillsPlainSurface() {
+        assertNull(LamaInpainter.unsupportedReason(context))
+        val size = LamaInpainter.SIZE
+        val label = Color.rgb(232, 233, 230)
+        val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(image)
+        c.drawColor(Color.rgb(40, 95, 60))
+        c.drawRect(40f, 40f, 472f, 472f, Paint().apply { color = label })
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(25, 25, 25); textSize = 24f; isFakeBoldText = true }
+        listOf("MAC ID:", "23S18CF5E511D67", "FRU P/N:04X6022", "EC#:640130").forEachIndexed { i, t -> c.drawText(t, 60f, 110f + i * 44, text) }
+        c.drawText("8SSW10A11527L1CZ46705BN", 120f, 320f, text)
+        // Дыра — место QR справа от строк: 300..440 × 70..280.
+        val hole = Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8)
+        Canvas(hole).drawRect(300f, 70f, 440f, 280f, Paint().apply { color = Color.WHITE })
+        val out = LamaInpainter(context).use { it.inpaint(image, hole) }
+        var dark = 0
+        var total = 0
+        var diff = 0L
+        for (y in 74 until 276) for (x in 304 until 436) {
+            val p = out.getPixel(x, y)
+            val lum = (Color.red(p) * 3 + Color.green(p) * 6 + Color.blue(p)) / 10
+            if (lum < 150) dark++
+            diff += channelDiff(p, label)
+            total++
+        }
+        Log.i("InpaintTest", "label hole: dark ${dark * 100f / total}%, mean diff ${diff / total}")
+        assertTrue("На месте QR дорисован текст: ${dark * 100f / total}% тёмных пикселей", dark < total * 0.01f)
+        assertTrue("На месте QR не цвет этикетки: ${diff / total}", diff / total < 20)
     }
 
     @Test

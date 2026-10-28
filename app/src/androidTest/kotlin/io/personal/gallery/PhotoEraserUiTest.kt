@@ -30,6 +30,7 @@ import io.personal.gallery.ui.editor.photo.PhotoViewportKey
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -177,6 +178,10 @@ class PhotoEraserUiTest {
         )
         undo(PhotoEditState(maskStrokes = listOf(brush)))
         redo(found)
+        // Подсказка о повторном касании показывается один раз и не должна закрывать «Убрать».
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText("Коснитесь выделенного ещё раз", substring = true).fetchSemanticsNodes().isEmpty()
+        }
         compose.onNodeWithTag("remove_apply").performClick()
         compose.waitUntil(120_000) { state().annotations.isNotEmpty() }
         val removed = state().annotations.single() as io.personal.gallery.core.edit.Annotation.Inpaint
