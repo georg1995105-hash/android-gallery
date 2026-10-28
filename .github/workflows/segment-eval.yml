@@ -1,0 +1,79 @@
+name: Segment model export and evaluation
+
+# Автоопределение объекта для умного ластика: экспорт MobileSAM (Apache-2.0) в ONNX из закреплённых исходников
+# и весов, проверка на синтетическом постере и фото вместе с LaMa. Результаты — в ветку eval-segment-results.
+# ONNX для сборок приложения публикуются в служебный выпуск только по флагу publish_models.
+on:
+  workflow_dispatch:
+    inputs:
+      publish_models:
+        description: 'Опубликовать ONNX в служебный выпуск models-mobilesam-1 (хранилище моделей для сборок)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: segment-eval
+  cancel-in-progress: true
+
+jobs:
+  segment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install tools
+        run: |
+          pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          pip install --quiet timm onnx onnxruntime numpy scipy pillow
+
+      - name: MobileSAM sources and weights (pinned)
+        run: |
+          git clone -q https://github.com/ChaoningZhang/MobileSAM.git mobilesam
+          git -C mobilesam checkout -q f706ad9c4eb7f219c00d9050e46328518ffb65d2
+          echo "6dbb90523a35330fedd7f1d3dfc66f995213d81b29a5ca8108dbcdd4e37d6c2f  mobilesam/weights/mobile_sam.pt" | sha256sum -c -
+
+      - name: Export ONNX
+        run: |
+          python tools/segment/export_mobilesam.py mobilesam mobilesam/weights/mobile_sam.pt models
+          (cd models && sha256sum *.onnx | tee SHA256SUMS)
+
+      - name: Fetch LaMa (pinned)
+        run: tools/models/fetch_lama.sh
+
+      - name: Evaluate
+        run: |
+          python tools/segment/segment_eval.py models app/src/main/assets/models/lama_fp32.onnx out
+          cp models/SHA256SUMS out/
+          lscpu | grep -E 'Model name|^CPU\(s\)' > out/cpu.txt
+
+      - name: Publish results to branch eval-segment-results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan eval-segment-results
+          git rm -rq --cached .
+          mkdir -p results && cp out/* results/
+          git add results
+          git commit -qm "Segment evaluation ${{ github.run_number }}"
+          git push -f origin eval-segment-results
+
+      - name: Publish models (service release, not an app release)
+        if: inputs.publish_models == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view models-mobilesam-1 >/dev/null 2>&1; then
+            echo "::error::Выпуск models-mobilesam-1 уже есть; модели в нём не перезаписываются"
+            exit 1
+          fi
+          gh release create models-mobilesam-1 models/mobilesam_encoder.onnx models/mobilesam_decoder.onnx models/SHA256SUMS \
+            --prerelease --title "Модели: MobileSAM ONNX (служебное хранилище, не выпуск приложения)" \
+            --notes "MobileSAM (Apache-2.0, ChaoningZhang/MobileSAM f706ad9, веса sha256 6dbb9052…), экспорт tools/segment/export_mobilesam.py, запуск ${{ github.run_id }}."
