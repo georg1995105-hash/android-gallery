@@ -15,7 +15,10 @@ import kotlin.math.sqrt
  * Размер рамки не может скакнуть больше [Params.maxStep] за кадр и занять больше [Params.maxArea] кадра —
  * рамка ограничивается, а не теряется. Пока объекта нет, раз в [Params.redetectEvery] кадров и на каждой склейке
  * он ищется: на прежнем месте, затем по всему кадру (корреляция яркости с шаблоном → проверка VitTrack).
- * Пороги подобраны на DAVIS 2017 со склейками тем же кодом (tools/track/jvm).
+ * Возврат подтверждается отрезком (уверенность и цвет за [Params.validateFrames] кадров по исходному и свежему
+ * виду объекта), ложный — отменяется задним числом.
+ * Пороги подобраны на DAVIS 2017 со склейками тем же кодом (tools/track/jvm, 28.10.2026): объект закрыт в 92,9 %
+ * кадров (прежнее слежение 92,8 %), мозаика без объекта — 4,8 % кадров чужого плана (было 100 %); без склеек 93,2 %.
  */
 class ObjectFollow(private val tracker: VitTracker, private val params: Params = Params()) {
     /** Кадр: ARGB w×h и момент. */
@@ -30,7 +33,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         /** Сколько слабых кадров подряд (без склейки) — объект ушёл; Int.MAX_VALUE — только по склейкам. */
         val lostAfter: Int = 8,
         /** Уверенность, нужная, чтобы признать объект вернувшимся (и чтобы продолжить после склейки). */
-        val reacquire: Float = 0.45f,
+        val reacquire: Float = 0.35f,
         /** Склейка: средняя разница яркости уменьшенных кадров больше этой доли… */
         val cut: Float = 0.12f,
         /** …и разница гистограмм яркости (0..1) больше этой. */
@@ -47,7 +50,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
          * Возврат объекта — ещё и по сходству цвета с исходным видом (коэффициент Бхаттачарии гистограмм 0..1):
          * VitTrack один даёт чужим объектам уверенность до 0,4.
          */
-        val minColor: Float = 0f,
+        val minColor: Float = 0.6f,
         /**
          * Проверка возврата отрезком: после находки объект ведётся [validateFrames] кадров; если средняя уверенность
          * ниже [acceptScore] или медиана сходства цвета ниже [acceptColor] — это был чужой объект: находка
@@ -55,8 +58,8 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
          * По одному кадру чужие объекты на DAVIS неотличимы: уверенность у них до 0,5, у вернувшегося — от 0,34.
          */
         val validateFrames: Int = 10,
-        val acceptScore: Float = 0f,
-        val acceptColor: Float = 0f,
+        val acceptScore: Float = 0.40f,
+        val acceptColor: Float = 0.88f,
     )
 
     private var box: VitTracker.Box = VitTracker.Box(0, 0, 1, 1)
