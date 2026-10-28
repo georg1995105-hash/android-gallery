@@ -72,6 +72,7 @@ jobs:
           unzip -v "$APK" 'assets/models/sam2_small_*.onnx' | tee sam.txt
           grep -q "Stored.*assets/models/sam2_small_encoder.onnx" sam.txt
           grep -q "Stored.*assets/models/sam2_small_decoder.onnx" sam.txt
+          unzip -v "$APK" assets/models/vittrack.onnx | grep -q "Stored.*assets/models/vittrack.onnx"
           unzip -l "$APK" 'lib/*' | tee libs.txt
           if grep -q "lib/x86\|lib/armeabi" libs.txt; then echo "Unexpected ABI in release APK"; exit 1; fi
           ls -l "$APK"

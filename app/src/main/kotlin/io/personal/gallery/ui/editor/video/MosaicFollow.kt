@@ -1,0 +1,231 @@
+package io.personal.gallery.ui.editor.video
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import io.personal.gallery.core.edit.MosaicKey
+import io.personal.gallery.core.edit.MosaicMath
+import io.personal.gallery.core.edit.MosaicRegion
+import io.personal.gallery.core.edit.MosaicTracking
+import io.personal.gallery.core.edit.NRect
+import io.personal.gallery.core.edit.VitTracker
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.Closeable
+import java.io.FileInputStream
+import java.nio.FloatBuffer
+import java.nio.channels.FileChannel
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Мозаика, которая сама следует за объектом: VitTrack (OpenCV zoo, Apache-2.0, 0,7 МБ, локально) ведёт рамку
+ * области по кадрам от текущего момента вперёд до конца области и назад до её начала; рамки становятся
+ * контрольными точками ([MosaicTracking]). На DAVIS 2017 — tools/track/track_eval.py, track_eval2.py.
+ */
+class MosaicFollower(private val context: Context) : Closeable {
+    companion object {
+        const val ASSET = "models/vittrack.onnx"
+
+        /** Длинная сторона кадра для слежения (DAVIS, на котором проверен трекер, — 854×480). */
+        const val TRACK_SIDE = 640
+
+        /** Мозаика кадра закрывает рамки соседних кадров в пределах ±UNION_MS (быстрое движение). */
+        const val UNION_MS = 80L
+
+        /** Память на пачку декодированных кадров. */
+        internal const val BATCH_BYTES = 96L * 1024 * 1024
+
+        fun isAvailable(context: Context): Boolean =
+            runCatching { context.assets.openFd(ASSET).use { it.length > 100_000 } }.getOrDefault(false)
+    }
+
+    /** Итог: точки движения на промежутке [fromMs]..[toMs] и где объект терялся. */
+    class Result(val keys: List<MosaicKey>, val fromMs: Long, val toMs: Long, val lost: List<LongRange>) {
+        /** Область [region] с движением по следу (точки вне промежутка остаются). */
+        fun applyTo(region: MosaicRegion) = MosaicTracking.apply(region, keys, fromMs, toMs)
+    }
+
+    private var env: OrtEnvironment? = null
+    private var session: OrtSession? = null
+
+    private fun session(): Pair<OrtEnvironment, OrtSession> {
+        session?.let { return env!! to it }
+        val environment = OrtEnvironment.getEnvironment()
+        val buffer = context.assets.openFd(ASSET).use { fd ->
+            FileInputStream(fd.fileDescriptor).use { it.channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength) }
+        }
+        val s = OrtSession.SessionOptions().use { o ->
+            o.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+            environment.createSession(buffer, o)
+        }
+        env = environment
+        session = s
+        return environment to s
+    }
+
+    private fun model(environment: OrtEnvironment, s: OrtSession): (FloatArray, FloatArray) -> VitTracker.Output = { t, search ->
+        val inputs = mapOf(
+            "template" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(t), longArrayOf(1, 3, 128, 128)),
+            "search" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(search), longArrayOf(1, 3, 256, 256)),
+        )
+        try {
+            s.run(inputs, setOf("output1", "output2", "output3")).use { r ->
+                fun read(name: String): FloatArray {
+                    val b = (r.get(name).get() as OnnxTensor).floatBuffer
+                    return FloatArray(b.remaining()).also { b.get(it) }
+                }
+                VitTracker.Output(read("output1"), read("output2"), read("output3"))
+            }
+        } finally {
+            inputs.values.forEach { it.close() }
+        }
+    }
+
+    /**
+     * Ведёт область [region] от момента [timeMs] (мс исходного файла) до её концов. [onProgress] — 0..1.
+     * Отмена — через корутину. Вызывать не из главного потока.
+     */
+    suspend fun follow(uri: Uri, info: VideoInfo, region: MosaicRegion, timeMs: Long, onProgress: (Float) -> Unit): Result {
+        val pose = MosaicMath.pose(region, timeMs) ?: error("Область в этот момент не показывается")
+        val (environment, s) = session()
+        val times = info.framesUs.takeIf { it.isNotEmpty() } ?: error("Нет списка кадров видео")
+        val endUs = min(region.endMs, info.durationUs / 1000) * 1000
+        val first = times.indexOfFirst { it >= region.startMs * 1000 }.coerceAtLeast(0)
+        val last = times.indexOfLast { it < endUs }.coerceAtLeast(first)
+        val start = times.indices.minBy { abs(times[it] - timeMs * 1000) }.coerceIn(first, last)
+        // Больше ~30 кадров в секунду трекеру не нужно: у видео 60 к/с — каждый второй кадр.
+        val step = if (info.frameRate > 40f) 2 else 1
+        val forward = (start + step..last step step).toList()
+        val backward = (start - step downTo first step step).toList()
+        val total = max(1, forward.size + backward.size)
+        var done = 0
+
+        FrameReader(context, uri, info, times).use { frames ->
+            val f0 = frames.frame(start)
+            val dw = f0.w.toFloat()
+            val dh = f0.h.toFloat()
+            val b = MosaicMath.bounds(region, pose, info.displayWidth.toFloat(), info.displayHeight.toFloat())
+            val box = VitTracker.clip(
+                VitTracker.Box((b.left * dw).roundToInt(), (b.top * dh).roundToInt(),
+                    ((b.right - b.left) * dw).roundToInt(), ((b.bottom - b.top) * dh).roundToInt()),
+                f0.w, f0.h, 10,
+            )
+            val startSample = MosaicTracking.Sample(timeMs, toFraction(box, dw, dh))
+            fun run(indices: List<Int>): List<MosaicTracking.Sample> {
+                val tracker = VitTracker(model(environment, s))
+                tracker.init(f0.pixels, f0.w, f0.h, box)
+                val out = ArrayList<MosaicTracking.Sample>(indices.size + 1)
+                out += startSample
+                frames.each(indices) { i, fr ->
+                    val found = tracker.update(fr.pixels, fr.w, fr.h)
+                    out += MosaicTracking.Sample(times[i] / 1000, found?.let { toFraction(it, dw, dh) })
+                    done++
+                    onProgress(done.toFloat() / total)
+                }
+                return out
+            }
+            val ahead = run(forward)
+            currentCoroutineContext().ensureActive()
+            val behind = run(backward)
+            val keys = MosaicTracking.follow(pose, behind, UNION_MS).drop(1).reversed() +
+                MosaicTracking.follow(pose, ahead, UNION_MS)
+            val simple = MosaicTracking.simplify(keys)
+            val fromMs = behind.last().timeMs
+            val toMs = ahead.last().timeMs
+            return Result(simple, fromMs, toMs, MosaicTracking.lostRanges(ahead + behind))
+        }
+    }
+
+    private fun toFraction(b: VitTracker.Box, w: Float, h: Float) = NRect(b.x / w, b.y / h, (b.x + b.w) / w, (b.y + b.h) / h)
+
+    override fun close() {
+        session?.runCatching { close() }
+        session = null
+    }
+}
+
+/** Кадр для слежения: ARGB, длинная сторона [MosaicFollower.TRACK_SIDE], в ориентации зрителя. */
+internal class TrackFrame(val pixels: IntArray, val w: Int, val h: Int)
+
+/**
+ * Кадры видео по номерам (в порядке показа, [times] — их метки). Пачкой подряд — MediaMetadataRetriever.
+ * getFramesAtIndex (один проход декодера); если число кадров у него не совпадает с [times] или пачка не
+ * читается — по одному кадру по времени (getScaledFrameAtTime, OPTION_CLOSEST).
+ */
+internal class FrameReader(context: Context, uri: Uri, private val info: VideoInfo, private val times: LongArray) : Closeable {
+    private val retriever = MediaMetadataRetriever().apply { setDataSource(context, uri) }
+    private var byIndex = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toIntOrNull() == times.size
+    private val outW: Int
+    private val outH: Int
+
+    init {
+        val k = MosaicFollower.TRACK_SIDE.toFloat() / max(info.displayWidth, info.displayHeight)
+        outW = max(16, (info.displayWidth * k).roundToInt())
+        outH = max(16, (info.displayHeight * k).roundToInt())
+    }
+
+    fun frame(index: Int): TrackFrame {
+        if (byIndex) {
+            runCatching { retriever.getFrameAtIndex(index) }.getOrNull()?.let { return convert(it) }
+            byIndex = false
+        }
+        return convert(byTime(index))
+    }
+
+    /** Кадры [indices] (по возрастанию или убыванию номера) по порядку. */
+    suspend fun each(indices: List<Int>, use: (Int, TrackFrame) -> Unit) {
+        if (indices.isEmpty()) return
+        // Пачка подряд идущих кадров (с пропусками при шаге 2 декодируются и пропущенные) в пределах памяти.
+        val step = if (indices.size < 2) 1 else abs(indices[1] - indices[0])
+        val perFrame = max(1L, info.width.toLong() * info.height * 4)
+        val batch = (MosaicFollower.BATCH_BYTES / perFrame / step).toInt().coerceIn(1, 16)
+        var pos = 0
+        while (pos < indices.size) {
+            currentCoroutineContext().ensureActive()
+            val chunk = indices.subList(pos, min(indices.size, pos + batch))
+            val lo = chunk.min()
+            val hi = chunk.max()
+            val decoded: List<Bitmap>? = if (byIndex) {
+                runCatching { retriever.getFramesAtIndex(lo, hi - lo + 1) }.getOrNull().also { if (it == null) byIndex = false }
+            } else null
+            for (i in chunk) {
+                currentCoroutineContext().ensureActive()
+                val bmp = decoded?.getOrNull(i - lo) ?: byTime(i)
+                use(i, convert(bmp))
+            }
+            decoded?.forEach { it.recycle() }
+            pos += chunk.size
+        }
+    }
+
+    private fun byTime(index: Int): Bitmap =
+        retriever.getScaledFrameAtTime(times[index], MediaMetadataRetriever.OPTION_CLOSEST, outW, outH)
+            ?: retriever.getFrameAtTime(times[index], MediaMetadataRetriever.OPTION_CLOSEST)
+            ?: error("Кадр ${times[index] / 1000} мс не читается")
+
+    /** В ориентацию зрителя (если кадр отдан без поворота) и к размеру слежения. */
+    private fun convert(src: Bitmap): TrackFrame {
+        var b = src
+        val wantLandscape = info.displayWidth >= info.displayHeight
+        if (info.rotation % 180 != 0 && (b.width >= b.height) != wantLandscape) {
+            val m = Matrix().apply { postRotate(info.rotation.toFloat()) }
+            b = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true).also { if (it !== src) src.recycle() }
+        }
+        val scaled = if (b.width == outW && b.height == outH) b else Bitmap.createScaledBitmap(b, outW, outH, true).also { if (it !== b) b.recycle() }
+        val argb = if (scaled.config == Bitmap.Config.ARGB_8888) scaled else scaled.copy(Bitmap.Config.ARGB_8888, false).also { scaled.recycle() }
+        val px = IntArray(outW * outH)
+        argb.getPixels(px, 0, outW, 0, 0, outW, outH)
+        argb.recycle()
+        return TrackFrame(px, outW, outH)
+    }
+
+    override fun close() = retriever.release()
+}

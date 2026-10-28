@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -445,6 +446,31 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
 
     fun tempDir() = File(context.cacheDir, "export").apply { mkdirs() }
 
+    val follower = remember { MosaicFollower(context.applicationContext) }
+    DisposableEffect(follower) { onDispose { follower.close() } }
+
+    /** Мозаика [id] следует за объектом под ней: от текущего кадра вперёд и назад до концов области. */
+    fun followMosaic(id: Long) {
+        val c = controller ?: return
+        val i = info ?: return
+        val region = c.state.mosaics.firstOrNull { it.id == id } ?: return
+        val t = playback.positionMs
+        if (!region.visibleAt(t)) {
+            ops.message("Перейдите к кадру, где мозаика стоит на объекте")
+            return
+        }
+        runJob("Мозаика следует за объектом…") {
+            val res = withContext(Dispatchers.Default) { follower.follow(uri, i, region, t) { progress = it } }
+            val s = c.state
+            c.commit(s.copy(mosaics = s.mosaics.map { if (it.id == id) res.applyTo(it) else it }))
+            ops.message(
+                if (res.lost.isEmpty()) "Мозаика следует за объектом: ${fmt(res.fromMs)}–${fmt(res.toMs)}"
+                else "Объект терялся: " + res.lost.take(3).joinToString { "${fmt(it.first)}–${fmt(it.last)}" } +
+                    ". Проверьте мозаику там; её можно поправить пальцем",
+            )
+        }
+    }
+
     fun saveVideo(mode: SaveMode) {
         val e = controller?.state ?: return
         val i = info ?: return
@@ -710,6 +736,8 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                                 },
                                 brush = mosaicBrush,
                                 onBrush = { mosaicBrush = it },
+                                canFollow = remember { MosaicFollower.isAvailable(context) },
+                                onFollow = { selectedMosaic?.let { followMosaic(it) } },
                             )
                             VTool.AUDIO -> AudioPanel(
                                 edit = c.state,
@@ -1415,6 +1443,8 @@ private fun MosaicPanel(
     onBlock: (Float, Boolean) -> Unit,
     brush: Float,
     onBrush: (Float) -> Unit,
+    canFollow: Boolean,
+    onFollow: () -> Unit,
 ) {
     var draftBlock by remember(block) { mutableFloatStateOf(block) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1444,6 +1474,13 @@ private fun MosaicPanel(
         ) {
             Icon(if (atKey) Icons.Outlined.RemoveCircleOutline else Icons.Outlined.AddCircleOutline,
                 if (atKey) "Убрать точку движения" else "Точка движения здесь", tint = GalleryColors.PrimaryText)
+        }
+        if (canFollow) {
+            val can = selected != null && selected.visibleAt(t)
+            IconButton(onClick = onFollow, enabled = can, modifier = Modifier.testTag("mosaic_follow")) {
+                Icon(Icons.Outlined.TrackChanges, "Следить за объектом",
+                    tint = if (can) GalleryColors.Accent else GalleryColors.MutedText)
+            }
         }
         if (mode == MosaicTool.BRUSH) {
             Box(Modifier.weight(1f)) { ParamSlider("Кисть", brush, 0.01f..0.15f, onBrush, tag = "mosaic_brush") }
