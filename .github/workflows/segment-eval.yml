@@ -34,6 +34,14 @@ on:
         description: 'Экспортировать SAM 2.1 small и опубликовать в служебный выпуск из tools/models/sam2.release'
         required: false
         default: 'false'
+      fp16_check:
+        description: 'Веса LaMa и SAM 2.1 в float16: проверить, что результат не меняется'
+        required: false
+        default: 'false'
+      publish_fp16:
+        description: 'Опубликовать float16-веса (вместе с fp16_check) в служебные выпуски models-sam2-2 и models-lama-1'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -137,6 +145,24 @@ jobs:
           cd tools/segment && python coco_bench.py ../../coco/instances_val2017.json ../../coco/img ../../models \
             ../../app/src/main/assets/models/lama_fp32.onnx ../../out ${{ inputs.compare_sam2 == 'true' && 'false' || 'true' }}
 
+      - name: Weights in float16 (same result check)
+        if: inputs.fp16_check == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pip install --quiet pycocotools
+          [ -f coco/instances_val2017.json ] || { curl -fsSL --retry 3 -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip && mkdir -p coco/img && unzip -q -j ann.zip annotations/instances_val2017.json -d coco; }
+          mkdir -p sam32 sam16 fp16
+          gh release download models-sam2-1 --pattern 'sam2_small_*.onnx' --dir sam32
+          (cd sam32 && sha256sum -c ../tools/models/sam2.sha256)
+          mv sam32/sam2_small_encoder.onnx sam32/sam2_encoder.onnx && mv sam32/sam2_small_decoder.onnx sam32/sam2_decoder.onnx
+          for f in sam2_encoder sam2_decoder; do python tools/models/fp16_weights.py sam32/$f.onnx sam16/$f.onnx; done
+          python tools/models/fp16_weights.py app/src/main/assets/models/lama_fp32.onnx fp16/lama_fp16.onnx
+          cp sam16/sam2_encoder.onnx fp16/sam2_small_encoder.onnx && cp sam16/sam2_decoder.onnx fp16/sam2_small_decoder.onnx
+          (cd fp16 && sha256sum *.onnx | tee SHA256SUMS && ls -l) | tee out/fp16_models.txt
+          cd tools/segment && python fp16_check.py ../../app/src/main/assets/models/lama_fp32.onnx ../../fp16/lama_fp16.onnx \
+            ../../sam32 ../../sam16 ../../coco/instances_val2017.json ../../coco/img ../../out
+
       - name: Publish results to branch eval-segment-results
         run: |
           git config user.name "github-actions[bot]"
@@ -179,3 +205,19 @@ jobs:
           gh release create "$TAG" sam2pub/sam2_small_encoder.onnx sam2pub/sam2_small_decoder.onnx sam2pub/SHA256SUMS \
             --prerelease --title "Модели: SAM 2.1 small ONNX (служебное хранилище, не выпуск приложения)" \
             --notes "SAM 2.1 hiera small (Apache-2.0, facebookresearch/sam2), экспорт tools/segment/export_sam2.py, запуск ${{ github.run_id }}."
+
+      - name: Publish float16 weights (service releases, not an app release)
+        if: inputs.fp16_check == 'true' && inputs.publish_fp16 == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for TAG in models-sam2-2 models-lama-1; do
+            if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::Выпуск $TAG уже есть"; exit 1; fi
+          done
+          (cd fp16 && sha256sum sam2_small_*.onnx > SAM2SUMS && sha256sum lama_fp16.onnx > LAMASUMS)
+          gh release create models-sam2-2 fp16/sam2_small_encoder.onnx fp16/sam2_small_decoder.onnx fp16/SAM2SUMS \
+            --prerelease --title "Модели: SAM 2.1 small ONNX, веса float16 (служебное хранилище)" \
+            --notes "Из models-sam2-1 через tools/models/fp16_weights.py (расчёт в float32), проверка tools/segment/fp16_check.py, запуск ${{ github.run_id }}."
+          gh release create models-lama-1 fp16/lama_fp16.onnx fp16/LAMASUMS \
+            --prerelease --title "Модели: LaMa ONNX, веса float16 (служебное хранилище)" \
+            --notes "Из Carve/LaMa-ONNX lama_fp32.onnx (tools/models/lama_fp32.sha256) через tools/models/fp16_weights.py (расчёт в float32), проверка tools/segment/fp16_check.py, запуск ${{ github.run_id }}."
