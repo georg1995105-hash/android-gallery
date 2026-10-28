@@ -83,6 +83,24 @@ class ObjectMaskTest {
     }
 
     @Test
+    fun objectClippedByStrokeBoxGetsWiderBox() {
+        val w = 100
+        val h = 100
+        val obj = disc(w, h, 50f, 50f, 30f)
+        // Мазок по трети круга: круг упирается в рамку мазка → нужна рамка шире.
+        val partial = MaskStroke(listOf(NPoint(0.4f, 0.5f), NPoint(0.6f, 0.5f)), 0.04f, false)
+        assertTrue(ObjectMask.clipped(obj, w, h, partial))
+        // Мазок, охвативший весь круг: рамка круг не режет.
+        val around = MaskStroke(listOf(NPoint(0.1f, 0.1f), NPoint(0.9f, 0.9f)), 0.04f, false)
+        assertTrue(!ObjectMask.clipped(obj, w, h, around))
+        val tight = ObjectMask.prompt(partial, w, h)
+        val wide = ObjectMask.prompt(partial, w, h, wide = true)
+        assertEquals((tight[1].x - tight[0].x) * 2, wide[1].x - wide[0].x, 0.01f)
+        assertEquals((tight[0].x + tight[1].x) / 2, (wide[0].x + wide[1].x) / 2, 0.01f)
+        assertTrue(ObjectMask.isTap(MaskStroke(listOf(NPoint(0.5f, 0.5f), NPoint(0.502f, 0.5f)), 0.03f, false), w, h))
+    }
+
+    @Test
     fun rasterizedStrokeCoversItsWidth() {
         val m = ObjectMask.rasterize(MaskStroke(listOf(NPoint(0.1f, 0.5f), NPoint(0.9f, 0.5f)), 0.1f, false), 100, 100)
         assertTrue(m[50 * 100 + 50] && m[46 * 100 + 50] && m[54 * 100 + 50])

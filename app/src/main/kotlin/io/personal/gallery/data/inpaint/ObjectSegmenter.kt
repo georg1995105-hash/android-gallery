@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.ObjectMask
+import io.personal.gallery.core.edit.PromptPoint
 import java.io.Closeable
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -171,27 +172,36 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             if (isCancelled()) throw InpaintException("Отменено")
             val w = frameW
             val h = frameH
-            val prompt = ObjectMask.prompt(stroke, w, h)
-            val coords = FloatArray(prompt.size * 2)
-            prompt.forEachIndexed { i, p -> coords[2 * i] = p.x; coords[2 * i + 1] = p.y }
-            val labels = FloatArray(prompt.size) { prompt[it].label.toFloat() }
-            val n = prompt.size.toLong()
-            val inputs = mapOf(
-                "image_embeddings" to OnnxTensor.createTensor(environment, embedding!!.duplicate(), longArrayOf(1, 256, 64, 64)),
-                "point_coords" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(coords), longArrayOf(1, n, 2)),
-                "point_labels" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(labels), longArrayOf(1, n)),
-                "mask_input" to OnnxTensor.createTensor(environment, FloatBuffer.allocate(256 * 256), longArrayOf(1, 1, 256, 256)),
-                "has_mask_input" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(floatArrayOf(0f)), longArrayOf(1)),
-                "orig_im_size" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(floatArrayOf(h.toFloat(), w.toFloat())), longArrayOf(2)),
-            )
-            val mask = run(dec, inputs) { result ->
-                val logits = (result.get(0) as OnnxTensor).floatBuffer
-                BooleanArray(w * h) { logits.get(it) > 0f }
+            val seed = ObjectMask.rasterize(stroke, w, h)
+            // Мазок: сначала рамка мазка; если объект в неё упёрся (мазок прошёл по части объекта) — рамка шире.
+            var selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h), w, h), seed, w, h)
+            if (!ObjectMask.isTap(stroke, w, h) && ObjectMask.clipped(selected, w, h, stroke)) {
+                if (isCancelled()) throw InpaintException("Отменено")
+                selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, wide = true), w, h), seed, w, h)
             }
             if (isCancelled()) throw InpaintException("Отменено")
-            val selected = ObjectMask.select(mask, ObjectMask.rasterize(stroke, w, h), w, h)
             ObjectMask.outlines(selected, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }
         }
+
+    /** Маска декодера по подсказке [prompt] (пиксели кадра w×h): true — объект. */
+    private fun decode(dec: OrtSession, environment: OrtEnvironment, prompt: List<PromptPoint>, w: Int, h: Int): BooleanArray {
+        val coords = FloatArray(prompt.size * 2)
+        prompt.forEachIndexed { i, p -> coords[2 * i] = p.x; coords[2 * i + 1] = p.y }
+        val labels = FloatArray(prompt.size) { prompt[it].label.toFloat() }
+        val n = prompt.size.toLong()
+        val inputs = mapOf(
+            "image_embeddings" to OnnxTensor.createTensor(environment, embedding!!.duplicate(), longArrayOf(1, 256, 64, 64)),
+            "point_coords" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(coords), longArrayOf(1, n, 2)),
+            "point_labels" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(labels), longArrayOf(1, n)),
+            "mask_input" to OnnxTensor.createTensor(environment, FloatBuffer.allocate(256 * 256), longArrayOf(1, 1, 256, 256)),
+            "has_mask_input" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(floatArrayOf(0f)), longArrayOf(1)),
+            "orig_im_size" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(floatArrayOf(h.toFloat(), w.toFloat())), longArrayOf(2)),
+        )
+        return run(dec, inputs) { result ->
+            val logits = (result.get(0) as OnnxTensor).floatBuffer
+            BooleanArray(w * h) { logits.get(it) > 0f }
+        }
+    }
 
     /** Прерывает текущий расчёт модели (если он идёт). */
     fun cancel() {

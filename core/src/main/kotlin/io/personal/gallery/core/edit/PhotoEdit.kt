@@ -106,8 +106,12 @@ object InpaintMath {
     /** Ширина размытия края смешивания в пикселях области: мягкий переход без видимого шва. */
     fun featherPx(regionSidePx: Float): Float = maxOf(2f, regionSidePx * 0.006f)
 
-    /** Расширение маски для модели: захватить ореол и тень объекта. */
-    fun dilationPx(regionSidePx: Float): Float = maxOf(3f, regionSidePx * 0.012f)
+    /**
+     * Расширение маски для модели: захватить ореол, кайму и тень объекта. Область ≈ 3 стороны маски, так что
+     * 3 % области ≈ 9 % размера объекта. При 1,2 % LaMa по оставшейся кайме дорисовывала объект заново
+     * (tools/segment/segment_eval.py: ошибка 48 против 2,5 у идеальной маски).
+     */
+    fun dilationPx(regionSidePx: Float): Float = maxOf(3f, regionSidePx * 0.03f)
 }
 
 /**

@@ -25,26 +25,62 @@ object ObjectMask {
     /** Наибольшее число точек вдоль мазка в подсказке. */
     private const val STROKE_POINTS = 6
 
-    /** Касание без заметного движения — одна точка; иначе — рамка мазка и точки вдоль него. */
-    fun prompt(stroke: MaskStroke, imageW: Int, imageH: Int): List<PromptPoint> {
+    /** Касание: мазок без заметного движения. */
+    fun isTap(stroke: MaskStroke, imageW: Int, imageH: Int): Boolean {
         val maxSide = max(imageW, imageH).toFloat()
+        val xs = stroke.points.map { it.x * imageW }
+        val ys = stroke.points.map { it.y * imageH }
+        return max(xs.max() - xs.min(), ys.max() - ys.min()) < max(stroke.width * maxSide / 2, maxSide * 0.01f)
+    }
+
+    /** Рамка мазка с его шириной в пикселях изображения: left, top, right, bottom. */
+    fun box(stroke: MaskStroke, imageW: Int, imageH: Int): FloatArray {
+        val r = stroke.width * max(imageW, imageH) / 2
+        return floatArrayOf(
+            stroke.points.minOf { it.x } * imageW - r, stroke.points.minOf { it.y } * imageH - r,
+            stroke.points.maxOf { it.x } * imageW + r, stroke.points.maxOf { it.y } * imageH + r,
+        )
+    }
+
+    /**
+     * Касание — одна точка; мазок — рамка мазка и точки вдоль него. [wide] — рамка вдвое больше: мазок прошёл
+     * только по части объекта, и тесная рамка его обрезала ([clipped]).
+     */
+    fun prompt(stroke: MaskStroke, imageW: Int, imageH: Int, wide: Boolean = false): List<PromptPoint> {
         val pts = stroke.points.map { it.x * imageW to it.y * imageH }
-        val r = stroke.width * maxSide / 2
-        val x0 = pts.minOf { it.first }
-        val x1 = pts.maxOf { it.first }
-        val y0 = pts.minOf { it.second }
-        val y1 = pts.maxOf { it.second }
-        if (max(x1 - x0, y1 - y0) < max(r, maxSide * 0.01f)) {
+        if (isTap(stroke, imageW, imageH)) {
             val (x, y) = pts[pts.size / 2]
             return listOf(PromptPoint(x, y, 1), PromptPoint(0f, 0f, -1))
         }
-        val box = listOf(PromptPoint(x0 - r, y0 - r, 2), PromptPoint(x1 + r, y1 + r, 3))
+        var (x0, y0, x1, y1) = box(stroke, imageW, imageH)
+        if (wide) {
+            val cx = (x0 + x1) / 2
+            val cy = (y0 + y1) / 2
+            val hw = x1 - x0
+            val hh = y1 - y0
+            x0 = cx - hw; x1 = cx + hw; y0 = cy - hh; y1 = cy + hh
+        }
+        val box = listOf(PromptPoint(x0, y0, 2), PromptPoint(x1, y1, 3))
         val n = min(STROKE_POINTS, pts.size)
         val along = (0 until n).map { i ->
             val (x, y) = pts[if (n == 1) 0 else (i * (pts.size - 1).toFloat() / (n - 1)).roundToInt()]
             PromptPoint(x, y, 1)
         }
         return box + along
+    }
+
+    /** Объект упирается в рамку мазка (занимает больше 10 % её периметра) — значит, он больше мазка. */
+    fun clipped(mask: BooleanArray, w: Int, h: Int, stroke: MaskStroke): Boolean {
+        val (l, t, r, b) = box(stroke, w, h)
+        val x0 = l.toInt().coerceIn(0, w - 1)
+        val x1 = r.toInt().coerceIn(0, w - 1)
+        val y0 = t.toInt().coerceIn(0, h - 1)
+        val y1 = b.toInt().coerceIn(0, h - 1)
+        var on = 0
+        var total = 0
+        for (x in x0..x1) { total += 2; if (mask[y0 * w + x]) on++; if (mask[y1 * w + x]) on++ }
+        for (y in y0..y1) { total += 2; if (mask[y * w + x0]) on++; if (mask[y * w + x1]) on++ }
+        return on > total * 0.1f
     }
 
     /** Мазок на сетке w×h (true — закрашено); [stroke] в долях изображения, ширина — доля длинной стороны. */
