@@ -48,6 +48,15 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
          * VitTrack один даёт чужим объектам уверенность до 0,4.
          */
         val minColor: Float = 0f,
+        /**
+         * Проверка возврата отрезком: после находки объект ведётся [validateFrames] кадров; если средняя уверенность
+         * ниже [acceptScore] или медиана сходства цвета ниже [acceptColor] — это был чужой объект: находка
+         * отменяется задним числом (кадры без мозаики), это место на этом плане больше не принимается.
+         * По одному кадру чужие объекты на DAVIS неотличимы: уверенность у них до 0,5, у вернувшегося — от 0,34.
+         */
+        val validateFrames: Int = 10,
+        val acceptScore: Float = 0f,
+        val acceptColor: Float = 0f,
     )
 
     private var box: VitTracker.Box = VitTracker.Box(0, 0, 1, 1)
@@ -58,6 +67,12 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     private val templates = ArrayList<Gray>(2)
     private var colorRef = FloatArray(0)
     private var initialArea = 1f
+    private val steps = ArrayList<Step>()
+    private var provStart = -1
+    private var provBox: VitTracker.Box? = null
+    private val provScores = ArrayList<Float>()
+    private val provColors = ArrayList<Float>()
+    private val rejected = ArrayList<VitTracker.Box>()
 
     /** Для проверки: лучшая уверенность последнего поиска ушедшего объекта (−1 — поиска на этом кадре не было). */
     var lastSearchScore = -1f
@@ -83,9 +98,15 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         templates.clear()
         templates += Gray.cut(frame, start)
         colorRef = colorHist(frame, start)
+        steps.clear()
+        provStart = -1
+        rejected.clear()
     }
 
-    /** Следующий кадр (по порядку слежения — вперёд или назад по времени). */
+    /**
+     * Следующий кадр (по порядку слежения — вперёд или назад по времени). Итог по кадру может уточниться позже
+     * (отмена ложного возврата) — окончательные итоги даёт [result].
+     */
     fun next(frame: Frame): Step {
         val t = thumb(frame)
         val cut = prevThumb?.let { isCut(it, t) } ?: false
@@ -93,11 +114,55 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         lastCut = cut
         lastSearchScore = -1f
         lastSearchColor = -1f
+        if (cut) {
+            // Новый план: проверка отрезком решается на прежнем плане, отвергнутые места относились к нему.
+            if (provStart >= 0) decide()
+            rejected.clear()
+        }
+        val step = step(frame, cut)
+        steps += step
+        if (provStart >= 0) {
+            provScores += step.score
+            if (step.box != null && (steps.size - provStart) % 2 == 1) provColors += similarity(colorRef, colorHist(frame, step.box))
+            if (step.box == null || steps.size - provStart >= params.validateFrames) decide()
+        }
+        return steps.last()
+    }
+
+    /** Окончательные итоги по всем кадрам после [init]. */
+    fun result(): List<Step> {
+        if (provStart >= 0) decide()
+        return steps
+    }
+
+    /** Решение по отрезку после находки: подтвердить или отменить задним числом. */
+    private fun decide() {
+        val start = provStart
+        provStart = -1
+        val meanScore = if (provScores.isEmpty()) 0f else provScores.sum() / provScores.size
+        val color = provColors.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }
+        if (meanScore >= params.acceptScore && color >= params.acceptColor) return
+        provBox?.let { rejected += it }
+        for (k in start until steps.size) steps[k] = Step(steps[k].timeMs, null, steps[k].score)
+        present = false
+        lostFor = 0
+    }
+
+    private fun startProvisional(found: VitTracker.Box) {
+        if (params.acceptScore <= 0f && params.acceptColor <= 0f) return
+        provStart = steps.size
+        provBox = found
+        provScores.clear()
+        provColors.clear()
+    }
+
+    private fun step(frame: Frame, cut: Boolean): Step {
         if (present) {
             val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, box)
             if (cut) {
                 // После склейки объект должен подтвердиться и уверенностью, и цветом — иначе это другой план.
                 if (score >= params.reacquire && similarity(colorRef, colorHist(frame, found)) >= params.minColor) {
+                    startProvisional(found)
                     return accept(frame, found, score)
                 }
                 present = false
@@ -153,6 +218,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         for (c in near + propose(frame)) {
             val (found, score) = tracker.probe(frame.pixels, frame.w, frame.h, c)
             if (score < params.reacquire * 0.5f || !plausibleSize(found, frame)) continue
+            if (rejected.any { iou(it, found) > 0.3f }) continue
             val color = similarity(colorRef, colorHist(frame, found))
             if (score >= params.reacquire && color < params.minColor) continue
             if (score > bestScore) {
@@ -166,7 +232,15 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         val b = bestBox ?: return null
         if (bestScore < params.reacquire) return null
         box = b
+        startProvisional(b)
         return accept(frame, b, bestScore)
+    }
+
+    private fun iou(a: VitTracker.Box, b: VitTracker.Box): Float {
+        val ix = max(0, min(a.x + a.w, b.x + b.w) - max(a.x, b.x))
+        val iy = max(0, min(a.y + a.h, b.y + b.h) - max(a.y, b.y))
+        val inter = (ix * iy).toFloat()
+        return inter / max(1f, (a.w * a.h + b.w * b.h).toFloat() - inter)
     }
 
     private fun plausibleSize(b: VitTracker.Box, f: Frame): Boolean =

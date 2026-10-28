@@ -135,8 +135,7 @@ fun evaluate(clip: Clip, first: Int, variant: String, params: ObjectFollow.Param
         val follow = ObjectFollow(tracker, params)
         follow.init(ObjectFollow.Frame(time(first), clip.frames[first], w, h), start)
         for (i in first + 1 until clip.frames.size) {
-            val step = follow.next(ObjectFollow.Frame(time(i), clip.frames[i], w, h))
-            samples += MosaicTracking.Sample(time(i), step.box?.let(frac))
+            follow.next(ObjectFollow.Frame(time(i), clip.frames[i], w, h))
             if (diag) {
                 if (gapAt == null) { Diag.plainFrames++; if (follow.lastCut) Diag.falseCutsPlain++ }
                 if (i == gapAt) { Diag.gapStarts++; if (follow.lastCut) Diag.gapCutsFound++ }
@@ -147,6 +146,7 @@ fun evaluate(clip: Clip, first: Int, variant: String, params: ObjectFollow.Param
                 }
             }
         }
+        for (st in follow.result()) samples += MosaicTracking.Sample(st.timeMs, st.box?.let(frac))
     }
     stats.ms += (System.nanoTime() - t0) / 1_000_000
     stats.frames += clip.frames.size - first - 1
@@ -188,14 +188,11 @@ fun main(args: Array<String>) {
     val out = File(args[2]).apply { mkdirs() }
     val names = File(root, "ImageSets/2017/val.txt").readLines().map { it.trim() }.filter { it.isNotEmpty() }
     val variants = linkedMapOf<String, ObjectFollow.Params?>("hold" to null)
-    variants["cutonly re0.45"] = ObjectFollow.Params(lostAfter = Int.MAX_VALUE, reacquire = 0.45f)
     variants["hyst8 re0.45"] = ObjectFollow.Params(lostAfter = 8)
-    variants["hyst8 re0.55"] = ObjectFollow.Params(lostAfter = 8, reacquire = 0.55f)
-    variants["hyst8 keep0.3 re0.45"] = ObjectFollow.Params(lostAfter = 8, keep = 0.3f)
-    variants["hyst8 re0.45 cut-low"] = ObjectFollow.Params(lostAfter = 8, cut = 0.08f, cutHist = 0.12f)
-    variants["hyst8 re0.5 cut-low"] = ObjectFollow.Params(lostAfter = 8, reacquire = 0.5f, cut = 0.08f, cutHist = 0.12f)
-    variants["hyst8 re0.45 color0.6"] = ObjectFollow.Params(lostAfter = 8, minColor = 0.6f)
-    variants["hyst8 re0.45 color0.75 cut-low"] = ObjectFollow.Params(lostAfter = 8, minColor = 0.75f, cut = 0.08f, cutHist = 0.12f)
+    for ((re, acc, col) in listOf(Triple(0.35f, 0.40f, 0.80f), Triple(0.35f, 0.45f, 0.80f), Triple(0.40f, 0.45f, 0.85f),
+        Triple(0.35f, 0.40f, 0.85f), Triple(0.30f, 0.40f, 0.85f))) {
+        variants["v3 re$re acc$acc col$col"] = ObjectFollow.Params(reacquire = re, acceptScore = acc, acceptColor = col, minColor = 0.6f)
+    }
     val cutStats = variants.keys.associateWith { Stats() }
     val plainStats = variants.keys.associateWith { Stats() }
     var prev: Seq? = null
@@ -216,7 +213,7 @@ fun main(args: Array<String>) {
             val gts: List<BooleanArray?> = gt.subList(0, split) + List(gap) { null } + gt.subList(split, gt.size)
             val cut = Clip(frames, gts, a.w, a.h)
             for ((v, p) in variants) {
-                val d = v == "hyst8 re0.45"
+                val d = v == "v3 re0.35 acc0.4 col0.85"
                 evaluate(plain, first, v, p, env, plainStats.getValue(v), null, null, d)
                 evaluate(cut, first, v, p, env, cutStats.getValue(v), split + gap, split, d)
             }
@@ -229,7 +226,7 @@ fun main(args: Array<String>) {
         append(cutStats.entries.joinToString(",\n") { "  \"${it.key}\": ${it.value.json()}" })
         append("\n },\n \"plain\": {\n")
         append(plainStats.entries.joinToString(",\n") { "  \"${it.key}\": ${it.value.json()}" })
-        append("\n },\n \"diag_hyst8\": ${Diag.json()}\n}\n")
+        append("\n },\n \"diag_v3\": ${Diag.json()}\n}\n")
     }
     File(out, "follow_eval.json").writeText(json)
     println(json)

@@ -130,11 +130,12 @@ class MosaicFollower(private val context: Context) : Closeable {
                 val out = ArrayList<MosaicTracking.Sample>(indices.size + 1)
                 out += startSample
                 frames.each(indices) { i, fr ->
-                    val step = follow.next(ObjectFollow.Frame(times[i] / 1000, fr.pixels, fr.w, fr.h))
-                    out += MosaicTracking.Sample(times[i] / 1000, step.box?.let { toFraction(it, dw, dh) })
+                    follow.next(ObjectFollow.Frame(times[i] / 1000, fr.pixels, fr.w, fr.h))
                     done++
                     onProgress(done.toFloat() / total)
                 }
+                // Итоги — после прохода: ложный «возврат» объекта отменяется задним числом.
+                for (st in follow.result()) out += MosaicTracking.Sample(st.timeMs, st.box?.let { toFraction(it, dw, dh) })
                 return out
             }
             val ahead = run(forward)
