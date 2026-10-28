@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Brush
@@ -97,6 +99,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
@@ -124,6 +127,7 @@ import io.personal.gallery.core.edit.StrokeKind
 import io.personal.gallery.core.edit.TextItem
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
+import io.personal.gallery.data.inpaint.ObjectSegmenter
 import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.editor.BlurBackground
@@ -147,6 +151,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -242,6 +247,9 @@ private class ToolSettings {
     var fillColor by mutableIntStateOf(0xFF000000.toInt())
     var maskErase by mutableStateOf(false)
     var maskWidth by mutableFloatStateOf(0.03f)
+    /** Ластик: объект под мазком или касанием выделяется целиком (MobileSAM). */
+    var autoDetect by mutableStateOf(true)
+    var detecting by mutableStateOf(false)
     /** Черновик геометрии во время жеста кадрирования или ползунка горизонта. */
     var draftCrop by mutableStateOf<CropState?>(null)
     /** Черновик холста во время жеста или ползунка. */
@@ -326,15 +334,19 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     var comparing by remember { mutableStateOf(false) }
     val inpainter = remember { LamaInpainter(context.applicationContext) }
     DisposableEffect(inpainter) { onDispose { inpainter.close() } }
+    val segmenter = remember { ObjectSegmenter(context.applicationContext) }
+    DisposableEffect(segmenter) { onDispose { segmenter.close() } }
+    var detecting by remember { mutableStateOf<Job?>(null) }
 
     fun requestExit() {
+        detecting?.cancel()
         if (saving != null || removing != null) return
         if (controller.state.hasUnsavedWork) confirmExit = true else onClose(null)
     }
     BackHandler(enabled = textEditing == null) { requestExit() }
 
     val source = loaded?.getOrNull()
-    val activeJobs by rememberUpdatedState(listOfNotNull(saving, removing))
+    val activeJobs by rememberUpdatedState(listOfNotNull(saving, removing, detecting))
     DisposableEffect(source, controller) {
         onDispose {
             val jobs = activeJobs
@@ -373,8 +385,54 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         }
     }
 
+    /**
+     * Автоопределение: объект под мазком [stroke] добавляется в маску закрашенным контуром — отдельной записью
+     * в истории (отмена убирает только найденный контур, мазок остаётся). Новый мазок отменяет прежний поиск.
+     */
+    fun detectObject(stroke: MaskStroke) {
+        val src = source ?: return
+        if (!ObjectSegmenter.isAvailable(context)) return
+        detecting?.cancel()
+        segmenter.cancel()
+        val inpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
+        detecting = scope.launch {
+            settings.detecting = true
+            try {
+                val found = withContext(Dispatchers.Default) {
+                    val operation = currentCoroutineContext()
+                    segmenter.detect(inpaints, {
+                        // Кадр, который видит пользователь: превью с уже сделанными удалениями.
+                        synchronized(src) {
+                            PhotoRenderer.composite(src.preview, inpaints, src.srcWidth, src.srcHeight,
+                                scale = src.previewScale, patches = controller.patches)
+                        }
+                    }, stroke) { !operation.isActive }
+                }
+                val now = controller.state
+                when {
+                    stroke !in now.maskStrokes -> Unit // мазок уже отменён
+                    found.isEmpty() -> ops.message("Объект не выделен — уберётся только закрашенное")
+                    else -> controller.commit(now.copy(maskStrokes = now.maskStrokes + found))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: InpaintException) {
+                if (e.message != "Отменено") ops.message(e.message ?: "Не удалось выделить объект")
+            } catch (e: Exception) {
+                ops.message("Не удалось выделить объект: ${e.message ?: e.javaClass.simpleName}")
+            } catch (e: OutOfMemoryError) {
+                ops.message("Недостаточно памяти для выделения объекта")
+            } finally {
+                if (detecting === currentCoroutineContext().job) {
+                    detecting = null
+                    settings.detecting = false
+                }
+            }
+        }
+    }
+
     /** Умный ластик: запуск модели по маске; по успеху — одна запись в истории отмены. */
-    fun removeObject(strokes: List<MaskStroke>) {
+    fun removeObject() {
         val src = source ?: return
         if (removing != null) return
         LamaInpainter.unsupportedReason(context)?.let {
@@ -384,7 +442,11 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         removing = scope.launch {
             var uncommitted: ObjectRemover.Result? = null
             try {
+                // Выделение объекта ещё идёт — удаляется уже с найденным контуром.
+                detecting?.join()
                 val before = controller.state
+                val strokes = before.maskStrokes
+                if (strokes.none { !it.erase }) return@launch
                 val result = withContext(Dispatchers.Default) {
                     val operation = currentCoroutineContext()
                     ObjectRemover.remove(context, uri, src, before.annotations, controller.patches, strokes, inpainter) {
@@ -516,6 +578,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                         editingIndex = textEditing?.index,
                         onEditText = { startText(it) },
                         onCreateText = { x, y -> startText(null, x, y) },
+                        onMaskStroke = { if (settings.autoDetect && !it.erase) detectObject(it) },
                         modifier = modifier,
                     )
                 }
@@ -662,6 +725,7 @@ private fun PhotoStage(
     editingIndex: Int?,
     onEditText: (Int) -> Unit,
     onCreateText: (Float, Float) -> Unit,
+    onMaskStroke: (MaskStroke) -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -795,6 +859,7 @@ private fun PhotoStage(
                     viewport = viewport.transform(NPoint(centroid.x, centroid.y), NPoint(pan.x, pan.y), zoom,
                         boxW, boxH, bitmap.width * fit, bitmap.height * fit)
                 },
+                onMaskStroke = onMaskStroke,
             )
         }
     }
@@ -938,6 +1003,7 @@ private fun ToolOverlay(
     settings: ToolSettings,
     crop: CropState,
     onViewTransform: (Offset, Offset, Float) -> Unit,
+    onMaskStroke: (MaskStroke) -> Unit,
 ) {
     val livePoints = remember { mutableStateListOf<NPoint>() }
     var liveRect by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
@@ -954,6 +1020,7 @@ private fun ToolOverlay(
     val currentCrop by rememberUpdatedState(crop)
     val currentMapping by rememberUpdatedState(mapping)
     val currentViewTransform by rememberUpdatedState(onViewTransform)
+    val currentOnMaskStroke by rememberUpdatedState(onMaskStroke)
 
     val gestureModifier = when (tool) {
         Tool.DRAW -> Modifier.pointerInput(mapping, drawMode, drawColor, drawWidth, state) {
@@ -1072,6 +1139,7 @@ private fun ToolOverlay(
                     if (!multiTouch && !cancelled && livePoints.isNotEmpty()) {
                         val stroke = MaskStroke(livePoints.toList(), maskWidth, maskErase)
                         controller.commit(controller.state.copy(maskStrokes = controller.state.maskStrokes + stroke))
+                        currentOnMaskStroke(stroke)
                     }
                 } finally {
                     livePoints.clear()
@@ -1160,12 +1228,21 @@ private fun ToolOverlay(
         ) {
             val k = mapping.screenPerSource
             val color = if (tool == Tool.REMOVE) Color(0xFFFF3B30) else GalleryColors.Accent
-            fun draw(points: List<NPoint>, width: Float, erase: Boolean) {
+            fun draw(points: List<NPoint>, width: Float, erase: Boolean, fill: Boolean = false) {
                 if (points.isEmpty()) return
                 val pts = points.map { mapping.normToScreen(it) }
                 val w = width * maxSide * k
                 val blend = if (erase) BlendMode.Clear else BlendMode.SrcOver
-                if (pts.size == 1) {
+                if (fill && pts.size >= 3) {
+                    // Найденный объект: закрашенный контур с обводкой, как в маске для модели.
+                    val outline = Path().apply {
+                        moveTo(pts[0].x, pts[0].y)
+                        pts.drop(1).forEach { lineTo(it.x, it.y) }
+                        close()
+                    }
+                    drawPath(outline, color, blendMode = blend)
+                    drawPath(outline, color, style = Stroke(width = w, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = blend)
+                } else if (pts.size == 1) {
                     drawCircle(color, w / 2, pts[0], blendMode = blend)
                 } else {
                     drawPath(
@@ -1180,7 +1257,7 @@ private fun ToolOverlay(
                 }
             }
             if (tool == Tool.REMOVE) {
-                state.maskStrokes.forEach { draw(it.points, it.width, it.erase) }
+                state.maskStrokes.forEach { draw(it.points, it.width, it.erase, it.fill) }
                 draw(livePoints, maskWidth, maskErase)
             } else {
                 draw(livePoints, settings.redactWidth, false)
@@ -1271,7 +1348,7 @@ private fun PhotoPanel(
     source: EditorSource,
     controller: EditorController,
     settings: ToolSettings,
-    onRemove: (List<MaskStroke>) -> Unit,
+    onRemove: () -> Unit,
     onAddText: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1339,6 +1416,7 @@ private fun PhotoPanel(
             }
             Tool.REMOVE -> {
                 val unsupported = remember { LamaInpainter.unsupportedReason(context) }
+                val autoAvailable = remember { ObjectSegmenter.isAvailable(context) }
                 if (unsupported != null) {
                     Text(unsupported, color = GalleryColors.SecondaryText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
                 } else {
@@ -1346,6 +1424,20 @@ private fun PhotoPanel(
                         IconToggle(listOf(false, true), settings.maskErase,
                             { if (it) Icons.Outlined.FormatColorReset else Icons.Outlined.Brush },
                             { if (it) "Ластик" else "Кисть" }) { settings.maskErase = it }
+                        if (autoAvailable) {
+                            // «Авто»: касание или мазок по объекту выделяет его целиком.
+                            IconButton(onClick = { settings.autoDetect = !settings.autoDetect },
+                                modifier = Modifier.padding(start = 4.dp).testTag("remove_auto")
+                                    .semantics { selected = settings.autoDetect }) {
+                                if (settings.detecting) {
+                                    CircularProgressIndicator(Modifier.size(22.dp), color = GalleryColors.Accent, strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Outlined.AutoAwesome,
+                                        if (settings.autoDetect) "Автовыделение объекта: включено" else "Автовыделение объекта: выключено",
+                                        tint = if (settings.autoDetect) GalleryColors.Accent else GalleryColors.MutedText)
+                                }
+                            }
+                        }
                         Box(Modifier.weight(1f)) {
                             EditorSlider(
                                 value = settings.maskWidth,
@@ -1355,7 +1447,7 @@ private fun PhotoPanel(
                             )
                         }
                         Button(
-                            onClick = { onRemove(state.maskStrokes) },
+                            onClick = onRemove,
                             enabled = state.maskStrokes.any { !it.erase },
                             colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
                             modifier = Modifier.testTag("remove_apply"),

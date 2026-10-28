@@ -13,3 +13,18 @@
 
 Модель скачивается только при сборке (`fetch_lama.sh`, проверка SHA-256) и кладётся в APK без сжатия.
 Приложение не обращается к сети.
+
+# Модель автовыделения объекта
+
+| | |
+|---|---|
+| Модель | MobileSAM (Zhang et al., «Faster Segment Anything: Towards Lightweight SAM for Mobile Applications», 2023) |
+| Исходники и веса | [ChaoningZhang/MobileSAM](https://github.com/ChaoningZhang/MobileSAM), коммит `f706ad9`, `weights/mobile_sam.pt` sha256 `6dbb9052…6c2f` |
+| Лицензия | Apache-2.0 |
+| Файлы | `mobilesam_encoder.onnx`, `mobilesam_decoder.onnx`; SHA-256 в `mobilesam.sha256`, выпуск-хранилище в `mobilesam.release` |
+| Экспорт | `tools/segment/export_mobilesam.py` в `.github/workflows/segment-eval.yml` (там же проверка качества) |
+| Вход | кодировщик: `image` float [1,3,1024,1024] RGB 0..255 (вписано в 1024, остаток — средний цвет SAM); декодер — стандартный SamOnnxModel |
+| Движок | ONNX Runtime Android (тот же, что у LaMa), CPU |
+
+Кодировщик считается один раз на кадр, декодер — на каждый мазок или касание. Модели скачиваются только при
+сборке (`fetch_sam.sh`, проверка SHA-256, нужен `GH_TOKEN`) и кладутся в APK без сжатия.

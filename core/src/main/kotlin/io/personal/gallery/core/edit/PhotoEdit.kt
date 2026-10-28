@@ -64,8 +64,11 @@ sealed interface Annotation {
     data class Inpaint(val region: NRect, val strokes: List<MaskStroke>, val patchKey: String) : Annotation
 }
 
-/** Мазок маски умного ластика. [width] — доля большей стороны исходника; [erase] — стирание маски. */
-data class MaskStroke(val points: List<NPoint>, val width: Float, val erase: Boolean)
+/**
+ * Мазок маски умного ластика. [width] — доля большей стороны исходника; [erase] — стирание маски.
+ * [fill] — замкнутый контур, закрашенный внутри (объект, найденный автоопределением); [width] — обводка контура.
+ */
+data class MaskStroke(val points: List<NPoint>, val width: Float, val erase: Boolean, val fill: Boolean = false)
 
 object InpaintMath {
     /**

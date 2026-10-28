@@ -99,8 +99,9 @@ class PhotoEraserUiTest {
 
     private fun state(): PhotoEditState = compose.onNodeWithTag("photo_editor").fetchSemanticsNode().config[PhotoEditorStateKey]
     private fun viewport(): PhotoViewport = compose.onNodeWithTag("editor_viewport").fetchSemanticsNode().config[PhotoViewportKey]
-    private fun tool(label: String) {
+    private fun tool(label: String, auto: Boolean = false) {
         compose.onNodeWithTag("tool_$label").performClick()
+        if (label == "Убрать" && !auto) compose.manualMask()
         waitRendered(state())
     }
     private fun waitRendered(expected: PhotoEditState) {
@@ -148,6 +149,33 @@ class PhotoEraserUiTest {
         compose.onNodeWithText("1:1").assertIsSelected()
         compose.onNodeWithTag("editor_redo").performClick()
         compose.onNodeWithText("Исходные").assertIsSelected()
+    }
+
+    @Test
+    fun autoDetectOutlinesObjectUnderTapAsSeparateUndoStepAndRemovalUsesIt() {
+        openEditor()
+        tool("Убрать", auto = true)
+        compose.onNodeWithTag("remove_auto").assertIsSelected()
+        // Касание по чёрному квадрату 8×8 в центре: модель выделяет его целиком отдельным шагом истории.
+        dot()
+        val brush = state().maskStrokes.single()
+        compose.waitUntil(90_000) { state().maskStrokes.any { it.fill } }
+        val found = state()
+        val outline = found.maskStrokes.filter { it.fill }
+        assertEquals(brush, found.maskStrokes.first())
+        val xs = outline.flatMap { s -> s.points.map { it.x } }
+        val ys = outline.flatMap { s -> s.points.map { it.y } }
+        // Контур — вокруг квадрата 252..260 из 512, не весь кадр.
+        assertTrue("Контур не вокруг объекта: ${xs.minOrNull()}..${xs.maxOrNull()}", xs.min() > 0.4f && xs.max() < 0.6f)
+        assertTrue("Контур не вокруг объекта: ${ys.minOrNull()}..${ys.maxOrNull()}", ys.min() > 0.4f && ys.max() < 0.6f)
+        assertTrue("Контур не охватывает квадрат", xs.min() < 252f / 512 && xs.max() > 260f / 512)
+        undo(PhotoEditState(maskStrokes = listOf(brush)))
+        redo(found)
+        compose.onNodeWithTag("remove_apply").performClick()
+        compose.waitUntil(120_000) { state().annotations.isNotEmpty() }
+        val removed = state().annotations.single() as io.personal.gallery.core.edit.Annotation.Inpaint
+        assertTrue("Удаление без найденного контура", removed.strokes.any { it.fill })
+        assertTrue(state().maskStrokes.isEmpty())
     }
 
     @Test

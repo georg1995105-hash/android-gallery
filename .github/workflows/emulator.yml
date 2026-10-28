@@ -57,6 +57,11 @@ jobs:
       - name: Fetch inpainting model (SHA-256 verified)
         run: tools/models/fetch_lama.sh
 
+      - name: Fetch object-selection model (MobileSAM, SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/models/fetch_sam.sh
+
       - name: Build test APKs
         run: ./gradlew --no-daemon -PgallerySigning=test :app:assembleDebug :app:assembleDebugAndroidTest
 

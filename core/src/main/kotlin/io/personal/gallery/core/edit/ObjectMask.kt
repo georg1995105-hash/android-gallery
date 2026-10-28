@@ -1,0 +1,246 @@
+package io.personal.gallery.core.edit
+
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Подсказка модели выделения: точка в пикселях изображения; [label] 1 — объект, 2/3 — углы рамки, -1 — пустая. */
+data class PromptPoint(val x: Float, val y: Float, val label: Int)
+
+/**
+ * Автоопределение объекта для умного ластика: подсказка модели из мазка и разбор её маски в контуры —
+ * закрашенные мазки маски ([MaskStroke.fill]), с которыми дальше работает обычный конвейер удаления.
+ * Тот же порядок шагов, что в tools/segment/segment_eval.py.
+ */
+object ObjectMask {
+    /** Маска шире этой доли кадра — модель выделила фон, а не объект: результат не используется. */
+    const val MAX_FRACTION = 0.5f
+
+    /** Длинная сторона кадра, на которой работает модель. */
+    const val MODEL_SIDE = 1024
+
+    /** Наибольшее число точек вдоль мазка в подсказке. */
+    private const val STROKE_POINTS = 6
+
+    /** Касание без заметного движения — одна точка; иначе — рамка мазка и точки вдоль него. */
+    fun prompt(stroke: MaskStroke, imageW: Int, imageH: Int): List<PromptPoint> {
+        val maxSide = max(imageW, imageH).toFloat()
+        val pts = stroke.points.map { it.x * imageW to it.y * imageH }
+        val r = stroke.width * maxSide / 2
+        val x0 = pts.minOf { it.first }
+        val x1 = pts.maxOf { it.first }
+        val y0 = pts.minOf { it.second }
+        val y1 = pts.maxOf { it.second }
+        if (max(x1 - x0, y1 - y0) < max(r, maxSide * 0.01f)) {
+            val (x, y) = pts[pts.size / 2]
+            return listOf(PromptPoint(x, y, 1), PromptPoint(0f, 0f, -1))
+        }
+        val box = listOf(PromptPoint(x0 - r, y0 - r, 2), PromptPoint(x1 + r, y1 + r, 3))
+        val n = min(STROKE_POINTS, pts.size)
+        val along = (0 until n).map { i ->
+            val (x, y) = pts[if (n == 1) 0 else (i * (pts.size - 1).toFloat() / (n - 1)).roundToInt()]
+            PromptPoint(x, y, 1)
+        }
+        return box + along
+    }
+
+    /** Мазок на сетке w×h (true — закрашено); [stroke] в долях изображения, ширина — доля длинной стороны. */
+    fun rasterize(stroke: MaskStroke, w: Int, h: Int): BooleanArray {
+        val out = BooleanArray(w * h)
+        val r = max(1f, stroke.width * max(w, h) / 2)
+        val pts = stroke.points.map { it.x * w to it.y * h }
+        fun disc(cx: Float, cy: Float) {
+            val xa = (cx - r).toInt().coerceIn(0, w - 1)
+            val xb = ceil(cx + r).toInt().coerceIn(0, w - 1)
+            val ya = (cy - r).toInt().coerceIn(0, h - 1)
+            val yb = ceil(cy + r).toInt().coerceIn(0, h - 1)
+            for (y in ya..yb) for (x in xa..xb) {
+                if (hypot(x + 0.5f - cx, y + 0.5f - cy) <= r) out[y * w + x] = true
+            }
+        }
+        disc(pts[0].first, pts[0].second)
+        for (i in 1 until pts.size) {
+            val (ax, ay) = pts[i - 1]
+            val (bx, by) = pts[i]
+            val steps = max(1, ceil(hypot(bx - ax, by - ay) / (r / 2)).toInt())
+            for (s in 1..steps) disc(ax + (bx - ax) * s / steps, ay + (by - ay) * s / steps)
+        }
+        return out
+    }
+
+    /** Метки связных областей (8-связность): 0 — фон, 1..n — области. */
+    fun label(mask: BooleanArray, w: Int, h: Int): Pair<IntArray, Int> {
+        val labels = IntArray(w * h)
+        var n = 0
+        val stack = IntArray(w * h)
+        for (start in mask.indices) {
+            if (!mask[start] || labels[start] != 0) continue
+            n++
+            var top = 0
+            stack[top++] = start
+            labels[start] = n
+            while (top > 0) {
+                val i = stack[--top]
+                val x = i % w
+                val y = i / w
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+                    val j = ny * w + nx
+                    if (mask[j] && labels[j] == 0) {
+                        labels[j] = n
+                        stack[top++] = j
+                    }
+                }
+            }
+        }
+        return labels to n
+    }
+
+    /**
+     * Маска модели → только области, которых касается мазок [seed] (с запасом в 3 пикселя), с заполненными дырами.
+     * Пустой результат — модель ничего не нашла под мазком или выделила почти весь кадр (фон).
+     */
+    fun select(mask: BooleanArray, seed: BooleanArray, w: Int, h: Int): BooleanArray {
+        val area = mask.count { it }
+        if (area == 0 || area > w * h * MAX_FRACTION) return BooleanArray(w * h)
+        val (labels, _) = label(mask, w, h)
+        val keep = HashSet<Int>()
+        for (i in seed.indices) {
+            if (!seed[i]) continue
+            val x = i % w
+            val y = i / w
+            for (dy in -3..3) for (dx in -3..3) {
+                val nx = x + dx
+                val ny = y + dy
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+                val l = labels[ny * w + nx]
+                if (l != 0) keep += l
+            }
+        }
+        val out = BooleanArray(w * h) { labels[it] != 0 && labels[it] in keep }
+        return fillHoles(out, w, h)
+    }
+
+    /** Заполняет дыры: фон, недостижимый от края кадра (4-связность), становится объектом. */
+    fun fillHoles(mask: BooleanArray, w: Int, h: Int): BooleanArray {
+        val outside = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        var top = 0
+        fun push(i: Int) {
+            if (!mask[i] && !outside[i]) {
+                outside[i] = true
+                stack[top++] = i
+            }
+        }
+        for (x in 0 until w) { push(x); push((h - 1) * w + x) }
+        for (y in 0 until h) { push(y * w); push(y * w + w - 1) }
+        while (top > 0) {
+            val i = stack[--top]
+            val x = i % w
+            val y = i / w
+            if (x > 0) push(i - 1)
+            if (x < w - 1) push(i + 1)
+            if (y > 0) push(i - w)
+            if (y < h - 1) push(i + w)
+        }
+        return BooleanArray(w * h) { !outside[it] }
+    }
+
+    /**
+     * Внешние контуры областей маски (обход соседей Мура, по центрам пикселей) в долях кадра,
+     * упрощённые с допуском [tolerancePx] пикселей сетки. Области меньше [minPixels] пропускаются.
+     */
+    fun outlines(mask: BooleanArray, w: Int, h: Int, tolerancePx: Float = 1f, minPixels: Int = 4): List<List<NPoint>> {
+        val (labels, n) = label(mask, w, h)
+        val sizes = IntArray(n + 1)
+        for (l in labels) sizes[l]++
+        val seen = BooleanArray(n + 1)
+        val result = ArrayList<List<NPoint>>()
+        for (start in labels.indices) {
+            val l = labels[start]
+            if (l == 0 || seen[l]) continue
+            seen[l] = true
+            if (sizes[l] < minPixels) continue
+            val contour = trace(labels, l, start, w, h)
+            val simplified = simplify(contour.map { (x, y) -> (x + 0.5f) to (y + 0.5f) }, tolerancePx)
+            result += simplified.map { (x, y) -> NPoint(x / w, y / h) }
+        }
+        return result
+    }
+
+    // По часовой стрелке, начиная с запада (y вниз).
+    private val DX = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
+    private val DY = intArrayOf(0, -1, -1, -1, 0, 1, 1, 1)
+
+    /** Обход внешней границы области [l]; [start] — её первый пиксель в порядке строк (запад от него — фон). */
+    private fun trace(labels: IntArray, l: Int, start: Int, w: Int, h: Int): List<Pair<Int, Int>> {
+        fun inside(x: Int, y: Int) = x in 0 until w && y in 0 until h && labels[y * w + x] == l
+        val sx = start % w
+        val sy = start / w
+        val out = ArrayList<Pair<Int, Int>>()
+        out += sx to sy
+        var x = sx
+        var y = sy
+        var back = 0 // направление на фоновый соседний пиксель, откуда пришли
+        var second: Pair<Int, Int>? = null
+        val limit = 4 * w * h + 8
+        for (step in 0 until limit) {
+            var found = -1
+            for (k in 1..8) {
+                val d = (back + k) % 8
+                if (inside(x + DX[d], y + DY[d])) { found = d; break }
+            }
+            if (found < 0) break // одиночный пиксель
+            val prev = (found + 7) % 8
+            val bx = x + DX[prev]
+            val by = y + DY[prev]
+            x += DX[found]
+            y += DY[found]
+            back = (0 until 8).first { x + DX[it] == bx && y + DY[it] == by }
+            if (second == null) second = x to y
+            else if (out.size > 1 && out.last() == (sx to sy) && (x to y) == second) {
+                out.removeAt(out.size - 1)
+                break
+            }
+            out += x to y
+        }
+        return out
+    }
+
+    /** Упрощение ломаной (Дуглас — Пекер) для замкнутого контура. */
+    fun simplify(points: List<Pair<Float, Float>>, tolerance: Float): List<Pair<Float, Float>> {
+        if (points.size < 4) return points
+        val keep = BooleanArray(points.size)
+        // Замкнутый контур делится на две части: от первой точки до самой дальней от неё и обратно.
+        val far = points.indices.maxBy { hypot(points[it].first - points[0].first, points[it].second - points[0].second) }
+        keep[0] = true
+        keep[far] = true
+        fun dp(a: Int, b: Int) {
+            if (b <= a + 1) return
+            val (ax, ay) = points[a]
+            val (bx, by) = points[b % points.size]
+            val len = hypot(bx - ax, by - ay)
+            var best = -1
+            var dist = tolerance
+            for (i in a + 1 until b) {
+                val (px, py) = points[i]
+                val d = if (len < 1e-6f) hypot(px - ax, py - ay)
+                else abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / len
+                if (d > dist) { dist = d; best = i }
+            }
+            if (best >= 0) {
+                keep[best] = true
+                dp(a, best)
+                dp(best, b)
+            }
+        }
+        dp(0, far)
+        dp(far, points.size)
+        return points.filterIndexed { i, _ -> keep[i] }
+    }
+}

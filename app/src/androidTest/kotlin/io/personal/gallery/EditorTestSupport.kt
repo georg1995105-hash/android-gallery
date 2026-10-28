@@ -13,6 +13,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import io.personal.gallery.core.DateSource
 import io.personal.gallery.core.MediaItem
@@ -38,6 +44,15 @@ internal fun EditorHost(content: @Composable () -> Unit) {
 }
 
 internal val testContext get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+/**
+ * Ластик без автовыделения объекта: тесты кисти считают мазки и шаги отмены, асинхронный контур найденного
+ * объекта им мешает. Автовыделение проверяют ObjectSegmenterTest и PhotoEraserUiTest отдельно.
+ */
+internal fun SemanticsNodeInteractionsProvider.manualMask() {
+    val node = onAllNodesWithTag("remove_auto").fetchSemanticsNodes().firstOrNull() ?: return
+    if (node.config.getOrNull(SemanticsProperties.Selected) == true) onNodeWithTag("remove_auto").performClick()
+}
 
 /** Публикует файл в MediaStore и возвращает элемент медиатеки, как его видит приложение. */
 internal fun publishFixture(bytes: ByteArray, name: String, mime: String, folder: String, width: Int, height: Int, durationMs: Long = 0): Pair<MediaItem, Uri> {

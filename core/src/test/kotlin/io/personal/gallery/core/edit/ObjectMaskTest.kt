@@ -1,0 +1,92 @@
+package io.personal.gallery.core.edit
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.hypot
+
+class ObjectMaskTest {
+    private fun disc(w: Int, h: Int, cx: Float, cy: Float, r: Float, into: BooleanArray = BooleanArray(w * h)): BooleanArray {
+        for (y in 0 until h) for (x in 0 until w) if (hypot(x + 0.5f - cx, y + 0.5f - cy) <= r) into[y * w + x] = true
+        return into
+    }
+
+    /** Площадь многоугольника в пикселях сетки w×h (формула шнурования). */
+    private fun area(poly: List<NPoint>, w: Int, h: Int): Float {
+        var s = 0f
+        for (i in poly.indices) {
+            val a = poly[i]
+            val b = poly[(i + 1) % poly.size]
+            s += a.x * w * b.y * h - b.x * w * a.y * h
+        }
+        return abs(s) / 2
+    }
+
+    @Test
+    fun tapGivesPointAndPaddingStrokeGivesBoxAndPoints() {
+        val tap = ObjectMask.prompt(MaskStroke(listOf(NPoint(0.5f, 0.25f)), 0.03f, false), 1000, 800)
+        assertEquals(listOf(PromptPoint(500f, 200f, 1), PromptPoint(0f, 0f, -1)), tap)
+        val line = (0..20).map { NPoint(0.2f + it * 0.01f, 0.5f) }
+        val p = ObjectMask.prompt(MaskStroke(line, 0.02f, false), 1000, 800)
+        // Рамка охватывает мазок с его шириной, дальше — точки вдоль мазка.
+        assertEquals(listOf(2, 3), p.take(2).map { it.label })
+        assertEquals(190f, p[0].x, 0.01f)
+        assertEquals(390f, p[0].y, 0.01f)
+        assertEquals(410f, p[1].x, 0.01f)
+        assertEquals(410f, p[1].y, 0.01f)
+        assertEquals(6, p.drop(2).size)
+        assertTrue(p.drop(2).all { it.label == 1 && abs(it.y - 400f) < 0.01f && it.x in 199.9f..400.1f })
+        assertEquals(200f, p[2].x, 0.01f)
+        assertEquals(400f, p.last().x, 0.01f)
+    }
+
+    @Test
+    fun selectKeepsOnlyTouchedObjectsFillsHolesAndRejectsBackground() {
+        val w = 100
+        val h = 80
+        val mask = disc(w, h, 25f, 40f, 15f)
+        disc(w, h, 75f, 40f, 15f, mask)
+        // Дыра в левом круге (как блик на объекте) — должна заполниться.
+        for (y in 37..43) for (x in 22..28) mask[y * w + x] = false
+        val seed = ObjectMask.rasterize(MaskStroke(listOf(NPoint(0.2f, 0.5f), NPoint(0.3f, 0.5f)), 0.02f, false), w, h)
+        val sel = ObjectMask.select(mask, seed, w, h)
+        assertTrue("Дыра не заполнена", sel[40 * w + 25])
+        assertTrue("Нетронутый объект не должен выделяться", !sel[40 * w + 75])
+        assertEquals(disc(w, h, 25f, 40f, 15f).count { it }, sel.count { it })
+        val background = BooleanArray(w * h) { it % w < 70 }
+        assertEquals(0, ObjectMask.select(background, seed, w, h).count { it })
+        assertEquals(0, ObjectMask.select(BooleanArray(w * h), seed, w, h).count { it })
+    }
+
+    @Test
+    fun outlinesFollowObjectsAndAreSimplified() {
+        val w = 120
+        val h = 100
+        val mask = disc(w, h, 40f, 50f, 25f)
+        for (y in 20..39) for (x in 80..109) mask[y * w + x] = true
+        val outlines = ObjectMask.outlines(mask, w, h)
+        assertEquals(2, outlines.size)
+        val circle = outlines.first { it.any { p -> p.x < 0.5f } }
+        val square = outlines.first { it.all { p -> p.x > 0.5f } }
+        // Контур по центрам пикселей: площадь чуть меньше площади области.
+        assertEquals(PI * 25 * 25, area(circle, w, h).toDouble(), PI * 25 * 25 * 0.1)
+        assertEquals(29f * 19f, area(square, w, h), 1f)
+        assertTrue("Прямоугольник упрощён до углов: ${square.size}", square.size in 4..6)
+        assertTrue("Окружность упрощена: ${circle.size}", circle.size in 12..80)
+        // Одиночный пиксель и линия в один пиксель не ломают обход.
+        val dot = BooleanArray(w * h).also { it[10 * w + 10] = true }
+        assertEquals(1, ObjectMask.outlines(dot, w, h, minPixels = 1).single().size)
+        val bar = BooleanArray(w * h).also { for (x in 10..30) it[60 * w + x] = true }
+        assertEquals(2, ObjectMask.outlines(bar, w, h).single().size)
+    }
+
+    @Test
+    fun rasterizedStrokeCoversItsWidth() {
+        val m = ObjectMask.rasterize(MaskStroke(listOf(NPoint(0.1f, 0.5f), NPoint(0.9f, 0.5f)), 0.1f, false), 100, 100)
+        assertTrue(m[50 * 100 + 50] && m[46 * 100 + 50] && m[54 * 100 + 50])
+        assertTrue(!m[40 * 100 + 50] && !m[60 * 100 + 50])
+        assertTrue(m[50 * 100 + 6] && !m[50 * 100 + 2])
+    }
+}

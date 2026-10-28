@@ -164,12 +164,15 @@ object PhotoRenderer {
         for (s in strokes) {
             if (s.points.isEmpty()) continue
             val paint = if (s.erase) erase else draw
+            // Контур найденного объекта закрашивается целиком и обводится — обводка расширяет его, как мазок.
+            paint.style = if (s.fill) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
             val widthSrc = s.width * maxSide + if (s.erase) 0f else 2 * grow
             val path = Path().apply {
                 moveTo(s.points[0].x * srcW, s.points[0].y * srcH)
                 // Точка — короткий отрезок, чтобы круглые концы дали круг.
                 if (s.points.size == 1) lineTo(s.points[0].x * srcW + 0.01f, s.points[0].y * srcH)
                 for (i in 1 until s.points.size) lineTo(s.points[i].x * srcW, s.points[i].y * srcH)
+                if (s.fill) close()
             }
             if (blur != null) {
                 path.transform(srcToCanvas)

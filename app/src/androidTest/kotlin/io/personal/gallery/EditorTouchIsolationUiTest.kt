@@ -246,8 +246,9 @@ class EditorTouchIsolationUiTest {
         waitRendered(PhotoEditState())
     }
 
-    private fun tool(label: String) {
+    private fun tool(label: String, auto: Boolean = false) {
         compose.onNodeWithTag("tool_$label").performClick()
+        if (label == "Убрать" && !auto) compose.manualMask()
         waitRendered(state())
     }
 
