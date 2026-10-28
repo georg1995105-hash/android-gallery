@@ -8,8 +8,15 @@ on:
         description: 'Классы/методы через запятую (io.personal.gallery.Класс#метод). Пусто — все тесты.'
         required: false
         default: ''
+      publish_evidence:
+        description: 'Выложить картинки проверки (витрина ластика) в ветку emulator-evidence'
+        required: false
+        default: 'false'
   push:
     tags: ['eraser-check-*', 'gesture-check-*', 'migration-check-*', 'quality-check-*', 'quality-pixel-*', 'quality-ui-*', 'touch-check-*']
+
+permissions:
+  contents: write
 
 concurrency:
   group: emulator-${{ github.ref }}
@@ -80,6 +87,19 @@ jobs:
           script: tools/run_emulator_tests.sh
         env:
           TESTS_FILTER: ${{ inputs.tests }}
+
+      - name: Publish evidence images to branch emulator-evidence-${{ matrix.name }}
+        if: always() && inputs.publish_evidence == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls app/build/quality-evidence/ || exit 0
+          rm -rf /tmp/evidence && mkdir -p /tmp/evidence && cp app/build/quality-evidence/*.png /tmp/evidence/ 2>/dev/null || exit 0
+          cd /tmp/evidence
+          git init -q && git checkout -q -b emulator-evidence-${{ matrix.name }}
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add . 
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Evidence ${{ github.run_number }} ${{ matrix.name }}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" emulator-evidence-${{ matrix.name }}
 
       - name: Upload test reports
         if: always()
