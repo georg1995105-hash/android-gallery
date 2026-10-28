@@ -236,7 +236,45 @@ def removal_mask(user, sam_mask, h, w, frac=0.012):
     return dilate(m, max(3, side * frac))
 
 
-def lama_remove(lama, img, mask, context=1.0):
+def declutter(crop, hole, zone=48, tol=40, flat=14):
+    """Как InpaintClean.declutter: вокруг дыры (до [zone] px) на ровной поверхности убирает компактные мелкие
+    детали — буквы, значки, пятна, — заменяя их местной медианой, чтобы LaMa не продолжала их в дыру. Длинные
+    тонкие линии (край этикетки, провод) остаются: их LaMa должна достроить. Меняется только вход модели."""
+    img = crop.astype(np.float32)
+    dist = ndimage.distance_transform_edt(~hole)
+    zone_m = (~hole) & (dist <= zone)
+    if not zone_m.any():
+        return crop
+    base = img.copy()
+    base[hole] = np.median(img[zone_m], axis=0)
+    med = np.stack([ndimage.median_filter(base[..., c], size=31) for c in range(3)], -1)
+    dev = np.abs(img - med).max(-1)
+    outlier = zone_m & (dev > tol)
+    inl = (zone_m & ~outlier).astype(np.float32)
+    t = ndimage.uniform_filter(np.where(zone_m & ~outlier, dev, 0), 15) / np.maximum(ndimage.uniform_filter(inl, 15), 1e-6)
+    cand = outlier & (t < flat)
+    lab, n = ndimage.label(cand, structure=np.ones((3, 3)))
+    clean = np.zeros_like(cand)
+    for i, sl in enumerate(ndimage.find_objects(lab), start=1):
+        comp = lab[sl] == i
+        ys, xs = np.nonzero(comp)
+        if len(ys) < 3:
+            clean[sl] |= comp
+            continue
+        cov = np.cov(np.stack([xs, ys]).astype(np.float64))
+        ev_ = np.sort(np.linalg.eigvalsh(cov))
+        length = 4 * np.sqrt(max(ev_[1], 0))
+        thin = np.sqrt(max(ev_[0], 0)) / max(np.sqrt(ev_[1]), 1e-6)
+        if length >= 60 and thin <= 0.2:
+            continue  # длинная тонкая линия — оставить
+        clean[sl] |= comp
+    clean = dilate(clean, 2) & zone_m
+    out = img.copy()
+    out[clean] = med[clean]
+    return out.astype(np.uint8)
+
+
+def lama_remove(lama, img, mask, context=1.0, clean_zone=0):
     h, w = mask.shape
     ys, xs = np.nonzero(mask)
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
@@ -246,8 +284,11 @@ def lama_remove(lama, img, mask, context=1.0):
     ch, cw = min(side, h - top), min(side, w - left)
     crop = img[top:top + ch, left:left + cw]
     cm = mask[top:top + ch, left:left + cw]
-    x512 = np.asarray(Image.fromarray(crop).resize((LAMA, LAMA), Image.BILINEAR), np.float32) / 255
+    c512 = np.asarray(Image.fromarray(crop).resize((LAMA, LAMA), Image.BILINEAR))
     m512 = np.asarray(Image.fromarray((cm * 255).astype(np.uint8)).resize((LAMA, LAMA), Image.NEAREST)) > 127
+    if clean_zone:
+        c512 = declutter(c512, m512, clean_zone)
+    x512 = c512.astype(np.float32) / 255
     names = [i.name for i in lama.get_inputs()]
     mname = next(n for n in names if "mask" in n.lower())
     iname = next(n for n in names if n != mname)
@@ -471,6 +512,68 @@ def label_eval(seg, lama, out):
     return rows
 
 
+def wire_scene(with_bird):
+    """Небо с проводом и птицей на нём: при удалении птицы провод должен остаться целым. (изображение, маска птицы, провод)."""
+    w, h = 1000, 700
+    rng = np.random.default_rng(5)
+    y = np.linspace(0, 1, h)[:, None, None]
+    sky = np.array([120, 160, 215]) * (1 - y) + np.array([190, 210, 235]) * y + rng.normal(0, 1.5, (h, w, 3))
+    img = Image.fromarray(np.clip(sky, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    d.line((0, 260, 1000, 420), fill=(40, 40, 45), width=4)
+    wire = np.zeros((h, w), bool)
+    wm = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(wm).line((0, 260, 1000, 420), fill=255, width=4)
+    wire = np.asarray(wm) > 127
+    bird = np.zeros((h, w), bool)
+    if with_bird:
+        bm = Image.new("L", (w, h), 0)
+        bd = ImageDraw.Draw(bm)
+        bd.ellipse((440, 270, 540, 340), fill=255)
+        bd.ellipse((505, 245, 545, 285), fill=255)
+        bird = np.asarray(bm) > 127
+        arr = np.asarray(img).copy()
+        arr[bird] = (60, 50, 45)
+        img = Image.fromarray(arr)
+    return np.asarray(img).copy(), bird, wire
+
+
+def removal_eval(lama, out):
+    """Удаление: LaMa как есть и с очисткой окрестности (declutter) — этикетка, постер, провод в небе."""
+    rows = []
+    if lama is None:
+        return rows
+    cases = []
+    img, qr = label_scene(True)
+    clean, _ = label_scene(False)
+    cases.append(("label", img, clean, qr))
+    p, objs = poster(True)
+    pc, _ = poster(False)
+    cases.append(("poster_icon0", p, pc, objs["icon0"]))
+    cases.append(("poster_text2", p, pc, objs["text2"]))
+    wimg, bird, wire = wire_scene(True)
+    wclean, _, _ = wire_scene(False)
+    cases.append(("wire", wimg, wclean, bird))
+    for name, img, clean, gt in cases:
+        h, w = gt.shape
+        halo = removal_halo(np.zeros_like(gt), gt, img)
+        diff = dilate(gt, 6)
+        near = dilate(gt, 120) & ~diff
+        row = {"image": name, "object": "removal", "stroke": "ideal-halo"}
+        for label, zone in (("lama", 0), ("clean", 48)):
+            res, _ = lama_remove(lama, img, halo, clean_zone=zone)
+            err = np.abs(res.astype(np.float32) - clean)
+            row[f"err_{label}"] = round(float(err[diff].mean()), 2)
+            row[f"near_{label}"] = round(float(err[near].mean()), 2)
+            if name == "wire":
+                row[f"wire_{label}"] = round(float(err[wire & diff].mean()), 2)
+            ys, xs = np.nonzero(dilate(gt, 90))
+            crop = (slice(ys.min(), ys.max()), slice(xs.min(), xs.max()))
+            Image.fromarray(res[crop]).save(os.path.join(out, f"removal_{name}_{label}.png"))
+        rows.append(row)
+    return rows
+
+
 def tap_eval(seg, poster_img, objects, out):
     """Касание: три варианта декодера и правила выбора. Постер и этикетка — IoU с точной маской; фото — картинки."""
     rows = []
@@ -557,6 +660,7 @@ def main(models, lama_path, out):
                                 os.path.join(out, f"poster_{name}_{sname}_{label}_mask.png"))
                 rows.append(row)
 
+    rows += removal_eval(lama, out)
     rows += label_eval(seg, lama, out)
     rows += tap_eval(seg, img, objects, out)
 
@@ -580,8 +684,11 @@ def main(models, lama_path, out):
                              "encoder_ms": round(e["ms"])})
                 overlay(photo, sam | user).save(os.path.join(out, f"{case}_{sname}_{mode}.png"))
                 if lama is not None and (sam | user).any():
-                    res, _ = lama_remove(lama, photo, removal_mask(user, sam, h, w, 0.03))
+                    m = removal_halo(user, sam, photo)
+                    res, _ = lama_remove(lama, photo, m)
                     Image.fromarray(res).save(os.path.join(out, f"{case}_{sname}_{mode}_removed.png"))
+                    res, _ = lama_remove(lama, photo, m, clean_zone=48)
+                    Image.fromarray(res).save(os.path.join(out, f"{case}_{sname}_{mode}_removed_clean.png"))
 
     seg1 = Segmenter(os.path.join(models, "mobilesam_encoder.onnx"), os.path.join(models, "mobilesam_decoder.onnx"), threads=1)
     report["encoder_ms_1thread"] = round(min(seg1.embed(img)["ms"] for _ in range(2)))
