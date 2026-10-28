@@ -8,6 +8,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import io.personal.gallery.core.edit.InpaintClean
 import java.io.Closeable
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -120,10 +121,12 @@ class LamaInpainter(private val context: Context) : Closeable {
         require(image.width == SIZE && image.height == SIZE && hole.width == SIZE && hole.height == SIZE)
         require(hole.config == Bitmap.Config.ALPHA_8 && hole.rowBytes == SIZE)
         val plane = SIZE * SIZE
-        val pixels = IntArray(plane)
-        image.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
+        val read = IntArray(plane)
+        image.getPixels(read, 0, SIZE, 0, 0, SIZE, SIZE)
         val alpha = ByteBuffer.allocate(plane)
         hole.copyPixelsToBuffer(alpha)
+        // Мелкие детали рядом с дырой на ровной поверхности (буквы у QR-кода) модель иначе продолжает в дыру.
+        val pixels = InpaintClean.declutter(read, BooleanArray(plane) { (alpha.get(it).toInt() and 0xFF) > 127 }, SIZE)
         val img = ByteBuffer.allocateDirect(plane * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         val msk = ByteBuffer.allocateDirect(plane * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         for (i in 0 until plane) {

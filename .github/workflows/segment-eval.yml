@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_models:
-        description: 'Опубликовать ONNX в служебный выпуск models-mobilesam-1 (хранилище моделей для сборок)'
+        description: 'Опубликовать ONNX в служебный выпуск из tools/models/mobilesam.release (хранилище моделей для сборок)'
         required: false
         default: 'false'
 
@@ -70,10 +70,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view models-mobilesam-1 >/dev/null 2>&1; then
-            echo "::error::Выпуск models-mobilesam-1 уже есть; модели в нём не перезаписываются"
+          TAG="$(tr -d ' \n' < tools/models/mobilesam.release)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Выпуск $TAG уже есть; модели в нём не перезаписываются"
             exit 1
           fi
-          gh release create models-mobilesam-1 models/mobilesam_encoder.onnx models/mobilesam_decoder.onnx models/SHA256SUMS \
+          gh release create "$TAG" models/mobilesam_encoder.onnx models/mobilesam_decoder.onnx models/SHA256SUMS \
             --prerelease --title "Модели: MobileSAM ONNX (служебное хранилище, не выпуск приложения)" \
             --notes "MobileSAM (Apache-2.0, ChaoningZhang/MobileSAM f706ad9, веса sha256 6dbb9052…), экспорт tools/segment/export_mobilesam.py, запуск ${{ github.run_id }}."
