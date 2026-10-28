@@ -183,15 +183,18 @@ class ObjectMaskTest {
 
     @Test
     fun tapPicksObjectLevelOptionAndRepeatedTapGrowsToNextLarger() {
-        // QR на этикетке: часть, сам QR, вся этикетка (самая уверенная) — берётся средний, сам QR.
-        assertEquals(1, ObjectMask.chooseTap(intArrayOf(2, 58, 495), floatArrayOf(0.89f, 0.93f, 0.99f)))
-        assertEquals(0, ObjectMask.chooseTap(intArrayOf(40, 0, 1070), floatArrayOf(0.8f, 0.99f, 0.9f)))
+        // Самый крупный из почти так же уверенных: 495 (0,97 ≥ 0,99 − 0,05), но не 900 с оценкой 0,80.
+        assertEquals(1, ObjectMask.chooseTap(intArrayOf(58, 495, 900), floatArrayOf(0.93f, 0.97f, 0.80f)))
+        assertEquals(0, ObjectMask.chooseTap(intArrayOf(58, 495, 900), floatArrayOf(0.99f, 0.90f, 0.80f)))
+        // Пустой вариант не берётся, даже самый уверенный.
+        assertEquals(2, ObjectMask.chooseTap(intArrayOf(40, 0, 1070), floatArrayOf(0.8f, 0.99f, 0.9f)))
         assertEquals(-1, ObjectMask.chooseTap(intArrayOf(0, 0, 0), floatArrayOf(0.9f, 0.9f, 0.9f)))
         val areas = intArrayOf(100, 0, 900)
         // Выделено 100 → следующий крупнее 900; почти такой же (110) не считается; с самого крупного — по кругу
-        // к самому мелкому; единственный вариант — других нет.
+        // к самому крупному из меньших (QR, а не его крошечная часть); единственный вариант — других нет.
         assertEquals(2, ObjectMask.nextOption(intArrayOf(100, 110, 900), 100))
         assertEquals(0, ObjectMask.nextOption(areas, 900))
+        assertEquals(1, ObjectMask.nextOption(intArrayOf(2, 58, 495), 495))
         assertEquals(-1, ObjectMask.nextOption(intArrayOf(0, 0, 900), 900))
     }
 }

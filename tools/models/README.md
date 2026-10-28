@@ -18,13 +18,16 @@
 
 | | |
 |---|---|
-| Модель | MobileSAM (Zhang et al., «Faster Segment Anything: Towards Lightweight SAM for Mobile Applications», 2023) |
-| Исходники и веса | [ChaoningZhang/MobileSAM](https://github.com/ChaoningZhang/MobileSAM), коммит `f706ad9`, `weights/mobile_sam.pt` sha256 `6dbb9052…6c2f` |
+| Модель | SAM 2.1 hiera small (Ravi et al., «SAM 2: Segment Anything in Images and Videos», 2024) |
+| Исходники и веса | [facebookresearch/sam2](https://github.com/facebookresearch/sam2), `sam2.1_hiera_small.pt` (dl.fbaipublicfiles.com, sha256 — в журнале экспорта) |
 | Лицензия | Apache-2.0 |
-| Файлы | `mobilesam_encoder.onnx`, `mobilesam_decoder.onnx`; SHA-256 в `mobilesam.sha256`, выпуск-хранилище в `mobilesam.release` |
-| Экспорт | `tools/segment/export_mobilesam.py` в `.github/workflows/segment-eval.yml` (там же проверка качества) |
-| Вход | кодировщик: `image` float [1,3,1024,1024] RGB 0..255 (вписано в 1024, остаток — средний цвет SAM); декодер — стандартный SamOnnxModel со всеми четырьмя масками (выпуск `models-mobilesam-2`; 0 — для рамки мазка, 1–3 — варианты для касания) |
+| Файлы | `sam2_small_encoder.onnx`, `sam2_small_decoder.onnx`; SHA-256 в `sam2.sha256`, выпуск-хранилище в `sam2.release` |
+| Экспорт | `tools/segment/export_sam2.py` в `.github/workflows/segment-eval.yml` (флаг `publish_sam2`) |
+| Вход | кодировщик: `image` float [1,3,1024,1024] RGB 0..255, кадр растянут до 1024×1024 (нормализация внутри) → `image_embed`, `high_res_feats_0`, `high_res_feats_1`; декодер — координаты в пикселях кадра, 4 маски (0 — для рамки мазка, 1–3 — варианты для касания) |
 | Движок | ONNX Runtime Android (тот же, что у LaMa), CPU |
+
+Почему SAM 2.1 small, а не MobileSAM: на 840 касаниях по фото COCO val2017 (`tools/segment/coco_bench.py`)
+выделение вылезает за объект в 6–7 % касаний против 13,5–22 % у MobileSAM при той же доле точных (44 %).
 
 Кодировщик считается один раз на кадр, декодер — на каждый мазок или касание. Модели скачиваются только при
 сборке (`fetch_sam.sh`, проверка SHA-256, нужен `GH_TOKEN`) и кладутся в APK без сжатия.

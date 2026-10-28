@@ -20,17 +20,18 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Автоопределение объекта для умного ластика: MobileSAM (Apache-2.0, ONNX, кодировщик + декодер) на CPU.
- * Полностью локально: модели лежат в APK, сеть не используется.
+ * Автоопределение объекта для умного ластика: SAM 2.1 small (Apache-2.0, ONNX, кодировщик + декодер) на CPU.
+ * Полностью локально: модели лежат в APK, сеть не используется. На 840 касаниях по фото COCO выделение
+ * у него вылезает за объект вдвое реже, чем у MobileSAM (tools/segment/coco_bench.py).
  *
- * Кодировщик (≈1 с) считается один раз на кадр — пока не изменились уже сделанные удаления, —
+ * Кодировщик (секунды) считается один раз на кадр — пока не изменились уже сделанные удаления, —
  * декодер (десятки мс) — на каждый мазок. Найденный объект возвращается закрашенными контурами
  * ([MaskStroke.fill]) в долях исходника: дальше они работают как обычная маска ластика.
  */
 class ObjectSegmenter(private val context: Context) : Closeable {
     companion object {
-        const val ENCODER_ASSET = "models/mobilesam_encoder.onnx"
-        const val DECODER_ASSET = "models/mobilesam_decoder.onnx"
+        const val ENCODER_ASSET = "models/sam2_small_encoder.onnx"
+        const val DECODER_ASSET = "models/sam2_small_decoder.onnx"
 
         /** Обводка контура найденного объекта (доля длинной стороны): запас на неточность края маски модели. */
         const val OUTLINE_WIDTH = 0.006f
@@ -38,9 +39,14 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         /** Наибольший рост по кайме объекта ([ObjectMask.growHalo]) — доля его размера. */
         const val HALO = 0.08f
 
-        private val MEAN = floatArrayOf(123.675f, 116.28f, 103.53f)
         private const val SIDE = ObjectMask.MODEL_SIDE
-        private const val EMBEDDING = 256 * 64 * 64
+
+        /** Выходы кодировщика: image_embed, high_res_feats_0, high_res_feats_1. */
+        private val FEATURES = listOf(
+            "image_embed" to longArrayOf(1, 256, 64, 64),
+            "high_res_feats_0" to longArrayOf(1, 32, 256, 256),
+            "high_res_feats_1" to longArrayOf(1, 64, 128, 128),
+        )
 
         fun isAvailable(context: Context): Boolean {
             if (Build.SUPPORTED_64_BIT_ABIS.none { it == "arm64-v8a" || it == "x86_64" }) return false
@@ -59,7 +65,7 @@ class ObjectSegmenter(private val context: Context) : Closeable {
     private var running: OrtSession.RunOptions? = null
 
     private var embeddingKey: Any? = null
-    private var embedding: FloatBuffer? = null
+    private var embedding: List<FloatBuffer>? = null
     private var framePixels: IntArray? = null
     private var frameW = 0
     private var frameH = 0
@@ -137,12 +143,15 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         val pixels = IntArray(w * h)
         scaled.getPixels(pixels, 0, w, 0, 0, w, h)
         if (scaled !== src) scaled.recycle()
+        // Вход SAM 2.1 — кадр, растянутый до 1024×1024 (как SAM2Transforms), RGB 0..255; нормализация в модели.
+        val square = Bitmap.createScaledBitmap(src, SIDE, SIDE, true)
+        val squarePixels = IntArray(SIDE * SIDE)
+        square.getPixels(squarePixels, 0, SIDE, 0, 0, SIDE, SIDE)
+        if (square !== src) square.recycle()
         val plane = SIDE * SIDE
         val input = ByteBuffer.allocateDirect(plane * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-        for (c in 0 until 3) for (i in 0 until plane) input.put(c * plane + i, MEAN[c])
-        for (y in 0 until h) for (x in 0 until w) {
-            val p = pixels[y * w + x]
-            val i = y * SIDE + x
+        for (i in 0 until plane) {
+            val p = squarePixels[i]
             input.put(i, ((p shr 16) and 0xFF).toFloat())
             input.put(plane + i, ((p shr 8) and 0xFF).toFloat())
             input.put(2 * plane + i, (p and 0xFF).toFloat())
@@ -150,10 +159,12 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         val start = System.nanoTime()
         val tensor = OnnxTensor.createTensor(environment, input, longArrayOf(1, 3, SIDE.toLong(), SIDE.toLong()))
         val out = run(encoder, mapOf(encoder.inputNames.first() to tensor)) { result ->
-            val buffer = (result.get(0) as OnnxTensor).floatBuffer
-            ByteBuffer.allocateDirect(EMBEDDING * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-                put(buffer)
-                rewind()
+            FEATURES.map { (name, _) ->
+                val buffer = (result.get(name).get() as OnnxTensor).floatBuffer
+                ByteBuffer.allocateDirect(buffer.remaining() * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+                    put(buffer)
+                    rewind()
+                }
             }
         }
         lastEncoderMs = (System.nanoTime() - start) / 1_000_000
@@ -266,12 +277,13 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         prompt.forEachIndexed { i, p -> coords[2 * i] = p.x; coords[2 * i + 1] = p.y }
         val labels = FloatArray(prompt.size) { prompt[it].label.toFloat() }
         val n = prompt.size.toLong()
-        val inputs = mapOf(
-            "image_embeddings" to OnnxTensor.createTensor(environment, embedding!!.duplicate(), longArrayOf(1, 256, 64, 64)),
+        val features = embedding!!
+        val inputs = FEATURES.mapIndexed { i, (name, shape) ->
+            name to OnnxTensor.createTensor(environment, features[i].duplicate(), shape)
+        }.toMap() + mapOf(
+            // Координаты — в пикселях кадра w×h; пересчёт в 1024×1024 — внутри декодера.
             "point_coords" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(coords), longArrayOf(1, n, 2)),
             "point_labels" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(labels), longArrayOf(1, n)),
-            "mask_input" to OnnxTensor.createTensor(environment, FloatBuffer.allocate(256 * 256), longArrayOf(1, 1, 256, 256)),
-            "has_mask_input" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(floatArrayOf(0f)), longArrayOf(1)),
             "orig_im_size" to OnnxTensor.createTensor(environment, FloatBuffer.wrap(floatArrayOf(h.toFloat(), w.toFloat())), longArrayOf(2)),
         )
         return run(dec, inputs) { result ->

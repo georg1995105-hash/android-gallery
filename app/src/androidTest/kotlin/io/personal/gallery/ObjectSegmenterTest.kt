@@ -18,7 +18,7 @@ import java.nio.ByteBuffer
 import kotlin.math.hypot
 
 /**
- * Автовыделение объекта (MobileSAM) на «постере»: значок-круг в плашке и надпись на светлом фоне —
+ * Автовыделение объекта (SAM 2.1) на «постере»: значок-круг в плашке и надпись на светлом фоне —
  * как фото владельца, где ластик оставлял следы недокрашенного значка.
  */
 @RunWith(AndroidJUnit4::class)
@@ -75,7 +75,7 @@ class ObjectSegmenterTest {
     @Test
     fun tapAndRoughStrokeSelectWholeIconWithoutBackground() {
         val context = testContext
-        assertTrue("Модели MobileSAM нет в сборке", ObjectSegmenter.isAvailable(context))
+        assertTrue("Модели SAM 2.1 нет в сборке", ObjectSegmenter.isAvailable(context))
         val image = poster()
         val segmenter = ObjectSegmenter(context)
         try {

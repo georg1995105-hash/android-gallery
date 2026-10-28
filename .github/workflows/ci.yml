@@ -69,9 +69,9 @@ jobs:
           # Модель ластика должна быть в APK и храниться без сжатия (отображение в память).
           unzip -v "$APK" assets/models/lama_fp32.onnx | tee model.txt
           grep -q "Stored.*assets/models/lama_fp32.onnx" model.txt
-          unzip -v "$APK" 'assets/models/mobilesam_*.onnx' | tee sam.txt
-          grep -q "Stored.*assets/models/mobilesam_encoder.onnx" sam.txt
-          grep -q "Stored.*assets/models/mobilesam_decoder.onnx" sam.txt
+          unzip -v "$APK" 'assets/models/sam2_small_*.onnx' | tee sam.txt
+          grep -q "Stored.*assets/models/sam2_small_encoder.onnx" sam.txt
+          grep -q "Stored.*assets/models/sam2_small_decoder.onnx" sam.txt
           unzip -l "$APK" 'lib/*' | tee libs.txt
           if grep -q "lib/x86\|lib/armeabi" libs.txt; then echo "Unexpected ABI in release APK"; exit 1; fi
           ls -l "$APK"

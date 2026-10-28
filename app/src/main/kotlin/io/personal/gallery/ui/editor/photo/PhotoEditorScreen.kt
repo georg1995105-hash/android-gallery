@@ -252,7 +252,7 @@ private class ToolSettings {
     var fillColor by mutableIntStateOf(0xFF000000.toInt())
     var maskErase by mutableStateOf(false)
     var maskWidth by mutableFloatStateOf(0.03f)
-    /** Ластик: объект под мазком или касанием выделяется целиком (MobileSAM). */
+    /** Ластик: объект под мазком или касанием выделяется целиком (SAM 2.1). */
     var autoDetect by mutableStateOf(true)
     var detecting by mutableStateOf(false)
     /** Черновик геометрии во время жеста кадрирования или ползунка горизонта. */

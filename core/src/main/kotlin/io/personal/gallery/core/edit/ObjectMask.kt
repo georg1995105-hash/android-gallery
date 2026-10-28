@@ -365,31 +365,32 @@ object ObjectMask {
     }
 
     /**
-     * Вариант касания из масок модели (площади [areas] после [select], оценки [scores] — при равной площади
-     * берётся увереннее). Модель даёт для точки часть объекта, объект и объект с подложкой: берётся средний
-     * по площади из непустых, из двух — меньший. Самый уверенный вариант подходит хуже: по QR на этикетке
-     * он выделял всю этикетку, по надписи — одну букву (tools/segment/segment_eval.py). -1 — все пустые.
+     * Вариант касания из масок модели (площади [areas] после [select], оценки [scores]): самый крупный из почти
+     * так же уверенных, как лучший (оценка не ниже лучшей − [TAP_SCORE_SLACK]). На 840 касаниях по фото COCO
+     * (tools/segment/coco_bench.py, SAM 2.1 small) это правило точнее «среднего по площади»: точно 44 % против
+     * 34 %, выделение вылезает за объект в 7 % касаний против 9 %. -1 — все пустые.
      */
     fun chooseTap(areas: IntArray, scores: FloatArray): Int {
         val options = areas.indices.filter { areas[it] > 0 }
-            .sortedWith(compareBy<Int> { areas[it] }.thenByDescending { scores[it] })
-        return when (options.size) {
-            0 -> -1
-            1, 2 -> options[0]
-            else -> options[options.size / 2]
-        }
+        if (options.isEmpty()) return -1
+        val best = options.maxOf { scores[it] }
+        return options.filter { scores[it] >= best - TAP_SCORE_SLACK }
+            .maxWith(compareBy<Int> { areas[it] }.thenBy { scores[it] })
     }
+
+    /** Допуск по оценке модели для более крупного варианта касания ([chooseTap]). */
+    const val TAP_SCORE_SLACK = 0.05f
 
     /**
      * Повторное касание уже выделенного объекта площадью [current]: наименьший вариант заметно крупнее
-     * (больше чем на 15 %); если крупнее нет — по кругу самый мелкий заметно меньше (снова только чашка, а не
-     * чашка с блюдцем). -1 — других вариантов нет.
+     * (больше чем на 15 %); если крупнее нет — по кругу самый крупный из заметно меньших (снова только чашка,
+     * а не чашка с блюдцем; не крошечная часть). -1 — других вариантов нет.
      */
     fun nextOption(areas: IntArray, current: Int): Int {
         var pick = -1
         for (i in areas.indices) if (areas[i] > current * 1.15f && (pick < 0 || areas[i] < areas[pick])) pick = i
         if (pick >= 0) return pick
-        for (i in areas.indices) if (areas[i] > 0 && areas[i] * 1.15f < current && (pick < 0 || areas[i] < areas[pick])) pick = i
+        for (i in areas.indices) if (areas[i] > 0 && areas[i] * 1.15f < current && (pick < 0 || areas[i] > areas[pick])) pick = i
         return pick
     }
 

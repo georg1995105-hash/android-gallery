@@ -34,11 +34,19 @@ class EraserShowcaseTest {
     fun cleanup() = deleteFolder(folder)
 
     private val cases = listOf(
-        "coffee" to listOf("cup" to (290f / 600 to 150f / 400), "spoon" to (365f / 600 to 285f / 400), "saucer" to (130f / 600 to 300f / 400)),
-        "astronaut" to listOf("shuttle" to (400f / 512 to 180f / 512), "helmet" to (390f / 512 to 430f / 512), "person" to (110f / 512 to 330f / 512)),
-        "rocket" to listOf("mast" to (190f / 640 to 280f / 427), "tower" to (600f / 640 to 200f / 427)),
-        "chelsea" to listOf("eye" to (170f / 451 to 115f / 300)),
+        "coffee" to listOf("cup" to tap(290, 150, 600, 400), "spoon" to tap(365, 285, 600, 400), "saucer" to tap(130, 300, 600, 400),
+            "spoon_stroke" to stroke(600, 400, 330 to 300, 365 to 285, 400 to 268)),
+        "astronaut" to listOf("shuttle" to tap(400, 180, 512, 512), "helmet" to tap(390, 430, 512, 512), "person" to tap(110, 330, 512, 512),
+            "face" to tap(225, 120, 512, 512), "flag" to tap(40, 200, 512, 512)),
+        "rocket" to listOf("mast" to tap(190, 280, 640, 427), "tower" to tap(600, 200, 640, 427), "rocket" to tap(322, 260, 640, 427),
+            "mast_stroke" to stroke(640, 427, 188 to 200, 190 to 280, 192 to 360)),
+        "chelsea" to listOf("eye" to tap(170, 115, 451, 300), "nose" to tap(262, 243, 451, 300)),
     )
+
+    private fun tap(x: Int, y: Int, w: Int, h: Int) = MaskStroke(listOf(NPoint(x.toFloat() / w, y.toFloat() / h)), 0.03f, erase = false)
+
+    private fun stroke(w: Int, h: Int, vararg points: Pair<Int, Int>) =
+        MaskStroke(points.map { (x, y) -> NPoint(x.toFloat() / w, y.toFloat() / h) }, 0.03f, erase = false)
 
     @Test
     fun showcase() {
@@ -51,8 +59,7 @@ class EraserShowcaseTest {
                     val (item, uri) = publishFixture(bytes, "showcase_$photo.png", "image/png", folder, size.width, size.height)
                     size.recycle()
                     val source = PhotoRenderer.loadPreview(context, uri, item.mimeType)
-                    for ((name, point) in taps) {
-                        val dot = MaskStroke(listOf(NPoint(point.first, point.second)), 0.03f, erase = false)
+                    for ((name, dot) in taps) {
                         val started = System.nanoTime()
                         val found = segmenter.detect(photo, { source.preview }, dot)
                         val detectMs = (System.nanoTime() - started) / 1_000_000
@@ -69,7 +76,7 @@ class EraserShowcaseTest {
                             drawBitmap(out, full.width.toFloat(), 0f, null)
                         }
                         saveQualityEvidence("showcase_${photo}_$name.png", sheet)
-                        Log.i(TAG, "$photo/$name: outlines ${found.size}, detect $detectMs ms, model ${result.modelMs} ms, total ${result.totalMs} ms")
+                        Log.i(TAG, "$photo/$name: outlines ${found.size}, detect $detectMs ms (encoder ${segmenter.lastEncoderMs} ms), model ${result.modelMs} ms, total ${result.totalMs} ms")
                         listOf(full, out, shown, sheet).forEach { it.recycle() }
                     }
                 }
@@ -90,9 +97,14 @@ class EraserShowcaseTest {
                 p.close()
                 paint.style = Paint.Style.FILL
                 c.drawPath(p, paint)
-            } else {
+            } else if (s.points.size == 1) {
                 paint.style = Paint.Style.FILL
                 c.drawCircle(s.points[0].x * full.width, s.points[0].y * full.height, s.width * maxSide / 2, paint)
+            } else {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = s.width * maxSide
+                paint.strokeCap = Paint.Cap.ROUND
+                c.drawPath(p, paint)
             }
         }
         return b
