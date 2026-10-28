@@ -33,16 +33,23 @@ def verify(apk, env):
         abis = {n.split("/")[1] for n in archive.namelist() if n.startswith("lib/") and n.endswith(".so")}
         if abis != {"arm64-v8a"}:
             raise ValueError("Expected only arm64-v8a native libraries")
-        model = archive.getinfo("assets/models/lama_fp32.onnx")
-        if model.compress_type != zipfile.ZIP_STORED:
-            raise ValueError("The model must be stored without compression")
-        digest = hashlib.sha256()
-        with archive.open(model) as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        expected_model = Path("tools/models/lama_fp32.sha256").read_text().strip()
-        if digest.hexdigest() != expected_model:
-            raise ValueError("Bundled model SHA-256 mismatch")
+        # Все модели — без сжатия (отображение в память) и с закреплённым SHA-256.
+        expected = {"lama_fp16.onnx": Path("tools/models/lama_fp16.sha256").read_text().strip()}
+        for line in Path("tools/models/sam2.sha256").read_text().splitlines():
+            if line.strip():
+                digest_hex, name = line.split()
+                expected[name] = digest_hex
+        expected["vittrack.onnx"] = Path("tools/models/vittrack/vittrack.sha256").read_text().strip()
+        for name, want in expected.items():
+            model = archive.getinfo(f"assets/models/{name}")
+            if model.compress_type != zipfile.ZIP_STORED:
+                raise ValueError(f"The model {name} must be stored without compression")
+            digest = hashlib.sha256()
+            with archive.open(model) as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != want:
+                raise ValueError(f"Bundled model {name} SHA-256 mismatch")
     print("Verified owner-signed release APK; certificate SHA-256:", pin)
     Path("certificate-sha256.txt").write_text(pin + "\n", encoding="ascii")
 

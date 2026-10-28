@@ -25,7 +25,7 @@ fi
 ls -l "$DEST"/sam2_small_*.onnx
 
 # Трекер мозаики: VitTrack (OpenCV zoo, Apache-2.0), 0,7 МБ — лежит в репозитории (tools/models/vittrack), проверка SHA-256.
-VIT_SHA="2990f0b7cd44d92afa48cd97db6de7be113fc1d9594fddb74e2725c10478e91d"
+VIT_SHA="$(tr -d ' \n' < tools/models/vittrack/vittrack.sha256)"
 cp tools/models/vittrack/vittrack.onnx "$DEST/vittrack.onnx"
 if ! echo "$VIT_SHA  $DEST/vittrack.onnx" | sha256sum -c -; then
   echo "::error::SHA-256 VitTrack не совпадает"
