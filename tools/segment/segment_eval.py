@@ -87,12 +87,20 @@ def prompt(pts, width, mode):
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     r = width / 2
-    box = [(min(xs) - r, min(ys) - r, 2), (max(xs) + r, max(ys) + r, 3)]
-    if mode == "box":
+    x0, y0, x1, y1 = min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r
+    if mode.startswith("wide"):
+        # Рамка вдвое больше мазка: мазок по части объекта не обрезает объект рамкой.
+        cx, cy, hw, hh = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0), (y1 - y0)
+        x0, y0, x1, y1 = cx - hw, cy - hh, cx + hw, cy + hh
+    box = [(x0, y0, 2), (x1, y1, 3)]
+    if mode in ("box", "wide"):
         return box
     n = min(6, len(pts))
     idx = np.linspace(0, len(pts) - 1, n).round().astype(int)
-    return box + [(pts[i][0], pts[i][1], 1) for i in idx]
+    along = [(pts[i][0], pts[i][1], 1) for i in idx]
+    if mode == "points":
+        return along
+    return box + along
 
 
 def postprocess(sam, user, max_fraction=0.5):
@@ -113,12 +121,12 @@ def dilate(m, px):
     return ndimage.binary_dilation(m, structure=(x * x + y * y) <= px * px)
 
 
-def removal_mask(user, sam_mask, h, w):
-    """Итоговая маска удаления: мазок ∪ объект, расширенные на 1,2 % стороны области (как InpaintMath.dilationPx)."""
+def removal_mask(user, sam_mask, h, w, frac=0.012):
+    """Итоговая маска удаления: мазок ∪ объект, расширенные на [frac] стороны области (≈3 стороны маски, как InpaintMath)."""
     m = user | sam_mask
     ys, xs = np.nonzero(m)
     side = max(ys.max() - ys.min(), xs.max() - xs.min()) * 3
-    return dilate(m, max(3, side * 0.012))
+    return dilate(m, max(3, side * frac))
 
 
 def lama_remove(lama, img, mask, context=1.0):
@@ -238,23 +246,24 @@ def main(models, lama_path, out):
     for name, gt in objects.items():
         for sname, (pts, width) in strokes_for(gt).items():
             user = stroke_mask(h, w, pts, width)
-            for mode in (["tap"] if sname == "tap" else ["box", "box+points"]):
+            for mode in (["tap"] if sname == "tap" else ["box+points", "points", "wide+points", "wide"]):
                 raw, score, ms = seg.mask(e, prompt(pts, width, mode))
                 sam = postprocess(raw, user)
                 row = {"image": "poster", "object": name, "stroke": sname, "prompt": mode, "iou_pred": round(score, 3),
                        "iou_sam": round(iou(sam, gt), 3), "cover_user": round(float((user & gt).sum() / gt.sum()), 3),
                        "cover_union": round(float(((user | sam) & gt).sum() / gt.sum()), 3), "decoder_ms": round(ms)}
-                if lama is not None and name in ("icon0", "icon2", "text2") and mode != "box":
+                if lama is not None and name in ("icon0", "text2") and mode in ("tap", "wide+points"):
                     diff = dilate(gt, 6)
-                    for label, m in (("brush", dilate(user, max(3, width * 0.1))), ("auto", removal_mask(user, sam, h, w)),
-                                     ("ideal", removal_mask(gt, np.zeros_like(gt), h, w))):
+                    variants = [("brush", dilate(user, max(3, width * 0.1))), ("ideal", removal_mask(gt, np.zeros_like(gt), h, w))]
+                    variants += [(f"auto{round(f * 1000)}", removal_mask(user, sam, h, w, f)) for f in (0.012, 0.02, 0.03, 0.045)]
+                    for label, m in variants:
                         res, lms = lama_remove(lama, img, m)
                         row[f"err_{label}"] = round(float(np.abs(res.astype(np.float32) - clean)[diff].mean()), 2)
                         row["lama_ms"] = round(lms)
                         ys, xs = np.nonzero(dilate(gt, 60))
                         crop = (slice(ys.min(), ys.max()), slice(xs.min(), xs.max()))
                         Image.fromarray(res[crop]).save(os.path.join(out, f"poster_{name}_{sname}_{label}.png"))
-                        if label != "ideal":
+                        if label in ("brush", "auto12", "auto30"):
                             Image.fromarray(np.asarray(overlay(img, m))[crop]).save(
                                 os.path.join(out, f"poster_{name}_{sname}_{label}_mask.png"))
                 rows.append(row)
@@ -271,14 +280,17 @@ def main(models, lama_path, out):
         h, w = gt.shape
         for sname, (pts, width) in strokes_for(gt).items():
             user = stroke_mask(h, w, pts, width)
-            for mode in (["tap"] if sname == "tap" else ["box+points"]):
+            for mode in (["tap"] if sname == "tap" else ["box+points", "points", "wide+points"]):
                 raw, score, ms = seg.mask(e, prompt(pts, width, mode))
                 sam = postprocess(raw, user)
                 rows.append({"image": case, "object": case, "stroke": sname, "prompt": mode, "iou_pred": round(score, 3),
                              "iou_sam": round(iou(sam, gt), 3), "cover_user": round(float((user & gt).sum() / gt.sum()), 3),
                              "cover_union": round(float(((user | sam) & gt).sum() / gt.sum()), 3), "decoder_ms": round(ms),
                              "encoder_ms": round(e["ms"])})
-                overlay(photo, sam | user).save(os.path.join(out, f"{case}_{sname}.png"))
+                overlay(photo, sam | user).save(os.path.join(out, f"{case}_{sname}_{mode}.png"))
+                if lama is not None and mode in ("tap", "wide+points") and (sam | user).any():
+                    res, _ = lama_remove(lama, photo, removal_mask(user, sam, h, w, 0.03))
+                    Image.fromarray(res).save(os.path.join(out, f"{case}_{sname}_{mode}_removed.png"))
 
     seg1 = Segmenter(os.path.join(models, "mobilesam_encoder.onnx"), os.path.join(models, "mobilesam_decoder.onnx"), threads=1)
     report["encoder_ms_1thread"] = round(min(seg1.embed(img)["ms"] for _ in range(2)))
