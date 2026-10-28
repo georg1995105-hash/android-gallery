@@ -1,5 +1,7 @@
 package io.personal.gallery.ui.editor.photo
 
+import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Bitmap
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AspectRatio
@@ -106,6 +109,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.personal.gallery.MainActivity
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.AspectPreset
@@ -450,6 +454,21 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         }
     }
 
+    /**
+     * Удаление в стороннем ластике (Google Фото, галерея телефона): бесплатные генеративные ластики крупных
+     * компаний. Передаётся исходное фото только на чтение — чужой редактор сохраняет копию, оригинал не меняется.
+     */
+    fun removeElsewhere() {
+        val edit = Intent(Intent.ACTION_EDIT).setDataAndType(uri, item.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = Intent.createChooser(edit, "Убрать объект в…")
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
+        runCatching { context.startActivity(chooser) }
+            .onSuccess {
+                if (controller.state != PhotoEditState()) ops.message("Откроется исходное фото: правки этого редактора туда не передаются")
+            }
+            .onFailure { ops.message("Нет приложений для редактирования фото") }
+    }
+
     /** Умный ластик: запуск модели по маске; по успеху — одна запись в истории отмены. */
     fun removeObject() {
         val src = source ?: return
@@ -604,7 +623,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             },
             panel = {
                 if (source != null) {
-                    PhotoPanel(tool, source, controller, settings, onRemove = ::removeObject, onAddText = { startText(null) })
+                    PhotoPanel(tool, source, controller, settings, onRemove = ::removeObject, onRemoveElsewhere = ::removeElsewhere, onAddText = { startText(null) })
                 }
             },
             tools = {
@@ -1368,6 +1387,7 @@ private fun PhotoPanel(
     controller: EditorController,
     settings: ToolSettings,
     onRemove: () -> Unit,
+    onRemoveElsewhere: () -> Unit,
     onAddText: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1456,6 +1476,10 @@ private fun PhotoPanel(
                                         tint = if (settings.autoDetect) GalleryColors.Accent else GalleryColors.MutedText)
                                 }
                             }
+                        }
+                        // Сторонний ластик (Google Фото, галерея телефона) — для людей и крупных объектов.
+                        IconButton(onClick = onRemoveElsewhere, modifier = Modifier.testTag("remove_elsewhere")) {
+                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Убрать в другом приложении", tint = GalleryColors.PrimaryText)
                         }
                         Box(Modifier.weight(1f)) {
                             EditorSlider(
