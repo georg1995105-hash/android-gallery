@@ -135,7 +135,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout --orphan eval-segment-results
           git rm -rq --cached .
-          mkdir -p results && cp out/* results/
+          mkdir -p results && cp -r out/* results/
           git add results
           git commit -qm "Segment evaluation ${{ github.run_number }}"
           git push -f origin eval-segment-results
