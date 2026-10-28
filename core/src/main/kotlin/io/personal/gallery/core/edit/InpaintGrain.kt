@@ -14,6 +14,12 @@ object InpaintGrain {
     const val SHARE = 0.8f
 
     /**
+     * Наибольший уровень зерна (СКО): шум камеры на полном разрешении. Оценка по краям области захватывает и
+     * настоящую текстуру (трава, ткань) — без предела заливка покрылась бы крапом.
+     */
+    const val MAX_SIGMA = 5f
+
+    /**
      * Уровень зерна (устойчивое СКО мелких деталей по каналам R, G, B) в прямоугольнике [w]×[h] пикселей
      * ARGB [pixels]: разность с размытием 3×3, медиана отклонений × 1,4826.
      */
@@ -57,9 +63,9 @@ object InpaintGrain {
             if (!inside(i)) continue
             val n = noise(left + i % w, top + i / w, seed)
             val p = pixels[i]
-            val r = (((p shr 16) and 255) + n * sigma[0] * SHARE).toInt().coerceIn(0, 255)
-            val g = (((p shr 8) and 255) + n * sigma[1] * SHARE).toInt().coerceIn(0, 255)
-            val b = ((p and 255) + n * sigma[2] * SHARE).toInt().coerceIn(0, 255)
+            val r = (((p shr 16) and 255) + n * sigma[0].coerceAtMost(MAX_SIGMA) * SHARE).toInt().coerceIn(0, 255)
+            val g = (((p shr 8) and 255) + n * sigma[1].coerceAtMost(MAX_SIGMA) * SHARE).toInt().coerceIn(0, 255)
+            val b = ((p and 255) + n * sigma[2].coerceAtMost(MAX_SIGMA) * SHARE).toInt().coerceIn(0, 255)
             pixels[i] = (p and -0x1000000) or (r shl 16) or (g shl 8) or b
         }
     }

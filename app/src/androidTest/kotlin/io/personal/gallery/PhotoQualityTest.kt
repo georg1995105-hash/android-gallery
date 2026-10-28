@@ -125,7 +125,12 @@ class PhotoQualityTest {
         val saved = read(savedUri)
         assertEquals(4096, saved.width); assertEquals(3072, saved.height)
         assertTrue("PNG changed rendered pixels", comp.sameAs(saved))
-        assertEquals("Inside the hole the patch must actually be applied", Color.MAGENTA, saved.getPixel(2048, 1475))
+        // Inside the hole the patch is applied with photo-matched grain (InpaintGrain, σ ≤ MAX_SIGMA).
+        val inside = saved.getPixel(2048, 1475)
+        val grainDiff = maxOf(kotlin.math.abs(Color.red(inside) - 255), kotlin.math.abs(Color.green(inside)),
+            kotlin.math.abs(Color.blue(inside) - 255))
+        assertTrue("Inside the hole the patch must actually be applied: ${Integer.toHexString(inside)}",
+            grainDiff <= (InpaintGrain.MAX_SIGMA * InpaintGrain.SHARE * 3.5f).toInt() + 1)
         var outside = 0
         val beforeRow = IntArray(full.width); val afterRow = IntArray(full.width)
         for (y in 0 until full.height) {

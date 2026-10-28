@@ -42,6 +42,11 @@ class InpaintGrainTest {
         InpaintGrain.apply(px, w, { (it % w) in 10..29 }, floatArrayOf(5f, 5f, 5f), 100, 200, 3)
         assertTrue("Изменено вне дыры", px.indices.all { (it % w) in 10..29 || px[it] == gray(128) })
         assertTrue("Зерно не добавлено", px.indices.count { (it % w) in 10..29 && px[it] != gray(128) } > 500)
+        // Текстура вместо зерна (σ = 40) — не больше предела: заливка не покрывается крапом.
+        val strong = IntArray(w * w) { gray(128) }
+        InpaintGrain.apply(strong, w, { true }, floatArrayOf(40f, 40f, 40f), 0, 0, 3)
+        val worst = strong.maxOf { kotlin.math.abs(((it shr 16) and 255) - 128) }
+        assertTrue("Зерно сильнее предела: $worst", worst <= (InpaintGrain.MAX_SIGMA * InpaintGrain.SHARE * 3.5f).toInt() + 1)
         val again = IntArray(w * w) { gray(128) }
         InpaintGrain.apply(again, w, { (it % w) in 10..29 }, floatArrayOf(5f, 5f, 5f), 100, 200, 3)
         assertEquals(px.toList(), again.toList())

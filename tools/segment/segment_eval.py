@@ -321,7 +321,7 @@ def add_grain(res, img, hole, seed=1):
     """Как PhotoRenderer (зерно): в заливку добавляется шум до уровня зерна фото вокруг дыры — заплатка не
     выглядит гладким пятном. Шум яркостный (общий для каналов) с поправкой по каналам."""
     ring = dilate(hole, 12) & ~dilate(hole, 3)
-    add = 0.8 * noise_level(img, ring)  # как InpaintGrain.SHARE
+    add = 0.8 * np.minimum(noise_level(img, ring), 5.0)  # как InpaintGrain.SHARE и MAX_SIGMA
     if add.max() < 0.5:
         return res
     n = np.random.default_rng(seed).normal(0, 1, hole.shape).astype(np.float32)
