@@ -96,6 +96,55 @@ class MosaicFollowTest {
         assertTrue("Объект не терялся, а отмечен потерянным: ${result.lost}", result.lost.isEmpty())
     }
 
+    /**
+     * Как у владельца: небольшой объект (логотип) на общем плане → склейка на другой план без объекта (1,2 с) →
+     * снова общий план, объект сдвинут. Пока объекта нет — мозаики нет; вернулся — мозаика снова на нём;
+     * ни в одном кадре мозаика не раздувается.
+     */
+    @Test
+    fun mosaicHidesAfterCutAndReturnsWithObject() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val bytes = assets.open("follow/follow_cut.mp4").use { it.readBytes() }
+        val gt = assets.open("follow/follow_cut_gt.txt").bufferedReader().readLines().map { l ->
+            if (l.trim() == "-") null else l.trim().split(" ").map { it.toInt() }.toIntArray()
+        }
+        val (_, uri) = publishFixture(bytes, "follow_cut_${System.nanoTime()}.mp4", "video/mp4", folder, 640, 428, 4000)
+        val info = VideoTools.probe(testContext, uri)
+        val w = 640f
+        val h = 428f
+        val g = gt[10]!!
+        val t0 = info.framesUs[10] / 1000
+        val region = MosaicRegion(1, MosaicShape.RECT, (g[2] - g[0]) * 1.2f / w, (g[3] - g[1]) * 1.2f / h,
+            keys = listOf(MosaicKey(t0, (g[0] + g[2]) / 2f / w, (g[1] + g[3]) / 2f / h)), startMs = 0, endMs = 4000)
+        val result = MosaicFollower(testContext).use { f -> runBlocking { f.follow(uri, info, region, t0) {} } }
+        val followed = result.applyTo(region)
+        var shownWhileAway = 0
+        var present = 0
+        var hidden = 0
+        var maxArea = 0f
+        for (i in info.framesUs.indices) {
+            val pose = MosaicMath.pose(followed, info.framesUs[i] / 1000)
+            val b = pose?.let { MosaicMath.bounds(followed, it, w, h) }
+            if (b != null) maxArea = max(maxArea, (b.right - b.left) * (b.bottom - b.top))
+            val box = gt[i]
+            if (box == null) {
+                if (b != null) shownWhileAway++
+                continue
+            }
+            present++
+            if (b == null) continue
+            val ix = max(0f, min(b.right * w, box[2].toFloat()) - max(b.left * w, box[0].toFloat()))
+            val iy = max(0f, min(b.bottom * h, box[3].toFloat()) - max(b.top * h, box[1].toFloat()))
+            if (ix * iy / ((box[2] - box[0]) * (box[3] - box[1])) >= 0.95f) hidden++
+        }
+        Log.i(TAG, "follow_cut.mp4: present $present, hidden $hidden, shown while away $shownWhileAway, max area $maxArea, " +
+            "away ${result.lost}, keys ${followed.keys.size}")
+        assertEquals("Мозаика осталась, когда объекта нет", 0, shownWhileAway)
+        assertTrue("Объект закрыт только в $hidden из $present кадров", hidden >= present * 0.95)
+        assertTrue("Мозаика раздулась: $maxArea кадра", maxArea < 0.05f)
+        assertTrue("Не отмечен уход объекта: ${result.lost}", result.lost.isNotEmpty())
+    }
+
     private companion object {
         const val TAG = "MosaicFollowTest"
     }
