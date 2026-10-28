@@ -128,7 +128,7 @@ class VideoComposerExportTest {
         val info = VideoTools.probe(testContext, uri)
         val d = info.durationUs / 1000
         // Размах яркости по строке у верхнего края — там только фон холста.
-        fun rowRange(blur: Float, name: String): Int {
+        suspend fun rowRange(blur: Float, name: String): Int {
             val out = File(work, "canvas_$name.mp4")
             val state = VideoEditState(startMs = 0, endMs = 600, durationMs = d, canvas = CanvasState(CanvasAspect.R9_16, blur = blur))
             VideoTools.exportWithTransformer(testContext, uri, info, state, out, false, {})
