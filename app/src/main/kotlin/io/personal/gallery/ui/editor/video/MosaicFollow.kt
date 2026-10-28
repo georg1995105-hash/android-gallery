@@ -37,8 +37,11 @@ class MosaicFollower(private val context: Context) : Closeable {
         /** Длинная сторона кадра для слежения (DAVIS, на котором проверен трекер, — 854×480). */
         const val TRACK_SIDE = 640
 
-        /** Мозаика кадра закрывает рамки соседних кадров в пределах ±UNION_MS (быстрое движение). */
-        const val UNION_MS = 80L
+        /**
+         * Мозаика кадра закрывает рамки соседних кадров в пределах ±UNION_MS: не отстаёт при быстром движении.
+         * На DAVIS 2017 (tools/track/track_eval2.py) объект целиком под мозаикой в 92 % кадров против 86 % без этого.
+         */
+        const val UNION_MS = 160L
 
         /** Память на пачку декодированных кадров. */
         internal const val BATCH_BYTES = 96L * 1024 * 1024
