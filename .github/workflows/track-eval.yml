@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: 'choose — сравнение трекеров; refine — доводка VitTrack; follow — код приложения на DAVIS со склейками (уход и возвращение объекта)'
+        description: 'choose — сравнение трекеров; refine — доводка VitTrack; follow — код приложения на DAVIS со склейками (уход и возвращение объекта); tam — трекеры с памятью (EdgeTAM, SAM 2.1) на тех же видео'
         required: false
         default: 'refine'
 
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   track:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v5
 
@@ -60,6 +60,21 @@ jobs:
       - name: Evaluate (app code, DAVIS with cuts)
         if: inputs.stage == 'follow'
         run: ./gradlew --no-daemon -q -p tools/track/jvm run --args="$PWD/DAVIS $PWD/tools/models/vittrack/vittrack.onnx $PWD/out"
+
+      - name: Memory trackers (EdgeTAM, SAM 2.1 small) on DAVIS with cuts
+        if: inputs.stage == 'tam'
+        run: |
+          pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          pip install --quiet hydra-core iopath tqdm
+          git clone -q https://github.com/facebookresearch/EdgeTAM.git edgetam
+          echo "EdgeTAM $(git -C edgetam rev-parse HEAD)" | tee out/tam_sources.txt
+          ls -l edgetam/checkpoints | tee -a out/tam_sources.txt
+          sha256sum edgetam/checkpoints/*.pt | tee -a out/tam_sources.txt
+          lscpu | grep -E 'Model name|^CPU\(s\)' | tee -a out/tam_sources.txt
+          (cd edgetam && PYTHONPATH=$PWD python ../tools/track/tam_eval.py ../DAVIS configs/edgetam.yaml checkpoints/edgetam.pt edgetam ../out)
+          git clone -q https://github.com/facebookresearch/sam2.git sam2src
+          curl -fsSL -o sam2src/checkpoints/sam2.1_hiera_small.pt https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt
+          (cd sam2src && PYTHONPATH=$PWD timeout 7200 python ../tools/track/tam_eval.py ../DAVIS configs/sam2.1/sam2.1_hiera_s.yaml checkpoints/sam2.1_hiera_small.pt sam21_small_first10 ../out 10) || true
 
       - name: Evaluate (refine VitTrack)
         if: inputs.stage == 'refine'

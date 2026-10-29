@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: 'probe — состав набора; bench — сравнение вариантов маски и выбора касанием'
+        description: 'probe — состав набора; bench — варианты маски на настоящих парах; select — выбор варианта касания на COCO'
         required: false
         default: 'bench'
       variants:
@@ -41,7 +41,7 @@ jobs:
         run: python tools/eraser/probe.py out
 
       - name: Models (pinned SHA-256)
-        if: inputs.stage == 'bench'
+        if: inputs.stage == 'bench' || inputs.stage == 'select'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -54,6 +54,13 @@ jobs:
       - name: Benchmark
         if: inputs.stage == 'bench'
         run: python tools/eraser/rord_bench.py models out "${{ inputs.variants }}"
+
+      - name: Tap selection on COCO
+        if: inputs.stage == 'select'
+        run: |
+          curl -fsSL --retry 3 -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
+          mkdir -p coco/img && unzip -q -j ann.zip annotations/instances_val2017.json -d coco
+          python tools/eraser/select_bench.py models coco/instances_val2017.json coco/img out
 
       - uses: actions/upload-artifact@v4
         if: always()
