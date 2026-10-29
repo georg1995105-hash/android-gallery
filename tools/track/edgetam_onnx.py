@@ -29,8 +29,10 @@ class OnnxTracker:
         self.calls = {k: 0 for k in self.ms}
 
     def run(self, name, sess, feeds):
+        names = {i.name for i in sess.get_inputs()}
         t = time.perf_counter()
-        out = sess.run(None, feeds)
+        # Неиспользуемые входы ONNX отбрасывает при экспорте (score у памяти EdgeTAM без no_obj_embed_spatial).
+        out = sess.run(None, {k: v for k, v in feeds.items() if k in names})
         self.ms[name] += (time.perf_counter() - t) * 1000
         self.calls[name] += 1
         return out
