@@ -10,6 +10,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -147,5 +152,20 @@ class PhotoSelectionUiTest {
         assertFalse(compose.onNodeWithTag("photo_editor").fetchSemanticsNode().config[PhotoDetectingKey])
         assertEquals(1,state().maskStrokes.size)
         assertFalse(state().maskStrokes.single().fill)
+        val slider=compose.onNodeWithTag("remove_width")
+        val minimum=with(compose.density) {80.dp.toPx()}
+        assertTrue("Brush slider was squeezed by other controls",slider.fetchSemanticsNode().boundsInRoot.width>=minimum)
+        val previousWidth=state().maskStrokes.single().width
+        slider.performTouchInput {
+            down(Offset(width*.15f,height/2f));moveTo(Offset(width*.9f,height/2f),delayMillis=150);up()
+        }
+        val right=point(.7f)
+        compose.onNodeWithTag("editor_canvas").performTouchInput {click(right)}
+        assertTrue("Changing the slider did not change the real brush",state().maskStrokes.last().width>previousWidth*2)
+        logShot("photo_manual_controls",compose.onRoot().captureToImage().asAndroidBitmap(),640)
+        compose.runOnUiThread {compose.activity.onBackPressedDispatcher.onBackPressed()}
+        compose.onNodeWithText("Выйти без сохранения?").assertExists()
+        compose.onNodeWithText("Остаться").performClick()
+        assertEquals(2,state().maskStrokes.size)
     }
 }

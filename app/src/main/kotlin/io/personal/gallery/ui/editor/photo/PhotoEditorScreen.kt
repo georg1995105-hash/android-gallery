@@ -1504,13 +1504,7 @@ private fun PhotoPanel(
                 if (unsupported != null) {
                     Text(unsupported, color = GalleryColors.SecondaryText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
                 } else {
-                    Text(if (settings.autoDetect) "Коснитесь объекта, чтобы выделить его целиком" else "Закрасьте только то, что нужно убрать",
-                        color = GalleryColors.SecondaryText, fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp).testTag("remove_mode_hint"))
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconToggle(listOf(false, true), settings.maskErase,
-                            { if (it) Icons.Outlined.FormatColorReset else Icons.Outlined.Brush },
-                            { if (it) "Ластик" else "Кисть" }) { settings.maskErase = it }
                         if (autoAvailable) {
                             // «Авто»: касание или мазок по объекту выделяет его целиком.
                             TextButton(onClick = { settings.autoDetect = !settings.autoDetect },
@@ -1520,10 +1514,18 @@ private fun PhotoPanel(
                                     color=if(settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
                             }
                         }
+                        Text(if (settings.autoDetect) "Коснитесь объекта, чтобы выделить его целиком" else "Закрасьте только то, что нужно убрать",
+                            color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp).testTag("remove_mode_hint"))
                         // Сторонний ластик (Google Фото, галерея телефона) — для людей и крупных объектов.
                         IconButton(onClick = onRemoveElsewhere, modifier = Modifier.testTag("remove_elsewhere")) {
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Убрать в другом приложении", tint = GalleryColors.PrimaryText)
                         }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconToggle(listOf(false, true), settings.maskErase,
+                            { if (it) Icons.Outlined.FormatColorReset else Icons.Outlined.Brush },
+                            { if (it) "Ластик" else "Кисть" }) { settings.maskErase = it }
                         Box(Modifier.weight(1f)) {
                             EditorSlider(
                                 value = settings.maskWidth,
