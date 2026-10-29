@@ -17,8 +17,8 @@ import kotlin.math.sqrt
  * он ищется: на прежнем месте, затем по всему кадру (корреляция яркости с шаблоном → проверка VitTrack).
  * Возврат подтверждается отрезком (уверенность и цвет за [Params.validateFrames] кадров по исходному и свежему
  * виду объекта), ложный — отменяется задним числом.
- * Пороги подобраны на DAVIS 2017 со склейками тем же кодом (tools/track/jvm, 28.10.2026): объект закрыт в 92,9 %
- * кадров (прежнее слежение 92,8 %), мозаика без объекта — 4,8 % кадров чужого плана (было 100 %); без склеек 93,2 %.
+ * Между склейками согласованные локальные точки [PointFlow] удерживают выбранную часть объекта, даже когда
+ * нейросетевая рамка уверенно уходит на туловище или фон. Размер отображаемой маски задаёт пользователь.
  */
 class ObjectFollow(private val tracker: VitTracker, private val params: Params = Params()) {
     /** Кадр: ARGB w×h и момент. */
@@ -70,6 +70,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     private val templates = ArrayList<Gray>(2)
     private var colorRef = FloatArray(0)
     private var initialArea = 1f
+    private val motion = PointFlow()
     private val steps = ArrayList<Step>()
     private var provStart = -1
     private var provBox: VitTracker.Box? = null
@@ -106,6 +107,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         lostFor = 0
         prevThumb = thumb(frame)
         initialArea = (start.w * start.h).toFloat()
+        motion.init(frame.pixels, frame.w, frame.h, start)
         templates.clear()
         templates += Gray.cut(frame, start)
         colorRef = colorHist(frame, start)
@@ -187,15 +189,17 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     private fun step(frame: Frame, cut: Boolean): Step {
         sinceRecent++
         if (present) {
-            val first = tracker.probe(frame.pixels, frame.w, frame.h, box)
+            val flow = if (cut) null else motion.next(frame.pixels, frame.w, frame.h)
+            val around = flow ?: box
+            val first = tracker.probe(frame.pixels, frame.w, frame.h, around)
             // Свежий шаблон — когда исходный не уверен (объект повернулся, изменился) и после склейки.
             val (found, score) = if (first.second >= params.reacquire && !cut) first else {
-                val second = recent.probe(frame.pixels, frame.w, frame.h, box)
+                val second = recent.probe(frame.pixels, frame.w, frame.h, around)
                 if (second.second > first.second) second else first
             }
             if (cut) {
                 // После склейки объект должен подтвердиться и уверенностью, и цветом — иначе это другой план.
-                if (score >= params.reacquire && colorOf(frame, found) >= params.minColor) {
+                if (score >= params.reacquire && plausibleSize(found, frame) && colorOf(frame, found) >= params.minColor) {
                     startProvisional(found)
                     return accept(frame, found, score)
                 }
@@ -203,7 +207,12 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
                 lostFor = 0
                 return redetect(frame) ?: Step(frame.timeMs, null, score)
             }
-            if (score >= params.keep) {
+            if (flow != null) {
+                // Local features belong to the selected part, even when the neural box drifts to its body/background.
+                // Retain the anchor dimensions: automatic following moves the user's mask, never enlarges it.
+                return accept(frame, flow, max(score, params.keep), refresh = false)
+            }
+            if (score >= params.keep && plausibleSize(found, frame) && colorOf(frame, found) >= params.minColor) {
                 weak = 0
                 return accept(frame, found, score)
             }
@@ -219,7 +228,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     }
 
     /** Рамка трекера, ограниченная по скачку размера и доле кадра; слежение продолжается с неё. */
-    private fun accept(frame: Frame, found: VitTracker.Box, score: Float): Step {
+    private fun accept(frame: Frame, found: VitTracker.Box, score: Float, refresh: Boolean = true): Step {
         val m = params.maxStep
         var w = found.w.toFloat().coerceIn(box.w / m, box.w * m)
         var h = found.h.toFloat().coerceIn(box.h / m, box.h * m)
@@ -233,11 +242,12 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
             max(4, w.roundToInt()), max(4, h.roundToInt())), frame.w, frame.h, 4)
         box = b
         tracker.moveTo(b)
+        motion.anchor(frame.pixels, frame.w, frame.h, b)
         present = true
         weak = 0
         lostFor = 0
-        if (score >= 0.6f && templates.size < 2) templates += Gray.cut(frame, b)
-        if (score >= 0.5f && provStart < 0 && sinceRecent >= RECENT_EVERY) {
+        if (refresh && score >= 0.6f && templates.size < 2) templates += Gray.cut(frame, b)
+        if (refresh && score >= 0.5f && provStart < 0 && sinceRecent >= RECENT_EVERY) {
             recent.init(frame.pixels, frame.w, frame.h, b)
             recentColor = colorHist(frame, b)
             sinceRecent = 0

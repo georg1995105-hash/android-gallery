@@ -27,6 +27,7 @@ import io.personal.gallery.data.inpaint.ObjectSegmenter
 import io.personal.gallery.ui.editor.photo.PhotoEditorStateKey
 import io.personal.gallery.ui.editor.photo.PhotoRenderedStateKey
 import io.personal.gallery.ui.editor.photo.PhotoViewportKey
+import io.personal.gallery.ui.editor.photo.PhotoDetectingKey
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -161,6 +162,8 @@ class PhotoEraserUiTest {
         // Касание по чёрному квадрату 8×8 в центре: модель выделяет его целиком отдельным шагом истории.
         dot()
         val brush = state().maskStrokes.single()
+        val detecting = compose.onNodeWithTag("photo_editor").fetchSemanticsNode().config[PhotoDetectingKey]
+        if (detecting) compose.onNodeWithTag("remove_apply").assertIsNotEnabled()
         compose.waitUntil(90_000) { state().maskStrokes.any { it.fill } }
         val found = state()
         val outline = found.maskStrokes.filter { it.fill }
@@ -185,6 +188,7 @@ class PhotoEraserUiTest {
         compose.onNodeWithTag("remove_apply").performClick()
         compose.waitUntil(120_000) { state().annotations.isNotEmpty() }
         val removed = state().annotations.single() as io.personal.gallery.core.edit.Annotation.Inpaint
+        assertEquals("Apply silently changed the displayed selection", found.maskStrokes, removed.strokes)
         assertTrue("Удаление без найденного контура", removed.strokes.any { it.fill })
         assertTrue(state().maskStrokes.isEmpty())
     }

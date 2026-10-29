@@ -14,16 +14,13 @@ object MosaicTracking {
 
     /**
      * Контрольные точки по рамкам [samples] одного направления (по порядку слежения, от момента [pose].timeMs).
-     * Центр области следует за центром рамки, сохраняя исходное смещение от неё; размер — по наибольшему
-     * относительному росту стороны рамки (объект не вылезает из мозаики, когда меняет пропорции). Первая
+     * Центр области следует за центром рамки, сохраняя исходное смещение от неё. Размер, выбранный пользователем,
+     * остаётся неизменным: рост или ошибка рамки трекера не увеличивает мозаику. Первая
      * найденная рамка — опорная: в этот момент область стоит, как её поставили. Где объекта нет, точка скрытая
-     * (visible = false): мозаика исчезает и появляется снова вместе с объектом. [unionMs] — мозаика кадра
-     * закрывает рамки соседних кадров в пределах ±unionMs, пока объект виден подряд (не отстаёт при быстром движении).
+     * (visible = false): мозаика исчезает и появляется снова вместе с объектом.
      */
-    fun follow(pose: MosaicKey, samples: List<Sample>, unionMs: Long = 0): List<MosaicKey> {
+    fun follow(pose: MosaicKey, samples: List<Sample>): List<MosaicKey> {
         val ref = samples.firstNotNullOfOrNull { it.box } ?: return emptyList()
-        val refW = max(1e-4f, ref.right - ref.left)
-        val refH = max(1e-4f, ref.bottom - ref.top)
         val refCx = (ref.left + ref.right) / 2
         val refCy = (ref.top + ref.bottom) / 2
         val out = ArrayList<MosaicKey>(samples.size)
@@ -36,26 +33,9 @@ object MosaicTracking {
                 out += MosaicKey(t, p.cx, p.cy, p.scale, visible = false)
                 continue
             }
-            var l = own.left
-            var tp = own.top
-            var r = own.right
-            var b = own.bottom
-            // Соседи в окне — только пока объект виден подряд.
-            for (dir in intArrayOf(-1, 1)) {
-                var j = i + dir
-                while (j in samples.indices && abs(samples[j].timeMs - t) <= unionMs) {
-                    val nb = samples[j].box ?: break
-                    l = min(l, nb.left)
-                    tp = min(tp, nb.top)
-                    r = max(r, nb.right)
-                    b = max(b, nb.bottom)
-                    j += dir
-                }
-            }
-            val k = max((r - l) / refW, (b - tp) / refH)
-            val cx = (l + r) / 2 + (pose.cx - refCx) * k
-            val cy = (tp + b) / 2 + (pose.cy - refCy) * k
-            out += MosaicKey(t, cx, cy, pose.scale * k).also { last = it }
+            val cx = (own.left + own.right) / 2 + pose.cx - refCx
+            val cy = (own.top + own.bottom) / 2 + pose.cy - refCy
+            out += MosaicKey(t, cx, cy, pose.scale).also { last = it }
         }
         return out
     }

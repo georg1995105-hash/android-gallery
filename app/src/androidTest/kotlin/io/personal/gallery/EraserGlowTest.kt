@@ -48,8 +48,13 @@ class EraserGlowTest {
                     val dot = MaskStroke(listOf(NPoint(x / 600f, y / 400f)), 0.03f, erase = false)
                     val found = segmenter.detect("glow", { source.preview }, dot)
                     assertTrue("Касание не нашло щит", found.isNotEmpty())
-                    val strokes = listOf(dot) + found
+                    // The owner chooses the visible removal area. Include the glow explicitly rather than
+                    // relying on the old hidden growth during Apply to erase unselected pixels.
+                    val glow = MaskStroke(listOf(NPoint(170/600f,12/400f), NPoint(430/600f,12/400f),
+                        NPoint(430/600f,268/400f), NPoint(170/600f,268/400f)), 1/600f, false, fill = true, exact = true)
+                    val strokes = listOf(dot) + found + glow
                     val result = ObjectRemover.remove(context, uri, source, emptyList(), emptyMap(), strokes, inpainter)
+                    org.junit.Assert.assertEquals(strokes, result.annotation.strokes)
                     val full = original.copy(Bitmap.Config.ARGB_8888, true)
                     val out = PhotoRenderer.composite(full.copy(Bitmap.Config.ARGB_8888, true), listOf<Annotation>(result.annotation),
                         600, 400, scale = 1f, patches = mapOf(result.annotation.patchKey to result.patch))

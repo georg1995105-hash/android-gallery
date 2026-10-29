@@ -28,7 +28,6 @@ import kotlin.math.min
  */
 const val SIDE = 640
 const val FPS = 24.0
-const val UNION_MS = 160L
 
 class Seq(val name: String, val frames: List<IntArray>, val masks: List<IntArray>, val w: Int, val h: Int)
 
@@ -154,7 +153,7 @@ fun evaluate(clip: Clip, first: Int, variant: String, params: ObjectFollow.Param
     val bw = (g[2] - g[0]) * 1.2f / w
     val bh = (g[3] - g[1]) * 1.2f / h
     val pose = MosaicKey(time(first), (g[0] + g[2]) / 2f / w, (g[1] + g[3]) / 2f / h)
-    val keys = MosaicTracking.simplify(MosaicTracking.follow(pose, samples, UNION_MS))
+    val keys = MosaicTracking.simplify(MosaicTracking.follow(pose, samples))
     val region = MosaicRegion(1, MosaicShape.RECT, bw, bh, keys = keys, startMs = 0, endMs = Long.MAX_VALUE / 4)
     var returned = -1
     for (i in first + 1 until clip.frames.size) {

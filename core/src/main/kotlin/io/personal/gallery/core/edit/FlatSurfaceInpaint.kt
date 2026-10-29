@@ -1,0 +1,116 @@
+package io.personal.gallery.core.edit
+
+import kotlin.math.*
+
+/** Reconstruct a demonstrably smooth surface instead of letting LaMa invent faint letters on UI cards.
+ * Fit each connected hole independently from its unmasked surrounding ring. Text, edges and texture
+ * must fail the consensus/residual checks; those holes keep the model result. Never modifies outside the hole. */
+object FlatSurfaceInpaint {
+    fun restore(source: IntArray, hole: BooleanArray, size: Int, output: IntArray): Int {
+        require(source.size == size * size && hole.size == source.size && output.size == source.size)
+        val labels = IntArray(source.size)
+        val visited = IntArray(source.size)
+        val queue = IntArray(source.size)
+        val distances = IntArray(source.size)
+        var label = 0
+        var restored = 0
+        for (seed in source.indices) {
+            if (!hole[seed] || labels[seed] != 0) continue
+            label++
+            var head = 0; var tail = 1
+            queue[0] = seed; labels[seed] = label
+            fun neighbours(i: Int, visit: (Int) -> Unit) {
+                val x = i % size; val y = i / size
+                if (x > 0) visit(i - 1)
+                if (x + 1 < size) visit(i + 1)
+                if (y > 0) visit(i - size)
+                if (y + 1 < size) visit(i + size)
+            }
+            while (head < tail) {
+                val i = queue[head++]
+                neighbours(i) { j -> if (hole[j] && labels[j] == 0) { labels[j] = label; queue[tail++] = j } }
+            }
+            val component = queue.copyOf(tail)
+            var minX = size; var minY = size; var maxX = 0; var maxY = 0
+            for (i in component) {
+                minX = min(minX, i % size); maxX = max(maxX, i % size)
+                minY = min(minY, i / size); maxY = max(maxY, i / size)
+                visited[i] = label; distances[i] = 0
+            }
+            head = 0
+            val ring = ArrayList<Int>()
+            while (head < tail) {
+                val i = queue[head++]
+                val d = distances[i]
+                if (d in 3..12 && !hole[i]) ring += i
+                if (d >= 12) continue
+                neighbours(i) { j ->
+                    if (visited[j] != label && !hole[j]) {
+                        visited[j] = label; distances[j] = d + 1; queue[tail++] = j
+                    }
+                }
+            }
+            if (ring.size < 64) continue
+            fun channel(i: Int, ch: Int) = (source[i] ushr (16 - ch * 8)) and 255
+            val median = IntArray(3) { ch -> ring.map { channel(it, ch) }.sorted()[ring.size / 2] }
+            val inliers = ring.filter { i -> (0..2).all { abs(channel(i, it) - median[it]) <= 12 } }
+            if (inliers.size < ring.size * .82) continue
+            val cx = (minX + maxX) / 2.0; val cy = (minY + maxY) / 2.0
+            val scale = max(maxX - minX + 1, maxY - minY + 1).toDouble()
+            fun basis(i: Int) = doubleArrayOf(1.0, (i % size - cx) / scale, (i / size - cy) / scale)
+            val fit = Array(3) { ch ->
+                val matrix = Array(3) { DoubleArray(4) }
+                for (i in inliers) {
+                    val v = basis(i)
+                    for (a in 0..2) {
+                        for (b in 0..2) matrix[a][b] += v[a] * v[b]
+                        matrix[a][3] += v[a] * channel(i, ch)
+                    }
+                }
+                solve(matrix)
+            }
+            if (fit.any { it == null }) continue
+            fun prediction(i: Int, ch: Int): Double {
+                val v = basis(i); val f = fit[ch]!!
+                return f[0] + f[1] * v[1] + f[2] * v[2]
+            }
+            // JPEG ringing around a saturated progress bar can vary by 5–6 levels on a flat card.
+            val consensus = ring.filter { i -> (0..2).all { abs(channel(i, it) - prediction(i, it)) <= 6 } }
+            if (consensus.size < ring.size * .82) continue
+            // A second surface or texture must not pass simply because its average colour is similar.
+            val squared = consensus.sumOf { i -> (0..2).sumOf { (channel(i, it) - prediction(i, it)).pow(2) } }
+            if (sqrt(squared / (consensus.size * 3)) > 2.5) continue
+            val sides = IntArray(4)
+            val good = IntArray(4)
+            for (i in ring) {
+                val side = if (abs((i % size - cx) / (maxX - minX + 1)) > abs((i / size - cy) / (maxY - minY + 1))) {
+                    if (i % size < cx) 0 else 1
+                } else if (i / size < cy) 2 else 3
+                sides[side]++
+                if ((0..2).all { abs(channel(i, it) - prediction(i, it)) <= 6 }) good[side]++
+            }
+            if (sides.count { it >= 8 } < 3 || (0..3).any { sides[it] >= 8 && good[it] < sides[it] * .65 }) continue
+            for (i in component) {
+                val rgb = IntArray(3) { prediction(i, it).roundToInt().coerceIn(0, 255) }
+                output[i] = 0xff000000.toInt() or (rgb[0] shl 16) or (rgb[1] shl 8) or rgb[2]
+            }
+            restored += component.size
+        }
+        return restored
+    }
+
+    private fun solve(a: Array<DoubleArray>): DoubleArray? {
+        for (k in 0..2) {
+            val pivot = (k..2).maxBy { abs(a[it][k]) }
+            if (abs(a[pivot][k]) < 1e-8) return null
+            val row = a[k]; a[k] = a[pivot]; a[pivot] = row
+            val divisor = a[k][k]
+            for (j in k..3) a[k][j] /= divisor
+            for (i in 0..2) if (i != k) {
+                val factor = a[i][k]
+                for (j in k..3) a[i][j] -= factor * a[k][j]
+            }
+        }
+        return DoubleArray(3) { a[it][3] }
+    }
+}

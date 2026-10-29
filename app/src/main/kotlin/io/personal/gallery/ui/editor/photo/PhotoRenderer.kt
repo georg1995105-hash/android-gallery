@@ -190,7 +190,7 @@ object PhotoRenderer {
         }
     }
 
-    /** Маска для модели: [size]×[size], альфа 255 — «удалить». Совпадает с тем, что затем смешивается. */
+    /** Model context mask: [size]×[size], alpha 255 means a hole. Final compositing uses the visible strokes without growth. */
     fun modelMask(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, size: Int): Bitmap {
         val mask = Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8)
         val left = region.left * srcW
@@ -243,11 +243,11 @@ object PhotoRenderer {
             var layer: Bitmap? = null
             var coverage: Bitmap? = null
             try {
-                // Binary hole: a pixel belongs to it only if its centre is inside the dilated strokes.
+                // Binary hole: a pixel belongs to it only if its centre is inside the visible strokes.
                 // Antialiased edge pixels (partial coverage) are outside the hole and must stay exact;
                 // their coverage also depends on float rounding of the region→tile transform.
                 drawMaskStrokes(Canvas(hard), a.strokes, srcW, srcH, local, scale,
-                    InpaintMath.dilationPx(side), 0f, antiAlias = false)
+                    0f, 0f, antiAlias = false)
                 val offset = IntArray(2)
                 mask = hard.extractAlpha(Paint().apply {
                     maskFilter = BlurMaskFilter(max(0.5f, feather * scale), BlurMaskFilter.Blur.INNER)

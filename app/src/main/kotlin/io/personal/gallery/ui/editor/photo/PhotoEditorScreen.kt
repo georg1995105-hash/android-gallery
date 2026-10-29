@@ -508,7 +508,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     /** Умный ластик: запуск модели по маске; по успеху — одна запись в истории отмены. */
     fun removeObject() {
         val src = source ?: return
-        if (removing != null) return
+        if (removing != null || detecting?.isActive == true) return
         LamaInpainter.unsupportedReason(context)?.let {
             ops.message(it)
             return
@@ -518,12 +518,11 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             preparing?.cancel()
             segmenter.cancel()
         }
+        val before = controller.state
         removing = scope.launch {
             var uncommitted: ObjectRemover.Result? = null
             try {
-                // Выделение объекта ещё идёт — удаляется уже с найденным контуром.
-                detecting?.join()
-                val before = controller.state
+                // Apply the visible, reviewed selection. Never wait for an invisible replacement contour.
                 val strokes = before.maskStrokes
                 if (strokes.none { !it.erase }) return@launch
                 val result = withContext(Dispatchers.Default) {
@@ -1537,7 +1536,7 @@ private fun PhotoPanel(
                         }
                         Button(
                             onClick = onRemove,
-                            enabled = state.maskStrokes.any { !it.erase },
+                            enabled = !settings.detecting && state.maskStrokes.any { !it.erase },
                             colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
                             modifier = Modifier.testTag("remove_apply"),
                         ) { Text("Убрать", maxLines = 1, softWrap = false) }

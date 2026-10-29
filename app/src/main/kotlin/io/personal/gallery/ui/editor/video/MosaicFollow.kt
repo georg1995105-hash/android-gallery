@@ -44,12 +44,6 @@ class MosaicFollower(private val context: Context) : Closeable {
         /** Длинная сторона кадра для слежения (DAVIS, на котором проверен трекер, — 854×480). */
         const val TRACK_SIDE = 640
 
-        /**
-         * Мозаика кадра закрывает рамки соседних кадров в пределах ±UNION_MS: не отстаёт при быстром движении.
-         * На DAVIS 2017 (tools/track/track_eval2.py) объект целиком под мозаикой в 92 % кадров против 86 % без этого.
-         */
-        const val UNION_MS = 160L
-
         /** Память на пачку декодированных кадров. */
         internal const val BATCH_BYTES = 96L * 1024 * 1024
 
@@ -163,8 +157,8 @@ class MosaicFollower(private val context: Context) : Closeable {
             val ahead = run(forward)
             currentCoroutineContext().ensureActive()
             val behind = run(backward)
-            val keys = MosaicTracking.follow(pose, behind, UNION_MS).drop(1).reversed() +
-                MosaicTracking.follow(pose, ahead, UNION_MS)
+            val keys = MosaicTracking.follow(pose, behind).drop(1).reversed() +
+                MosaicTracking.follow(pose, ahead)
             val simple = MosaicTracking.simplify(keys)
             val fromMs = behind.last().timeMs
             val toMs = ahead.last().timeMs
@@ -219,7 +213,7 @@ class MosaicFollower(private val context: Context) : Closeable {
         val ahead = run(forward) ?: return null
         currentCoroutineContext().ensureActive()
         val behind = run(backward) ?: return null
-        val keys = MosaicTracking.follow(pose, behind, UNION_MS).drop(1).reversed() + MosaicTracking.follow(pose, ahead, UNION_MS)
+        val keys = MosaicTracking.follow(pose, behind).drop(1).reversed() + MosaicTracking.follow(pose, ahead)
         return Result(MosaicTracking.simplify(keys), behind.last().timeMs, ahead.last().timeMs, MosaicTracking.lostRanges(ahead + behind))
     }
 

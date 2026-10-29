@@ -74,19 +74,21 @@ object ObjectRemover {
             if (input !== fragment) fragment.recycle()
         }
         var mask: Bitmap? = null
-        var used = strokes
+        var visibleMask: Bitmap? = null
         val patch = try {
             checkCancellation()
-            // Запас вокруг объекта по кайме и ровной поверхности (InpaintMargin) — хранится точными мазками до
-            // мазков пользователя: стёртое им из маски остаётся стёртым.
-            used = margin(input!!, strokes, region, srcW, srcH) + strokes
+            // Larger model-only hole suppresses halo/letter hallucinations. It is never the compositing mask.
+            val used = margin(input!!, strokes, region, srcW, srcH) + strokes
             mask = PhotoRenderer.modelMask(used, region, srcW, srcH, LamaInpainter.SIZE)
-            inpainter.inpaint(input!!, mask, isCancelled)
+            visibleMask = PhotoRenderer.modelMask(strokes.map { it.copy(exact = true) }, region, srcW, srcH, LamaInpainter.SIZE)
+            inpainter.inpaint(input!!, mask, isCancelled, surfaceHole = visibleMask)
         } finally {
             input?.recycle()
             mask?.recycle()
+            visibleMask?.recycle()
         }
-        val annotation = Annotation.Inpaint(region, used, UUID.randomUUID().toString())
+        // The extra model context is never permission to alter pixels outside the displayed selection.
+        val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString())
         return Result(annotation, patch, inpainter.lastRunMs, (System.nanoTime() - started) / 1_000_000)
     }
 

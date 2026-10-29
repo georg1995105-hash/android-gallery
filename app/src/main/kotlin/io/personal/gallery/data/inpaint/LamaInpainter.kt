@@ -9,6 +9,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import io.personal.gallery.core.edit.InpaintClean
+import io.personal.gallery.core.edit.FlatSurfaceInpaint
 import java.io.Closeable
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -118,7 +119,7 @@ class LamaInpainter(private val context: Context) : Closeable {
      * [image] — 512×512 (цвета берутся в sRGB), [hole] — ALPHA_8 512×512, альфа > 50% означает «удалить».
      * Возвращает новое изображение 512×512 в sRGB. Вызывать не из главного потока.
      */
-    fun inpaint(image: Bitmap, hole: Bitmap, isCancelled: () -> Boolean = { false }): Bitmap {
+    fun inpaint(image: Bitmap, hole: Bitmap, isCancelled: () -> Boolean = { false }, surfaceHole: Bitmap? = null): Bitmap {
         if (closed || isCancelled()) throw InpaintException("Отменено")
         cancelRequested = false
         require(image.width == SIZE && image.height == SIZE && hole.width == SIZE && hole.height == SIZE)
@@ -129,7 +130,13 @@ class LamaInpainter(private val context: Context) : Closeable {
         val alpha = ByteBuffer.allocate(plane)
         hole.copyPixelsToBuffer(alpha)
         // Мелкие детали рядом с дырой на ровной поверхности (буквы у QR-кода) модель иначе продолжает в дыру.
-        val pixels = InpaintClean.declutter(read, BooleanArray(plane) { (alpha.get(it).toInt() and 0xFF) > 127 }, SIZE)
+        val selected = BooleanArray(plane) { (alpha.get(it).toInt() and 0xFF) > 127 }
+        val surfaceSelected = surfaceHole?.let { visible ->
+            require(visible.width == SIZE && visible.height == SIZE && visible.config == Bitmap.Config.ALPHA_8)
+            val bytes = ByteBuffer.allocate(visible.rowBytes * SIZE).also { visible.copyPixelsToBuffer(it) }
+            BooleanArray(plane) { (bytes.get((it / SIZE) * visible.rowBytes + it % SIZE).toInt() and 255) > 127 }
+        } ?: selected
+        val pixels = InpaintClean.declutter(read, selected, SIZE)
         val img = ByteBuffer.allocateDirect(plane * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         val msk = ByteBuffer.allocateDirect(plane * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         for (i in 0 until plane) {
@@ -176,7 +183,7 @@ class LamaInpainter(private val context: Context) : Closeable {
                     }
                 }
                 if (cancelRequested || isCancelled()) throw InpaintException("Отменено")
-                toBitmap(output)
+                toBitmap(output, read, surfaceSelected)
             } catch (e: OrtException) {
                 throw describe(e, "обработать фото")
             } catch (e: OutOfMemoryError) {
@@ -190,7 +197,7 @@ class LamaInpainter(private val context: Context) : Closeable {
     }
 
     /** Выход модели [1,3,512,512]: значения 0..255 (или 0..1 — определяется по диапазону). */
-    private fun toBitmap(out: FloatBuffer): Bitmap {
+    private fun toBitmap(out: FloatBuffer, source: IntArray, selected: BooleanArray): Bitmap {
         val plane = SIZE * SIZE
         require(out.remaining() >= plane * 3) { "Неожиданный размер результата модели" }
         var max = 0f
@@ -203,6 +210,7 @@ class LamaInpainter(private val context: Context) : Closeable {
             val b = (out.get(2 * plane + i) * k).roundToInt().coerceIn(0, 255)
             pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
+        FlatSurfaceInpaint.restore(source, selected, SIZE, pixels)
         return Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888)
     }
 

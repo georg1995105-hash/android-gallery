@@ -106,8 +106,9 @@ class MosaicFollowTest {
         val h = if (turns % 2 == 0) 428f else 640f
         // Мозаика на кадре 45 (1,5 с) — рамка объекта с запасом 10 % с каждой стороны.
         val g = rotatedTruth(45, turns)
-        val bw = (g[2] - g[0]) * 1.2f / w
-        val bh = (g[3] - g[1]) * 1.2f / h
+        // Fixed mask must be large enough for the largest object in this particular scaling fixture.
+        val bw = (g[2] - g[0]) * 1.4f / w
+        val bh = (g[3] - g[1]) * 1.4f / h
         val t0 = info.framesUs[45] / 1000
         val region = MosaicRegion(1, MosaicShape.RECT, bw, bh,
             keys = listOf(MosaicKey(t0, (g[0] + g[2]) / 2f / w, (g[1] + g[3]) / 2f / h)), startMs = 0, endMs = 3000)
@@ -121,6 +122,7 @@ class MosaicFollowTest {
         for (i in info.framesUs.indices) {
             val t = info.framesUs[i] / 1000
             val pose = MosaicMath.pose(followed, t) ?: continue
+            assertEquals("Tracking resized the selected mask at frame $i", 1f, pose.scale, 0f)
             val b = MosaicMath.bounds(followed, pose, w, h)
             val gt = rotatedTruth(i, turns)
             val ix = max(0f, min(b.right * w, gt[2].toFloat()) - max(b.left * w, gt[0].toFloat()))
@@ -189,6 +191,34 @@ class MosaicFollowTest {
         assertTrue("Объект закрыт только в $hidden из $present кадров", hidden >= present * 0.95)
         assertTrue("Мозаика раздулась: $maxArea кадра", maxArea < 0.05f)
         assertTrue("Не отмечен уход объекта: ${result.lost}", result.lost.isNotEmpty())
+    }
+
+    @Test
+    fun smallWristMovesIndependentlyOfBodyWithoutEnlargingMask() {
+        val bytes = InstrumentationRegistry.getInstrumentation().context.assets.open("follow/follow_wrist.mp4").use { it.readBytes() }
+        val (_, uri) = publishFixture(bytes, "wrist_${System.nanoTime()}.mp4", "video/mp4", folder, 640, 428, 4000)
+        val info = VideoTools.probe(testContext, uri)
+        fun center(i: Int) = Pair((320 + 120 * sin(i / 18.0)).roundToInt(), (190 - 95 * kotlin.math.cos(i / 20.0)).roundToInt())
+        val (x, y) = center(60)
+        val time = info.framesUs[60] / 1000
+        val region = MosaicRegion(1, MosaicShape.RECT, 56/640f, 50/428f,
+            keys = listOf(MosaicKey(time, x/640f, y/428f)), startMs = 0, endMs = 4000)
+        val result = MosaicFollower(testContext).use { f -> runBlocking { f.follow(uri, info, region, time) {} } }
+        val followed = result.applyTo(region)
+        var covered = 0
+        var worst = 0f
+        for (i in info.framesUs.indices) {
+            val pose = MosaicMath.pose(followed, info.framesUs[i]/1000) ?: continue
+            assertEquals("Wrist mask enlarged at $i", 1f, pose.scale, 0f)
+            val (tx, ty) = center(i)
+            val error = max(kotlin.math.abs(pose.cx * 640 - tx), kotlin.math.abs(pose.cy * 428 - ty))
+            worst = max(worst,error)
+            if (kotlin.math.abs(pose.cx * 640 - tx) <= 10 && kotlin.math.abs(pose.cy * 428 - ty) <= 10) covered++
+        }
+        Log.i(TAG,"independent wrist: $covered/${info.framesUs.size} fully covered, worst center error $worst px, lost ${result.lost}")
+        assertTrue("Wrist left its fixed mask: $covered/${info.framesUs.size}, worst $worst", covered >= info.framesUs.size * .95)
+        assertTrue("Large tracking jump: $worst", worst <= 15f)
+        assertTrue(result.lost.isEmpty())
     }
 
     private companion object {
