@@ -1,0 +1,14 @@
+total 160512
+-rw-r--r-- 1 runner runner 23603598 Oct 29 04:37 dasiamrpn_kernel_cls1.onnx
+-rw-r--r-- 1 runner runner 47206788 Oct 29 04:36 dasiamrpn_kernel_r1.onnx
+-rw-r--r-- 1 runner runner 91040894 Oct 29 04:36 dasiamrpn_model.onnx
+-rw-r--r-- 1 runner runner  1056849 Oct 29 04:36 nanotrack_backbone.onnx
+-rw-r--r-- 1 runner runner   726198 Oct 29 04:36 nanotrack_head.onnx
+-rw-r--r-- 1 runner runner   714726 Oct 29 04:36 vittrack.onnx
+d85b03e2aeded6cc9be945dfdc3ed6b8f4151f101e485037b6c5d5b36a6c4204  dasiamrpn_kernel_cls1.onnx
+082c85d231b88b97a1b2a50e73b640a332c5d98d7c1d80b5da9ab534fa7a9e5b  dasiamrpn_kernel_r1.onnx
+e88370b85cbad914a5eb414d9d9e0820f87fd0cd89b65205a766174206c35719  dasiamrpn_model.onnx
+530bdd0cd00f19afab79a863e71ba71e3312395a5dc9151af675082bdaaa2fc4  nanotrack_backbone.onnx
+0d8c0637be849f092cc7236cae02e55c8b9455ebe37ba50601d6115db4247cd9  nanotrack_head.onnx
+2990f0b7cd44d92afa48cd97db6de7be113fc1d9594fddb74e2725c10478e91d  vittrack.onnx
+opencv 5.0.0

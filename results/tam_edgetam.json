@@ -1,0 +1,27 @@
+{
+ "model": "edgetam",
+ "cut": {
+  "present": 3357,
+  "hidden_share": 0.864,
+  "mostly_hidden_share": 0.87,
+  "absent": 2171,
+  "false_mosaic_share": 0.171,
+  "blown_share": 0.035,
+  "reacquire_delay_median": 0,
+  "reacquire_never": 11,
+  "returns": 51,
+  "ms_per_frame": 1731.4
+ },
+ "plain": {
+  "present": 3357,
+  "hidden_share": 0.973,
+  "mostly_hidden_share": 0.982,
+  "absent": 65,
+  "false_mosaic_share": 0.0,
+  "blown_share": 0.05,
+  "reacquire_delay_median": -1,
+  "reacquire_never": 0,
+  "returns": 0,
+  "ms_per_frame": 1726.8
+ }
+}

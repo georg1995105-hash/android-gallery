@@ -1,0 +1,7 @@
+EdgeTAM 7711e012a30a2402c4eaab637bdb00a521302c91
+total 54808
+-rwxr-xr-x 1 runner runner     2612 Oct 29 04:37 download_ckpts.sh
+-rw-r--r-- 1 runner runner 56116523 Oct 29 04:37 edgetam.pt
+ed2d4850b8792c239689b043c47046ec239b6e808a3d9b6ae676c803fd8780df  edgetam/checkpoints/edgetam.pt
+CPU(s):                                  4
+Model name:                              AMD EPYC 9V74 80-Core Processor
