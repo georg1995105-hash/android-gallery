@@ -85,11 +85,11 @@ class VideoEditorUiTest {
 
     @Test
     fun timelineScrubsZoomsStepsFramesAndTrimHandlesAreSeparate() {
-        Thread.sleep(500)
+        compose.waitUntil(10_000) { previewBrightness() > 20 }
         val brightness = previewBrightness()
         Log.i(TAG, "preview brightness=$brightness")
         shot("trim")
-        // Яркость предпросмотра только записывается: на облачном эмуляторе её сверяет VideoSurfaceBaselineTest.
+        assertTrue("The paused editor has no first video frame: $brightness", brightness > 20)
         // Перетаскивание ленты влево — вперёд по времени; кадр и позиция меняются сразу.
         compose.onNodeWithTag("timeline").performTouchInput {
             val y = height * .3f

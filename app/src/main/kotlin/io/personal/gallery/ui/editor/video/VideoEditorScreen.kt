@@ -408,7 +408,6 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(ExoMediaItem.fromUri(uri))
             repeatMode = Player.REPEAT_MODE_OFF
-            prepare()
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
@@ -926,6 +925,13 @@ private fun VideoStage(
     val edit = controller.shown
     val sampler = remember { FrameSampler() }
     DisposableEffect(sampler) { onDispose { sampler.release() } }
+
+    // Preparing before the TextureView has a surface can consume the paused first frame on the
+    // player's dummy surface. Wait for the actual output; the editor must show a frame before Play.
+    LaunchedEffect(player, sampler) {
+        while (sampler.view?.isAvailable != true) withFrameNanos { }
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
 
     // Позиция каждый кадр — только во время показа (на паузе кадры экрана не запрашиваются);
     // конец выбранного диапазона возвращает к началу.
