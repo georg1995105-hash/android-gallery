@@ -29,7 +29,7 @@ import segment_eval as ev  # noqa: E402
 from select_bench import Logits, candidates, choose  # noqa: E402
 
 MAX_SIDE = 1600
-POLICY_NEW = os.environ.get("TAP_POLICY", "stable:0.85:0.2")
+POLICY_NEW = os.environ.get("TAP_POLICY", "stable:0.85:0.0")
 
 
 def fit(img, mode=Image.BILINEAR):
