@@ -46,6 +46,20 @@ data class MosaicRegion(
 }
 
 object MosaicMath {
+    /** Rotate a source-attached region clockwise, including every motion key and brush offset. */
+    fun rotated(region: MosaicRegion, quarterTurns: Int): MosaicRegion {
+        var result = region
+        repeat(Math.floorMod(quarterTurns, 4)) {
+            result = result.copy(
+                width = result.height,
+                height = result.width,
+                keys = result.keys.map { key -> key.copy(cx = 1f - key.cy, cy = key.cx) },
+                strokes = result.strokes.map { stroke -> stroke.copy(points = stroke.points.map { NPoint(-it.y, it.x) }) },
+            )
+        }
+        return result
+    }
+
     /** Положение области в момент [timeMs] или null, если она в это время не показывается. */
     fun pose(region: MosaicRegion, timeMs: Long): MosaicKey? {
         if (!region.visibleAt(timeMs)) return null

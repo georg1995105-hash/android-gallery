@@ -244,6 +244,32 @@ class VideoEditorUiTest {
         }
     }
 
+    @Test
+    fun rotatingCanvasKeepsExistingMosaicAttachedAndUndoRestoresIt() {
+        tool("Мозаика")
+        compose.onNodeWithTag("mosaic_gesture").performTouchInput {
+            val a = center - Offset(width * .15f, height * .05f)
+            val b = center + Offset(width * .05f, height * .08f)
+            down(a)
+            moveTo(b, delayMillis = 120)
+            up()
+        }
+        val original = edit().mosaics.single()
+        tool("Холст")
+        compose.onNodeWithTag("video_rotate").performClick()
+        val rotated = edit().mosaics.single()
+        assertEquals(1, edit().quarterTurns)
+        assertEquals(original.height, rotated.width)
+        assertEquals(original.width, rotated.height)
+        assertEquals(1f - original.keys.single().cy, rotated.keys.single().cx, 1e-5f)
+        assertEquals(original.keys.single().cx, rotated.keys.single().cy, 1e-5f)
+        compose.onNodeWithTag("editor_undo").performClick()
+        assertEquals(0, edit().quarterTurns)
+        assertEquals(original, edit().mosaics.single())
+        compose.onNodeWithTag("editor_redo").performClick()
+        assertEquals(rotated, edit().mosaics.single())
+    }
+
     companion object {
         private const val TAG = "VideoEditorUiTest"
         private const val FOLDER = "Movies/VideoEditorUiTest/"

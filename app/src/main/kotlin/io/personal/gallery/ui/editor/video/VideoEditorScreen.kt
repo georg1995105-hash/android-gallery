@@ -460,7 +460,8 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             return
         }
         runJob("Мозаика следует за объектом…") {
-            val res = withContext(Dispatchers.Default) { follower.follow(uri, i, region, t) { progress = it } }
+            val turns = c.state.quarterTurns
+            val res = withContext(Dispatchers.Default) { follower.follow(uri, i, region, t, turns) { progress = it } }
             val s = c.state
             c.commit(s.copy(mosaics = s.mosaics.map { if (it.id == id) res.applyTo(it) else it }))
             ops.message(
@@ -1408,7 +1409,11 @@ private fun CanvasPanel(controller: VideoController) {
         if (it != state.canvas.aspect) controller.commit(state.copy(canvas = CanvasState(aspect = it, blur = state.canvas.blur)))
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { controller.commit(state.copy(quarterTurns = (state.quarterTurns + 1) % 4, canvas = state.canvas.copy(offsetX = 0f, offsetY = 0f))) },
+        IconButton(onClick = { controller.commit(state.copy(
+            quarterTurns = (state.quarterTurns + 1) % 4,
+            canvas = state.canvas.copy(offsetX = 0f, offsetY = 0f),
+            mosaics = state.mosaics.map { MosaicMath.rotated(it, 1) },
+        )) },
             modifier = Modifier.testTag("video_rotate")) {
             Icon(Icons.AutoMirrored.Outlined.RotateRight, "Повернуть на 90°", tint = GalleryColors.PrimaryText)
         }

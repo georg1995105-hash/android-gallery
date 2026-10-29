@@ -12,6 +12,7 @@ import androidx.test.rule.GrantPermissionRule
 import io.personal.gallery.core.edit.CanvasAspect
 import io.personal.gallery.core.edit.CanvasState
 import io.personal.gallery.core.edit.MosaicKey
+import io.personal.gallery.core.edit.MosaicMath
 import io.personal.gallery.core.edit.MosaicRegion
 import io.personal.gallery.core.edit.MosaicShape
 import io.personal.gallery.core.edit.TextFill
@@ -148,7 +149,12 @@ class VideoComposerExportTest {
     }
 
     @Test
-    fun movingMosaicFollowsKeyframes() = runBlocking {
+    fun movingMosaicFollowsKeyframes() = checkMovingMosaic(0)
+
+    @Test
+    fun movingMosaicStillCoversTheObjectAfterEditorRotation() = checkMovingMosaic(1)
+
+    private fun checkMovingMosaic(turns: Int) = runBlocking {
         val info = VideoTools.probe(testContext, uri)
         val d = info.durationUs / 1000
         // Контрольные точки по центру красного квадрата в 0,5 с и 2,5 с; между ними — интерполяция.
@@ -156,24 +162,27 @@ class VideoComposerExportTest {
         val cy = (TestVideo.SQUARE_TOP + TestVideo.SQUARE / 2) / TestVideo.HEIGHT
         val region = MosaicRegion(1, MosaicShape.RECT, .25f, .3f,
             keys = listOf(MosaicKey(500, centerX(500), cy), MosaicKey(2500, centerX(2500), cy)), startMs = 0, endMs = d, block = .06f)
-        val state = VideoEditState(0, d, d, mosaics = listOf(region))
-        val out = File(work, "moving.mp4")
+        val state = VideoEditState(0, d, d, quarterTurns = turns, mosaics = listOf(MosaicMath.rotated(region, turns)))
+        val out = File(work, "moving_$turns.mp4")
         VideoTools.exportWithTransformer(testContext, uri, info, state, out, false, {})
         val block = 0.06f * TestVideo.WIDTH
         val y = 90f // внутри области, над квадратом: здесь шахматка
         for (t in listOf(500L, 1500L, 2500L)) {
             val f = frames(out, t).single()
-            val k = f.width.toFloat() / TestVideo.WIDTH
+            val k = f.width.toFloat() / (if (turns == 0) TestVideo.WIDTH else TestVideo.HEIGHT)
+            assertEquals(if (turns == 0) TestVideo.WIDTH else TestVideo.HEIGHT, f.width)
+            assertEquals(if (turns == 0) TestVideo.HEIGHT else TestVideo.WIDTH, f.height)
             fun px(x: Float, yy: Float) = f.getPixel((x * k).toInt().coerceIn(0, f.width - 1), (yy * k).toInt().coerceIn(0, f.height - 1))
             // Блок под центром области в этот момент: две точки в 10 px внутри одного блока почти одинаковы.
             val cx = centerX(t) * TestVideo.WIDTH
             val b0 = kotlin.math.floor(cx / block) * block
-            val inside = diff(px(b0 + 4, y), px(b0 + 14, y))
+            fun sample(along: Float): Int = if (turns == 0) px(along, y) else px(TestVideo.HEIGHT - y, along)
+            val inside = diff(sample(b0 + 4), sample(b0 + 14))
             // Там, где область была в 0,5 с, к 2,5 с снова видна шахматка.
             val oldX = centerX(500) * TestVideo.WIDTH
-            val old = diff(px(oldX - 4, y), px(oldX + 4, y))
-            Log.i(TAG, "t=$t inside=$inside old=$old")
-            logShot("video_moving_$t", f)
+            val old = diff(sample(oldX - 4), sample(oldX + 4))
+            Log.i(TAG, "turns=$turns t=$t inside=$inside old=$old")
+            logShot("video_moving_${turns}_$t", f)
             assertTrue("t=$t: область не пикселизована ($inside)", inside < 30)
             if (t == 2500L) assertTrue("Мозаика осталась на старом месте ($old)", old > 60)
             f.recycle()

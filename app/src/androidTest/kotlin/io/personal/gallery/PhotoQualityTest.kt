@@ -198,20 +198,34 @@ class PhotoQualityTest {
         val old = read(Uri.fromFile(oldFile))
         var nowError = 0L; var oldError = 0L; var count = 0
         val inpaints = annotations.filterIsInstance<Annotation.Inpaint>()
+        fun support(a: Annotation.Inpaint, x: Int, y: Int): Boolean {
+            val px = x + .5f
+            val py = y + .5f
+            val side = maxOf(a.region.width * full.width, a.region.height * full.height)
+            return a.strokes.filter { !it.erase }.any { stroke ->
+                // Adaptive margins are filled contours, not dots. Independently check their interiors
+                // and segment distances; retain the two-pixel guard for rasterization at the boundary.
+                if (stroke.fill && ObjectMask.contains(stroke.points, NPoint(px / full.width, py / full.height))) return@any true
+                val radius = stroke.width * maxOf(full.width, full.height) / 2 +
+                    (if (stroke.exact) 0f else InpaintMath.dilationPx(side)) + 2
+                stroke.points.indices.any { index ->
+                    val p = stroke.points[index]
+                    val q = stroke.points.getOrElse(index + 1) { if (stroke.fill) stroke.points.first() else p }
+                    val ax = p.x * full.width; val ay = p.y * full.height
+                    val dx = (q.x - p.x) * full.width; val dy = (q.y - p.y) * full.height
+                    val length = dx * dx + dy * dy
+                    val t = if (length > 0f) (((px - ax) * dx + (py - ay) * dy) / length).coerceIn(0f, 1f) else 0f
+                    kotlin.math.hypot(px - ax - t * dx, py - ay - t * dy) <= radius
+                }
+            }
+        }
         for (y in 0 until full.height) for (x in 0 until full.width) {
-            // Both real-model masks are dots. Check outside their geometric support,
-            // including dilation and a two-pixel antialias margin, not just outside model rectangles.
-            if (inpaints.any { a ->
-                val side = maxOf(a.region.width * full.width, a.region.height * full.height)
-                a.strokes.any { stroke -> stroke.points.any { p ->
-                    kotlin.math.hypot(x - p.x * full.width, y - p.y * full.height) <=
-                        stroke.width * maxOf(full.width, full.height) / 2 + InpaintMath.dilationPx(side) + 2
-                } }
-            }) continue
-            assertEquals(full.getPixel(x, y), png.getPixel(x, y))
+            if (inpaints.any { support(it, x, y) }) continue
+            assertEquals("Pixel outside the complete mask changed at $x,$y", full.getPixel(x, y), png.getPixel(x, y))
             nowError += diff(full.getPixel(x, y), jpg.getPixel(x, y))
             oldError += diff(full.getPixel(x, y), old.getPixel(x, y)); count++
         }
+        assertTrue("Outside-mask comparison covered too little of the photo: $count", count > full.width * full.height * .9)
         assertTrue("JPEG100 error $nowError should improve on JPEG95 $oldError", nowError < oldError)
         Log.i("PhotoQualityTest", "Photographic outside-mask RGB MAE: JPEG100=${nowError.toDouble() / count / 3}, JPEG95=${oldError.toDouble() / count / 3}; PNG exact")
         assertEquals(full.width, jpg.width); assertEquals(full.height, jpg.height)

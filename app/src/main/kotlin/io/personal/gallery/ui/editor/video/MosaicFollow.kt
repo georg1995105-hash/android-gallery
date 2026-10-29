@@ -105,10 +105,15 @@ class MosaicFollower(private val context: Context) : Closeable {
      * Ведёт область [region] от момента [timeMs] (мс исходного файла) до её концов. [onProgress] — 0..1.
      * Отмена — через корутину. Вызывать не из главного потока.
      */
-    suspend fun follow(uri: Uri, info: VideoInfo, region: MosaicRegion, timeMs: Long, onProgress: (Float) -> Unit): Result = workLock.withLock {
+    suspend fun follow(uri: Uri, info: VideoInfo, region: MosaicRegion, timeMs: Long, quarterTurns: Int = 0, onProgress: (Float) -> Unit): Result = workLock.withLock {
         currentCoroutineContext().ensureActive()
         check(!closed) { "Слежение закрыто" }
-        followLocked(uri, info, region, timeMs, onProgress)
+        // Decode/track in the file's display orientation. Only the region and resulting keys rotate:
+        // this preserves the tracker's original pixels and avoids another bitmap transform per frame.
+        val sourceRegion = MosaicMath.rotated(region, -quarterTurns)
+        val result = followLocked(uri, info, sourceRegion, timeMs, onProgress)
+        val shown = MosaicMath.rotated(sourceRegion.copy(keys = result.keys), quarterTurns)
+        Result(shown.keys, result.fromMs, result.toMs, result.lost)
     }
 
     private suspend fun followLocked(uri: Uri, info: VideoInfo, region: MosaicRegion, timeMs: Long, onProgress: (Float) -> Unit): Result {
@@ -133,7 +138,7 @@ class MosaicFollower(private val context: Context) : Closeable {
             }
             val dw = f0.w.toFloat()
             val dh = f0.h.toFloat()
-            val b = MosaicMath.bounds(region, pose, info.displayWidth.toFloat(), info.displayHeight.toFloat())
+            val b = MosaicMath.bounds(region, pose, dw, dh)
             val box = VitTracker.clip(
                 VitTracker.Box((b.left * dw).roundToInt(), (b.top * dh).roundToInt(),
                     ((b.right - b.left) * dw).roundToInt(), ((b.bottom - b.top) * dh).roundToInt()),
@@ -192,7 +197,7 @@ class MosaicFollower(private val context: Context) : Closeable {
         val tam = edgeTam ?: EdgeTam(context).also { edgeTam = it }
         val dw = f0.w.toFloat()
         val dh = f0.h.toFloat()
-        val b = MosaicMath.bounds(region, pose, info.displayWidth.toFloat(), info.displayHeight.toFloat())
+        val b = MosaicMath.bounds(region, pose, dw, dh)
         val box = VitTracker.clip(
             VitTracker.Box((b.left * dw).roundToInt(), (b.top * dh).roundToInt(),
                 ((b.right - b.left) * dw).roundToInt(), ((b.bottom - b.top) * dh).roundToInt()),
