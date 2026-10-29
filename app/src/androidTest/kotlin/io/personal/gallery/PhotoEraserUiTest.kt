@@ -51,6 +51,7 @@ import org.junit.runner.RunWith
 /** Проверка кнопки отмены в редакторе, включая отмену при первой загрузке LaMa. */
 @RunWith(AndroidJUnit4::class)
 class PhotoEraserUiTest {
+    private var fixtureToRestore: ByteArray? = null
     @get:Rule(order = 0)
     val permissions = if (Build.VERSION.SDK_INT >= 33) {
         GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
@@ -61,11 +62,17 @@ class PhotoEraserUiTest {
 
     @Test
     fun cancelRemovalKeepsMaskAndOriginalAndDoesNotCommitEdit() {
+        fixtureToRestore = original
+        val textured = Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(512*512) { i -> if ((i/512/8+i%512/8)%2==0) Color.DKGRAY else Color.LTGRAY }
+        textured.setPixels(pixels,0,512,0,0,512,512)
+        Canvas(textured).drawRect(252f,252f,260f,260f,Paint().apply { color=Color.BLACK })
+        original = java.io.ByteArrayOutputStream().also { textured.compress(Bitmap.CompressFormat.PNG,100,it) }.toByteArray()
+        textured.recycle()
+        context.contentResolver.openOutputStream(uri,"wt")!!.use { it.write(original) }
         openEditor()
         tool("Убрать")
-        // Partial coverage leaves a high-contrast border in the ring and therefore needs LaMa;
-        // fully covered objects on this flat fixture correctly finish before cancellation is possible.
-        compose.onNodeWithTag("remove_width").performTouchInput { click(Offset(1f,height/2f)) }
+        // A textured source exercises native cancellation; the ordinary flat fixture now finishes immediately.
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(Offset(width / 2f, height / 2f)) }
         compose.onNodeWithTag("remove_apply").assertIsEnabled().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("remove_progress").fetchSemanticsNodes().isNotEmpty() }
@@ -389,6 +396,10 @@ class PhotoEraserUiTest {
         // Stop the viewer's asynchronous tile reads before deleting the image it is displaying.
         compose.activityRule.scenario.close()
         copies().forEach { context.contentResolver.delete(it, null, null) }
+        fixtureToRestore?.let { bytes ->
+            context.contentResolver.openOutputStream(uri,"wt")!!.use { it.write(bytes) }
+            original = bytes
+        }
     }
 
     companion object {
