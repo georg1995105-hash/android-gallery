@@ -9,6 +9,14 @@ on:
         description: 'choose — сравнение трекеров; refine — доводка VitTrack; follow — код приложения на DAVIS со склейками (уход и возвращение объекта); tam — трекеры с памятью (EdgeTAM, SAM 2.1) на тех же видео; edgetam — экспорт EdgeTAM в ONNX, сверка с исходником и мозаика по ONNX'
         required: false
         default: 'refine'
+      source_run:
+        description: 'publish_edgetam: номер запуска этапа edgetam, из которого взять ONNX'
+        required: false
+        default: ''
+      size:
+        description: 'publish_edgetam: сторона кадра модели (1024 или 512)'
+        required: false
+        default: '512'
 
 permissions:
   contents: write
@@ -19,7 +27,7 @@ concurrency:
 
 jobs:
   track:
-    if: inputs.stage != 'edgetam'
+    if: inputs.stage != 'edgetam' && inputs.stage != 'publish_edgetam'
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
@@ -152,3 +160,30 @@ jobs:
             et
             out
           retention-days: 14
+
+  # Публикация проверенных ONNX EdgeTAM (веса float16) в служебный выпуск из tools/models/edgetam.release —
+  # те же файлы, что проверялись в запуске source_run (не новый экспорт).
+  publish-edgetam:
+    if: inputs.stage == 'publish_edgetam'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: edgetam-${{ inputs.size }}-*
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+          path: art
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$(tr -d ' \n' < tools/models/edgetam.release)"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::Выпуск $TAG уже есть"; exit 1; fi
+          src=$(dirname "$(find art -path '*et/edgetam_image_fp16.onnx' | head -1)")
+          mkdir pub
+          for g in image init track memory; do cp "$src/edgetam_${g}_fp16.onnx" pub/edgetam_$g.onnx; done
+          cp "$src/edgetam_tpos.bin" pub/
+          (cd pub && sha256sum * | tee EDGETAMSUMS && ls -l)
+          gh release create "$TAG" pub/* --prerelease --title "Модели: EdgeTAM ONNX ${{ inputs.size }}, веса float16 (служебное хранилище)" \
+            --notes "EdgeTAM (Apache-2.0, facebookresearch/EdgeTAM), экспорт tools/track/export_edgetam.py, проверка tools/track/edgetam_check.py в запуске ${{ inputs.source_run }}."
