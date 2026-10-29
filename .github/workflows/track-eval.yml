@@ -65,7 +65,7 @@ jobs:
         if: inputs.stage == 'tam'
         run: |
           pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch torchvision
-          pip install --quiet hydra-core iopath tqdm
+          pip install --quiet hydra-core iopath tqdm timm
           git clone -q https://github.com/facebookresearch/EdgeTAM.git edgetam
           echo "EdgeTAM $(git -C edgetam rev-parse HEAD)" | tee out/tam_sources.txt
           ls -l edgetam/checkpoints | tee -a out/tam_sources.txt
