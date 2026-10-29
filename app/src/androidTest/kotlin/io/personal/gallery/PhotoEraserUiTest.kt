@@ -63,6 +63,9 @@ class PhotoEraserUiTest {
     fun cancelRemovalKeepsMaskAndOriginalAndDoesNotCommitEdit() {
         openEditor()
         tool("Убрать")
+        // Partial coverage leaves a high-contrast border in the ring and therefore needs LaMa;
+        // fully covered objects on this flat fixture correctly finish before cancellation is possible.
+        compose.onNodeWithTag("remove_width").performTouchInput { click(Offset(1f,height/2f)) }
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(Offset(width / 2f, height / 2f)) }
         compose.onNodeWithTag("remove_apply").assertIsEnabled().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("remove_progress").fetchSemanticsNodes().isNotEmpty() }
@@ -105,6 +108,7 @@ class PhotoEraserUiTest {
     private fun tool(label: String, auto: Boolean = false) {
         compose.onNodeWithTag("tool_$label").performClick()
         if (label == "Убрать" && !auto) compose.manualMask()
+        if (label == "Убрать" && auto) compose.onNodeWithTag("remove_auto").performClick()
         waitRendered(state())
     }
     private fun waitRendered(expected: PhotoEditState) {

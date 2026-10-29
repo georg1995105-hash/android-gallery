@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -74,6 +75,7 @@ class PhotoSelectionUiTest {
     }
 
     @Test fun rapidTapsSelectBothObjectsAndLateContoursRespectManualErasure() {
+        compose.onNodeWithTag("remove_auto").performClick()
         val left = point(.3f)
         val right = point(.7f)
         compose.onNodeWithTag("editor_canvas").performTouchInput {
@@ -97,6 +99,7 @@ class PhotoSelectionUiTest {
     }
 
     @Test fun switchingAutoOffKeepsManualMaskAndRemovalStillWorks() {
+        compose.onNodeWithTag("remove_auto").performClick()
         val left = point(.3f)
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(left) }
         compose.onNodeWithTag("remove_auto").performClick()
@@ -109,6 +112,7 @@ class PhotoSelectionUiTest {
     }
 
     @Test fun selectionCompletingDuringNextStrokeDoesNotCancelThatGesture() {
+        compose.onNodeWithTag("remove_auto").performClick()
         val left = point(.3f)
         val right = point(.7f)
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(left) }
@@ -128,10 +132,20 @@ class PhotoSelectionUiTest {
     }
 
     @Test fun undoWhileDetectionIsPendingDoesNotRestoreSelection() {
+        compose.onNodeWithTag("remove_auto").performClick()
         val left = point(.3f)
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(left) }
         compose.onNodeWithTag("editor_undo").performClick()
         waitDetection()
         assertTrue("Undone selection came back", state().maskStrokes.isEmpty())
+    }
+
+    @Test fun manualSelectionIsDefaultAndDoesNotLaunchObjectDetection() {
+        compose.onNodeWithTag("remove_auto").assertIsNotSelected()
+        val left = point(.3f)
+        compose.onNodeWithTag("editor_canvas").performTouchInput { click(left) }
+        assertFalse(compose.onNodeWithTag("photo_editor").fetchSemanticsNode().config[PhotoDetectingKey])
+        assertEquals(1,state().maskStrokes.size)
+        assertFalse(state().maskStrokes.single().fill)
     }
 }

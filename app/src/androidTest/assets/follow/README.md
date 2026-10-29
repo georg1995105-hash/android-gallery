@@ -6,3 +6,7 @@ follow_cut.mp4 — склейка: объект («логотип», кошка 
 
 follow_wrist.mp4 — полностью нарисованный человек с часами: кисть движется независимо от туловища,
 маска должна оставаться 56×50 пикселей и закрывать именно часы. Генератор tools/track/make_articulated_video.py.
+
+follow_pedestrians.mp4 — первые 4 с настоящей съёмки пешеходов из OpenCV samples/data/vtest.avi,
+https://github.com/opencv/opencv/blob/4.x/samples/data/vtest.avi . Уменьшено до 640×480, 10 fps.
+AutomaticMosaicUiTest рисует область через интерфейс, проверяет автоматический запуск, движение и экспорт.

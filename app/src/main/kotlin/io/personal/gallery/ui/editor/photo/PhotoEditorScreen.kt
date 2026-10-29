@@ -254,8 +254,8 @@ private class ToolSettings {
     var fillColor by mutableIntStateOf(0xFF000000.toInt())
     var maskErase by mutableStateOf(false)
     var maskWidth by mutableFloatStateOf(0.03f)
-    /** Ластик: объект под мазком или касанием выделяется целиком (SAM 2.1). */
-    var autoDetect by mutableStateOf(true)
+    /** Manual paint is authoritative; selecting an entire object is an explicit optional mode. */
+    var autoDetect by mutableStateOf(false)
     var detecting by mutableStateOf(false)
     /** Черновик геометрии во время жеста кадрирования или ползунка горизонта. */
     var draftCrop by mutableStateOf<CropState?>(null)
@@ -1504,22 +1504,20 @@ private fun PhotoPanel(
                 if (unsupported != null) {
                     Text(unsupported, color = GalleryColors.SecondaryText, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
                 } else {
+                    Text(if (settings.autoDetect) "Коснитесь объекта, чтобы выделить его целиком" else "Закрасьте только то, что нужно убрать",
+                        color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp).testTag("remove_mode_hint"))
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconToggle(listOf(false, true), settings.maskErase,
                             { if (it) Icons.Outlined.FormatColorReset else Icons.Outlined.Brush },
                             { if (it) "Ластик" else "Кисть" }) { settings.maskErase = it }
                         if (autoAvailable) {
                             // «Авто»: касание или мазок по объекту выделяет его целиком.
-                            IconButton(onClick = { settings.autoDetect = !settings.autoDetect },
+                            TextButton(onClick = { settings.autoDetect = !settings.autoDetect },
                                 modifier = Modifier.padding(start = 4.dp).testTag("remove_auto")
                                     .semantics { selected = settings.autoDetect }) {
-                                if (settings.detecting) {
-                                    CircularProgressIndicator(Modifier.size(22.dp), color = GalleryColors.Accent, strokeWidth = 2.dp)
-                                } else {
-                                    Icon(Icons.Outlined.AutoAwesome,
-                                        if (settings.autoDetect) "Автовыделение объекта: включено" else "Автовыделение объекта: выключено",
-                                        tint = if (settings.autoDetect) GalleryColors.Accent else GalleryColors.MutedText)
-                                }
+                                Text(if (settings.detecting) "Поиск…" else "Объект",fontSize=11.sp,
+                                    color=if(settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
                             }
                         }
                         // Сторонний ластик (Google Фото, галерея телефона) — для людей и крупных объектов.

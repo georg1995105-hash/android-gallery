@@ -23,6 +23,41 @@ class FlatEraserTest {
     private val folder = "Pictures/FlatEraserTest/"
     @After fun cleanup() = deleteFolder(folder)
 
+    @Test fun jpegCardDoesNotNeedModelLoadingOrHallucinatedReplacement() {
+        val card = Bitmap.createBitmap(600,400,Bitmap.Config.ARGB_8888)
+        Canvas(card).apply {
+            drawColor(0xff20201e.toInt())
+            val p=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=0xffeeeeec.toInt(); textSize=28f }
+            drawText("Usage       100%",40f,190f,p)
+            p.color=0xffec3d40.toInt();p.strokeWidth=14f;p.strokeCap=Paint.Cap.ROUND
+            drawLine(45f,225f,550f,225f,p)
+        }
+        val bytes=ByteArrayOutputStream().also {card.compress(Bitmap.CompressFormat.JPEG,60,it)}.toByteArray()
+        val (item,uri)=publishFixture(bytes,"jpeg_card_${System.nanoTime()}.jpg","image/jpeg",folder,600,400)
+        val source=PhotoRenderer.loadPreview(testContext,uri,item.mimeType)
+        val original=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+        val mask=MaskStroke(listOf(NPoint(25/600f,207/400f),NPoint(570/600f,207/400f),
+            NPoint(570/600f,243/400f),NPoint(25/600f,243/400f)),1/600f,false,fill=true,exact=true)
+        LamaInpainter(testContext).use { model ->
+            val result=ObjectRemover.remove(testContext,uri,source,emptyList(),emptyMap(),listOf(mask),model)
+            assertEquals("JPEG surface required neural inference",0L,result.modelMs)
+            val out=PhotoRenderer.composite(original.copy(Bitmap.Config.ARGB_8888,true),listOf(result.annotation),600,400,
+                scale=1f,patches=mapOf(result.annotation.patchKey to result.patch))
+            var maximum=0
+            for(y in 0 until 400) for(x in 0 until 600) {
+                if(x<24||x>571||y<206||y>244) assertEquals(original.getPixel(x,y),out.getPixel(x,y))
+                if(x in 40..555 && y in 218..232) {
+                    val c=out.getPixel(x,y)
+                    maximum=maxOf(maximum,abs(((c shr 16) and 255)-32),abs(((c shr 8) and 255)-32),abs((c and 255)-30))
+                }
+            }
+            Log.i("FlatEraserTest","JPEG60 card: max error $maximum, no neural run, total ${result.totalMs} ms")
+            assertTrue("JPEG card left a ghost: $maximum",maximum<=5)
+            result.patch.recycle();out.recycle()
+        }
+        card.recycle();original.recycle();source.preview.recycle()
+    }
+
     @Test fun removesExactlySelectedBarOrRowWithoutGhostLetters() {
         val original = Bitmap.createBitmap(600, 400, Bitmap.Config.ARGB_8888)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -48,6 +83,7 @@ class FlatEraserTest {
                 val result = ObjectRemover.remove(testContext, uri, source, emptyList(), emptyMap(), strokes, inpainter)
                 assertEquals("Removal silently changed the visible selection", strokes, result.annotation.strokes)
                 assertFalse("Smooth surface must not blend old letters back at its edge", result.annotation.feather)
+                assertEquals("Flat card unnecessarily invoked the neural model", 0L, result.modelMs)
                 val out = PhotoRenderer.composite(original.copy(Bitmap.Config.ARGB_8888, true), listOf(result.annotation),
                     600, 400, scale = 1f, patches = mapOf(result.annotation.patchKey to result.patch))
                 var maximum = 0

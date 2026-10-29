@@ -65,6 +65,8 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     private var box: VitTracker.Box = VitTracker.Box(0, 0, 1, 1)
     private var present = true
     private var weak = 0
+    private var velocityX = 0f
+    private var velocityY = 0f
     private var lostFor = 0
     private var prevThumb: Gray? = null
     private val templates = ArrayList<Gray>(2)
@@ -104,6 +106,8 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         box = start
         present = true
         weak = 0
+        velocityX = 0f
+        velocityY = 0f
         lostFor = 0
         prevThumb = thumb(frame)
         initialArea = (start.w * start.h).toFloat()
@@ -189,7 +193,13 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
     private fun step(frame: Frame, cut: Boolean): Step {
         sinceRecent++
         if (present) {
-            val flow = if (cut) null else motion.next(frame.pixels, frame.w, frame.h)
+            val measured = if (cut) null else motion.next(frame.pixels, frame.w, frame.h)
+            // A stopped set of features can belong to a lamp/background after the object has passed it.
+            val moving = kotlin.math.hypot(velocityX, velocityY)
+            val flow = measured?.takeUnless { weak > 0 && moving > 2f &&
+                kotlin.math.hypot(it.cx-box.cx,it.cy-box.cy) < moving*.2f }
+            val predicted = VitTracker.clip(box.copy(x=(box.x+velocityX).roundToInt(),
+                y=(box.y+velocityY).roundToInt()),frame.w,frame.h,4)
             val around = flow ?: box
             val first = tracker.probe(frame.pixels, frame.w, frame.h, around)
             // Свежий шаблон — когда исходный не уверен (объект повернулся, изменился) и после склейки.
@@ -200,24 +210,39 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
             if (cut) {
                 // После склейки объект должен подтвердиться и уверенностью, и цветом — иначе это другой план.
                 if (score >= params.reacquire && plausibleSize(found, frame) && colorOf(frame, found) >= params.minColor) {
+                    velocityX = 0f; velocityY = 0f
                     startProvisional(found)
-                    return accept(frame, found, score)
+                    return accept(frame, found, score).also { velocityX = 0f; velocityY = 0f }
                 }
                 present = false
                 lostFor = 0
                 return redetect(frame) ?: Step(frame.timeMs, null, score)
             }
             if (flow != null) {
-                // Local features belong to the selected part, even when the neural box drifts to its body/background.
-                // Retain the anchor dimensions: automatic following moves the user's mask, never enlarges it.
-                return accept(frame, flow, max(score, params.keep), refresh = false)
+                // Flow can latch onto a stationary occluder. A compatible neural observation must be allowed
+                // to correct it; conversely a neural jump to the whole body/background must not replace local motion.
+                val compatible = score >= params.reacquire && plausibleSize(found,frame) &&
+                    found.w in (flow.w*.65f).roundToInt()..(flow.w*1.5f).roundToInt() &&
+                    found.h in (flow.h*.65f).roundToInt()..(flow.h*1.5f).roundToInt() &&
+                    abs(found.cx-flow.cx) < flow.w*.5f && abs(found.cy-flow.cy) < flow.h*.5f &&
+                    colorOf(frame,found) >= params.minColor
+                val weight = if (compatible) .35f else 0f
+                val anchored = flow.copy(x=(flow.x+(found.cx-flow.cx)*weight).roundToInt(),
+                    y=(flow.y+(found.cy-flow.cy)*weight).roundToInt())
+                return accept(frame, anchored, max(score, params.keep), refresh = compatible)
             }
             if (score >= params.keep && plausibleSize(found, frame) && colorOf(frame, found) >= params.minColor) {
                 weak = 0
                 return accept(frame, found, score)
             }
             weak++
-            if (weak < params.lostAfter) return Step(frame.timeMs, box, score)
+            if (weak < params.lostAfter) {
+                // Short occlusions continue along the recent trajectory; holding a stale box exposes the moving target.
+                box = predicted
+                tracker.moveTo(box)
+                motion.anchor(frame.pixels,frame.w,frame.h,box)
+                return Step(frame.timeMs, box, score)
+            }
             present = false
             lostFor = 0
             return Step(frame.timeMs, null, score)
@@ -240,6 +265,8 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         }
         val b = VitTracker.clip(VitTracker.Box((found.cx - w / 2).roundToInt(), (found.cy - h / 2).roundToInt(),
             max(4, w.roundToInt()), max(4, h.roundToInt())), frame.w, frame.h, 4)
+        velocityX = velocityX*.35f + (b.cx-box.cx)*.65f
+        velocityY = velocityY*.35f + (b.cy-box.cy)*.65f
         box = b
         tracker.moveTo(b)
         motion.anchor(frame.pixels, frame.w, frame.h, b)
@@ -281,6 +308,7 @@ class ObjectFollow(private val tracker: VitTracker, private val params: Params =
         val b = bestBox ?: return null
         if (bestScore < params.reacquire) return null
         box = b
+        velocityX = 0f; velocityY = 0f
         startProvisional(b)
         return accept(frame, b, bestScore)
     }

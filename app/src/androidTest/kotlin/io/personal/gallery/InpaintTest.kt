@@ -236,9 +236,15 @@ class InpaintTest {
         val result = LamaInpainter(context).use { inpainter ->
             // Отмена настоящего нативного запуска, затем повтор на той же сессии.
             val worker = Executors.newSingleThreadExecutor()
+            // Native cancellation must exercise a textured input; a flat surface now completes without inference.
+            val nativeInput = Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)
+            val nativePixels = IntArray(512*512) { i -> if ((i/512/16+i%512/16)%2 == 0) Color.DKGRAY else Color.LTGRAY }
+            nativeInput.setPixels(nativePixels,0,512,0,0,512,512)
+            val nativeMask = Bitmap.createBitmap(512,512,Bitmap.Config.ALPHA_8)
+            Canvas(nativeMask).drawRect(190f,190f,322f,322f,Paint().apply { color = Color.WHITE })
             try {
-                val pending = worker.submit<ObjectRemover.Result> {
-                    ObjectRemover.remove(context, uri, source, emptyList(), emptyMap(), strokes, inpainter)
+                val pending = worker.submit<Bitmap> {
+                    inpainter.inpaint(nativeInput, nativeMask)
                 }
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90)
                 while (!inpainter.isRunning && !pending.isDone && System.nanoTime() < deadline) Thread.sleep(20)
@@ -259,6 +265,8 @@ class InpaintTest {
                 inpainter.cancel()
                 worker.shutdownNow()
                 assertTrue(worker.awaitTermination(60, TimeUnit.SECONDS))
+                nativeInput.recycle()
+                nativeMask.recycle()
             }
             ObjectRemover.remove(context, uri, source, emptyList(), emptyMap(), strokes, inpainter)
         }

@@ -183,6 +183,7 @@ class VideoEditorUiTest {
     @Test
     fun mosaicRectangleMovesWithKeyframesAndIsDeletedWithUndo() {
         tool("Мозаика")
+        compose.onNodeWithTag("mosaic_auto_follow").performClick()
         compose.onNodeWithTag("mosaic_gesture").performTouchInput {
             val a = Offset(width * .4f, height * .4f)
             val b = Offset(width * .6f, height * .6f)
@@ -247,6 +248,7 @@ class VideoEditorUiTest {
     @Test
     fun rotatingCanvasKeepsExistingMosaicAttachedAndUndoRestoresIt() {
         tool("Мозаика")
+        compose.onNodeWithTag("mosaic_auto_follow").performClick()
         compose.onNodeWithTag("mosaic_gesture").performTouchInput {
             val a = center - Offset(width * .15f, height * .05f)
             val b = center + Offset(width * .05f, height * .08f)

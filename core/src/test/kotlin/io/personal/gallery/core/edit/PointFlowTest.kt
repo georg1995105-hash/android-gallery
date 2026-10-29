@@ -65,4 +65,15 @@ class PointFlowTest {
         f.anchor(pixels, w, h, start.copy(y = 90))
         assertEquals(64f, f.next(frame(4f, 20f), w, h)!!.x.toFloat(), 1f)
     }
+
+    @Test fun shortOcclusionContinuesMotionInsteadOfFreezingOldMask() {
+        val tracker = VitTracker { _, _ -> VitTracker.Output(FloatArray(256),FloatArray(512),FloatArray(512)) }
+        val follow = ObjectFollow(tracker)
+        follow.init(ObjectFollow.Frame(0,frame(0f,0f),w,h),start)
+        for (i in 1..8) follow.next(ObjectFollow.Frame(i*33L,frame(i*3f,0f),w,h))
+        for (i in 9..11) {
+            val b = follow.next(ObjectFollow.Frame(i*33L,frame(i*3f,0f,false),w,h)).box!!
+            assertEquals(start.x+i*3f,b.x.toFloat(),2f)
+        }
+    }
 }

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -163,6 +164,8 @@ import kotlin.math.roundToInt
 /** Текущая правка видео (с черновиком жеста) — для тестов. */
 internal val VideoEditKey = SemanticsPropertyKey<VideoEditState>("VideoEdit")
 internal var SemanticsPropertyReceiver.videoEdit by VideoEditKey
+internal val VideoDisplayedRectKey = SemanticsPropertyKey<Rect>("VideoDisplayedRect")
+internal var SemanticsPropertyReceiver.videoDisplayedRect by VideoDisplayedRectKey
 internal val VideoPositionKey = SemanticsPropertyKey<Long>("VideoPosition")
 internal var SemanticsPropertyReceiver.videoPosition by VideoPositionKey
 /** Сколько кадров показал проигрыватель (для тестов: предпросмотр не пустой). */
@@ -402,6 +405,8 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     var mosaicTool by remember { mutableStateOf(MosaicTool.RECT) }
     var mosaicBlock by remember { mutableFloatStateOf(MosaicRegion.DEFAULT_BLOCK) }
     var mosaicBrush by remember { mutableFloatStateOf(0.05f) }
+    var automaticFollow by remember { mutableStateOf(true) }
+    val canFollow = remember { MosaicFollower.isAvailable(context) }
     var zoom by remember { mutableFloatStateOf(1f) }
 
     val player = remember(uri) {
@@ -449,11 +454,12 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     DisposableEffect(follower) { onDispose { follower.close() } }
 
     /** Мозаика [id] следует за объектом под ней: от текущего кадра вперёд и назад до концов области. */
-    fun followMosaic(id: Long) {
+    fun followMosaic(id: Long, timeMs: Long = playback.positionMs) {
+        if (job != null) return
         val c = controller ?: return
         val i = info ?: return
         val region = c.state.mosaics.firstOrNull { it.id == id } ?: return
-        val t = playback.positionMs
+        val t = timeMs
         if (MosaicMath.pose(region, t) == null) {
             ops.message("Перейдите к кадру, где мозаика стоит на объекте")
             return
@@ -464,9 +470,10 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             val s = c.state
             c.commit(s.copy(mosaics = s.mosaics.map { if (it.id == id) res.applyTo(it) else it }))
             ops.message(
-                if (res.lost.isEmpty()) "Мозаика следует за объектом: ${fmt(res.fromMs)}–${fmt(res.toMs)}"
-                else "Мозаика следует за объектом; объекта нет в кадре " +
-                    res.lost.take(3).joinToString { "${fmt(it.first)}–${fmt(it.last)}" } + " — там мозаика скрыта",
+                if (res.keys.all { it.visible }) "Движение рассчитано: ${fmt(res.fromMs)}–${fmt(res.toMs)}. Проверьте просмотр"
+                else "Есть кадры с потерянным слежением" +
+                    res.lost.takeIf { it.isNotEmpty() }?.take(3)?.joinToString(prefix = ": ") { "${fmt(it.first)}–${fmt(it.last)}" }.orEmpty() +
+                    ". Проверьте и уточните область",
             )
         }
     }
@@ -661,6 +668,7 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                         mosaicBrush = mosaicBrush,
                         selectedMosaic = selectedMosaic,
                         onSelectMosaic = { selectedMosaic = it },
+                        onMosaicPlaced = { id, time -> if (automaticFollow && canFollow) followMosaic(id, time) },
                         modifier = modifier,
                     )
                 }
@@ -736,7 +744,12 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                                 },
                                 brush = mosaicBrush,
                                 onBrush = { mosaicBrush = it },
-                                canFollow = remember { MosaicFollower.isAvailable(context) },
+                                canFollow = canFollow,
+                                automaticFollow = automaticFollow,
+                                onAutomaticFollow = { enabled ->
+                                    automaticFollow = enabled
+                                    if (enabled) selectedMosaic?.let { followMosaic(it) }
+                                },
                                 onFollow = { selectedMosaic?.let { followMosaic(it) } },
                             )
                             VTool.AUDIO -> AudioPanel(
@@ -918,6 +931,7 @@ private fun VideoStage(
     mosaicBrush: Float,
     selectedMosaic: Long?,
     onSelectMosaic: (Long?) -> Unit,
+    onMosaicPlaced: (Long, Long) -> Unit,
     modifier: Modifier,
 ) {
     val view = LocalView.current
@@ -1128,7 +1142,7 @@ private fun VideoStage(
         when (tool) {
             VTool.CANVAS -> CanvasGestures(controller, frame, vw.toFloat(), vh.toFloat(), fw, fh, view)
             VTool.MOSAIC -> MosaicGestures(controller, playback, videoRect, vw.toFloat(), vh.toFloat(), mosaicTool, mosaicBlock,
-                mosaicBrush, selectedMosaic, onSelectMosaic)
+                mosaicBrush, selectedMosaic, onSelectMosaic, onMosaicPlaced)
             VTool.TRIM, VTool.AUDIO, VTool.FRAME -> Box(Modifier.fillMaxSize().pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false).consume()
@@ -1232,6 +1246,7 @@ private fun MosaicGestures(
     brushWidth: Float,
     selected: Long?,
     onSelect: (Long?) -> Unit,
+    onPlaced: (Long, Long) -> Unit,
 ) {
     val currentRect by rememberUpdatedState(videoRect)
     val currentMode by rememberUpdatedState(mode)
@@ -1239,13 +1254,15 @@ private fun MosaicGestures(
     val currentBrush by rememberUpdatedState(brushWidth)
     val currentSelected by rememberUpdatedState(selected)
     val select by rememberUpdatedState(onSelect)
+    val placed by rememberUpdatedState(onPlaced)
+    val dimensions by rememberUpdatedState(vw to vh)
     val livePoints = remember { mutableStateListOf<NPoint>() }
     var liveRect by remember { mutableStateOf<Pair<NPoint, NPoint>?>(null) }
     fun norm(p: Offset): NPoint {
         val r = currentRect
         return NPoint((p.x - r.left) / r.width, (p.y - r.top) / r.height)
     }
-    Box(Modifier.fillMaxSize().testTag("mosaic_gesture").pointerInput(Unit) {
+    Box(Modifier.fillMaxSize().testTag("mosaic_gesture").semantics { videoDisplayedRect = videoRect }.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             down.consume()
@@ -1256,7 +1273,7 @@ private fun MosaicGestures(
             val brush = currentMode == MosaicTool.BRUSH
             val hit = if (brush) null else state.mosaics.lastOrNull { r ->
                 val pose = MosaicMath.pose(r, t) ?: return@lastOrNull false
-                val b = MosaicMath.bounds(r, pose, vw, vh)
+                val b = MosaicMath.bounds(r, pose, dimensions.first, dimensions.second)
                 n0.x in b.left..b.right && n0.y in b.top..b.bottom
             }
             if (hit != null) select(hit.id)
@@ -1291,7 +1308,10 @@ private fun MosaicGestures(
             when {
                 hit != null -> {
                     val result = controller.draft
-                    if (moved && result != null) controller.commit(result) else controller.cancelDraft()
+                    if (moved && result != null) {
+                        controller.commit(result)
+                        placed(hit.id, t)
+                    } else controller.cancelDraft()
                 }
                 brush && livePoints.isNotEmpty() -> {
                     val stroke = MaskStroke(livePoints.toList(), currentBrush, false)
@@ -1300,11 +1320,13 @@ private fun MosaicGestures(
                     if (existing != null && pose != null) {
                         val grown = MosaicMath.appendStrokes(existing, listOf(stroke), pose)
                         controller.commit(s.copy(mosaics = s.mosaics.map { if (it.id == existing.id) grown else it }))
+                        placed(existing.id, t)
                     } else {
                         val id = (s.mosaics.maxOfOrNull { it.id } ?: 0L) + 1
                         MosaicMath.brushRegion(id, listOf(stroke), t, s.startMs, s.endMs, currentBlock)?.let {
                             controller.commit(s.copy(mosaics = s.mosaics + it))
                             select(id)
+                            placed(id, t)
                         }
                     }
                 }
@@ -1314,6 +1336,7 @@ private fun MosaicGestures(
                     if (region != null) {
                         controller.commit(s.copy(mosaics = s.mosaics + region))
                         select(id)
+                        placed(id, t)
                     } else select(null)
                 }
             }
@@ -1455,9 +1478,23 @@ private fun MosaicPanel(
     brush: Float,
     onBrush: (Float) -> Unit,
     canFollow: Boolean,
+    automaticFollow: Boolean,
+    onAutomaticFollow: (Boolean) -> Unit,
     onFollow: () -> Unit,
 ) {
     var draftBlock by remember(block) { mutableFloatStateOf(block) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = automaticFollow, onCheckedChange = onAutomaticFollow, enabled = canFollow,
+            modifier = Modifier.testTag("mosaic_auto_follow"))
+        Text(if (automaticFollow) "Следить за объектом" else "Неподвижная область",
+            color = GalleryColors.PrimaryText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        if (selected != null) Text(when {
+            selected.keys.any { !it.visible } -> "Есть пропуски"
+            selected.keys.size <= 1 -> "Без движения"
+            else -> "Точек: ${selected.keys.size}"
+        }, color = if (selected.keys.any { !it.visible }) GalleryColors.Danger else GalleryColors.SecondaryText,
+            fontSize = 11.sp, modifier = Modifier.testTag("mosaic_motion_status"))
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         IconToggle(MosaicTool.entries, mode, { if (it == MosaicTool.RECT) Icons.Outlined.CropSquare else Icons.Outlined.Brush }, { it.label }, onMode)
         Box(Modifier.weight(1f)) {
@@ -1491,8 +1528,8 @@ private fun MosaicPanel(
         if (canFollow) {
             val can = selected != null && selected.visibleAt(t)
             IconButton(onClick = onFollow, enabled = can, modifier = Modifier.testTag("mosaic_follow")) {
-                Icon(Icons.Outlined.TrackChanges, "Следить за объектом",
-                    tint = if (can) GalleryColors.Accent else GalleryColors.MutedText)
+                Icon(Icons.Outlined.TrackChanges, "Пересчитать слежение",
+                    tint = if (can) GalleryColors.PrimaryText else GalleryColors.MutedText)
             }
         }
         if (mode == MosaicTool.BRUSH) {

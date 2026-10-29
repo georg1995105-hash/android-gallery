@@ -125,6 +125,7 @@ class LamaInpainter(private val context: Context) : Closeable {
         if (closed || isCancelled()) throw InpaintException("Отменено")
         cancelRequested = false
         lastSurfaceComplete = false
+        lastRunMs = 0
         require(image.width == SIZE && image.height == SIZE && hole.width == SIZE && hole.height == SIZE)
         require(hole.config == Bitmap.Config.ALPHA_8 && hole.rowBytes == SIZE)
         val plane = SIZE * SIZE
@@ -139,6 +140,36 @@ class LamaInpainter(private val context: Context) : Closeable {
             val bytes = ByteBuffer.allocate(visible.rowBytes * SIZE).also { visible.copyPixelsToBuffer(it) }
             BooleanArray(plane) { (bytes.get((it / SIZE) * visible.rowBytes + it % SIZE).toInt() and 255) > 127 }
         } ?: selected
+        // A confirmed surface does not need a neural guess, model loading or a gigabyte of free RAM.
+        val surface = read.copyOf()
+        val restored = FlatSurfaceInpaint.restore(read, surfaceSelected, SIZE, surface)
+        if (restored > 0 && restored == surfaceSelected.count { it }) {
+            return synchronized(workLock) {
+                if (closed || cancelRequested || isCancelled()) throw InpaintException("Отменено")
+                // The bitmap is sampled bilinearly during compositing. Extend its colours by two cells
+                // so original text just outside a low-resolution mask cannot bleed into selected edge pixels.
+                var filled = surfaceSelected.copyOf()
+                repeat(2) {
+                    val before = surface.copyOf()
+                    val next = filled.copyOf()
+                    for (i in surface.indices) if (!filled[i]) {
+                        val x = i % SIZE; val y = i / SIZE
+                        val neighbour = when {
+                            x > 0 && filled[i-1] -> i-1
+                            x+1 < SIZE && filled[i+1] -> i+1
+                            y > 0 && filled[i-SIZE] -> i-SIZE
+                            y+1 < SIZE && filled[i+SIZE] -> i+SIZE
+                            else -> -1
+                        }
+                        if (neighbour >= 0) { surface[i] = before[neighbour]; next[i] = true }
+                    }
+                    filled = next
+                }
+                if (closed || cancelRequested || isCancelled()) throw InpaintException("Отменено")
+                lastSurfaceComplete = true
+                Bitmap.createBitmap(surface, SIZE, SIZE, Bitmap.Config.ARGB_8888)
+            }
+        }
         val pixels = InpaintClean.declutter(read, selected, SIZE)
         val img = ByteBuffer.allocateDirect(plane * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         val msk = ByteBuffer.allocateDirect(plane * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
