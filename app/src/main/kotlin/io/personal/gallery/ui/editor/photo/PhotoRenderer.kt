@@ -280,7 +280,8 @@ object PhotoRenderer {
                     // The inner blur is ~50% at the hole boundary; rescale 50..100% to 0..100% so the
                     // feather reaches zero exactly at the binary edge (no step, no change outside).
                     val inside = (hardBytes.get(y * hard.rowBytes + x).toInt() and 255) != 0
-                    val alpha = if (inside) ((soft - 128) * 255 + 63).div(127).coerceIn(0, 255) else 0
+                    val alpha = if (!inside) 0 else if (!a.feather) 255
+                        else ((soft - 128) * 255 + 63).div(127).coerceIn(0, 255)
                     rgba[y * area.width() + x] = (alpha shl 24) or 0x00FFFFFF
                 }
                 coverage.setPixels(rgba, 0, area.width(), 0, 0, area.width(), area.height())

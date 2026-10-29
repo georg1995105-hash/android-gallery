@@ -39,7 +39,7 @@ class FlatEraserTest {
         val (item, uri) = publishFixture(bytes, "card_${System.nanoTime()}.png", "image/png", folder, 600, 400)
         val source = PhotoRenderer.loadPreview(testContext, uri, item.mimeType)
         LamaInpainter(testContext).use { inpainter ->
-            for ((name, top, bottom) in listOf(Triple("bar", 207, 243), Triple("row", 150, 245))) {
+            for ((name, top, bottom) in listOf(Triple("bar", 207, 243), Triple("row", 150, 245), Triple("tight_bar", 217, 233))) {
                 val selection = MaskStroke(listOf(NPoint(25/600f, top/400f), NPoint(570/600f, top/400f),
                     NPoint(570/600f, bottom/400f), NPoint(25/600f, bottom/400f)), 1/600f, false, fill = true, exact = true)
                 // A manually excluded spot inside the selection must also remain untouched.
@@ -47,6 +47,7 @@ class FlatEraserTest {
                 val strokes = listOf(selection, erased)
                 val result = ObjectRemover.remove(testContext, uri, source, emptyList(), emptyMap(), strokes, inpainter)
                 assertEquals("Removal silently changed the visible selection", strokes, result.annotation.strokes)
+                assertFalse("Smooth surface must not blend old letters back at its edge", result.annotation.feather)
                 val out = PhotoRenderer.composite(original.copy(Bitmap.Config.ARGB_8888, true), listOf(result.annotation),
                     600, 400, scale = 1f, patches = mapOf(result.annotation.patchKey to result.patch))
                 var maximum = 0
@@ -54,7 +55,8 @@ class FlatEraserTest {
                     if (x < 24 || x > 571 || y < top-1 || y > bottom+1 || (x-300)*(x-300)+(y-225)*(y-225) < 36) {
                         assertEquals("$name changed unselected $x,$y", original.getPixel(x,y), out.getPixel(x,y))
                     }
-                    if (x in 42..553 && y in top+10..bottom-10 && abs(x-300) > 18) {
+                    val inset = if (name == "tight_bar") 1 else 10
+                    if (x in 42..553 && y in top+inset..bottom-inset && abs(x-300) > 18) {
                         val color = out.getPixel(x,y)
                         maximum = maxOf(maximum, abs(((color shr 16) and 255)-32), abs(((color shr 8) and 255)-32), abs((color and 255)-30))
                     }

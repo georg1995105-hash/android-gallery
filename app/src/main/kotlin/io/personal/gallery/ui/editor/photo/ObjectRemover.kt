@@ -88,7 +88,7 @@ object ObjectRemover {
             visibleMask?.recycle()
         }
         // The extra model context is never permission to alter pixels outside the displayed selection.
-        val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString())
+        val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(), feather = !inpainter.lastSurfaceComplete)
         return Result(annotation, patch, inpainter.lastRunMs, (System.nanoTime() - started) / 1_000_000)
     }
 

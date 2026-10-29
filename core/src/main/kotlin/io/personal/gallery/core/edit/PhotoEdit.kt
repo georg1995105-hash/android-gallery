@@ -61,7 +61,9 @@ sealed interface Annotation {
      * [strokes] — маска пользователя; [patchKey] — ключ результата модели (хранится в приложении).
      * Применяется первым, до замазывания, набросков и текста.
      */
-    data class Inpaint(val region: NRect, val strokes: List<MaskStroke>, val patchKey: String) : Annotation
+    data class Inpaint(val region: NRect, val strokes: List<MaskStroke>, val patchKey: String,
+        /** A confirmed smooth surface needs full coverage up to the visible edge, without old text bleeding back. */
+        val feather: Boolean = true) : Annotation
 }
 
 /**

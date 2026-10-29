@@ -63,6 +63,8 @@ class LamaInpainter(private val context: Context) : Closeable {
     /** Время последнего запуска модели, мс (без подготовки данных). */
     var lastRunMs: Long = 0
         private set
+    var lastSurfaceComplete: Boolean = false
+        private set
 
     private fun availableMb(): Long {
         val am = context.getSystemService(ActivityManager::class.java)
@@ -122,6 +124,7 @@ class LamaInpainter(private val context: Context) : Closeable {
     fun inpaint(image: Bitmap, hole: Bitmap, isCancelled: () -> Boolean = { false }, surfaceHole: Bitmap? = null): Bitmap {
         if (closed || isCancelled()) throw InpaintException("Отменено")
         cancelRequested = false
+        lastSurfaceComplete = false
         require(image.width == SIZE && image.height == SIZE && hole.width == SIZE && hole.height == SIZE)
         require(hole.config == Bitmap.Config.ALPHA_8 && hole.rowBytes == SIZE)
         val plane = SIZE * SIZE
@@ -210,7 +213,8 @@ class LamaInpainter(private val context: Context) : Closeable {
             val b = (out.get(2 * plane + i) * k).roundToInt().coerceIn(0, 255)
             pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
-        FlatSurfaceInpaint.restore(source, selected, SIZE, pixels)
+        val restored = FlatSurfaceInpaint.restore(source, selected, SIZE, pixels)
+        lastSurfaceComplete = restored > 0 && restored == selected.count { it }
         return Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888)
     }
 
