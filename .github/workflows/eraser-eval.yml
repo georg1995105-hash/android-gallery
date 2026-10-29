@@ -1,0 +1,75 @@
+name: Eraser evaluation on real photos
+
+# Умный ластик на настоящих парах «с предметом / без него» (RORD: тени, блики, свечение — как на фото владельца),
+# а не на вклейках. Тот же путь, что в приложении: SAM 2.1 small (касание) → маска → LaMa. Результаты (числа) —
+# в ветку eval-eraser-results; картинки сравнения — артефакт запуска. Фото набора в репозиторий не попадают.
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: 'probe — состав набора; bench — сравнение вариантов маски и выбора касанием'
+        required: false
+        default: 'bench'
+      variants:
+        description: 'Варианты (через запятую, пусто — все)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eraser-eval
+  cancel-in-progress: true
+
+jobs:
+  eraser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install tools
+        run: pip install --quiet huggingface_hub onnxruntime numpy scipy pillow opencv-python-headless pycocotools gdown
+
+      - name: Probe datasets
+        if: inputs.stage == 'probe'
+        run: python tools/eraser/probe.py out
+
+      - name: Models (pinned SHA-256)
+        if: inputs.stage == 'bench'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p models
+          gh release download "$(tr -d ' \n' < tools/models/sam2.release)" --pattern 'sam2_small_*.onnx' --dir models
+          (cd models && sha256sum -c ../tools/models/sam2.sha256)
+          gh release download "$(tr -d ' \n' < tools/models/lama_fp16.release)" --pattern 'lama_fp16.onnx' --dir models
+          echo "$(tr -d ' \n' < tools/models/lama_fp16.sha256)  models/lama_fp16.onnx" | sha256sum -c -
+
+      - name: Benchmark
+        if: inputs.stage == 'bench'
+        run: python tools/eraser/rord_bench.py models out "${{ inputs.variants }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eraser-eval
+          path: out
+          retention-days: 7
+
+      - name: Publish numbers to branch eval-eraser-results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan eval-eraser-results
+          git rm -rq --cached .
+          mkdir -p results && find out -maxdepth 1 -type f \( -name '*.json' -o -name '*.txt' \) -exec cp {} results/ \;
+          git add results
+          git commit -qm "Eraser evaluation ${{ github.run_number }}"
+          git push -f origin eval-eraser-results
