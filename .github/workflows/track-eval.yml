@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: track-eval
+  group: track-eval-${{ inputs.stage }}
   cancel-in-progress: true
 
 jobs:
