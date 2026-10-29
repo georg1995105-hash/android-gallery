@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: eraser-eval
+  group: eraser-eval-${{ inputs.stage }}
   cancel-in-progress: true
 
 jobs:
@@ -34,7 +34,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install tools
-        run: pip install --quiet huggingface_hub onnxruntime numpy scipy pillow opencv-python-headless pycocotools gdown
+        run: pip install --quiet huggingface_hub onnxruntime numpy scipy pillow pycocotools pyarrow
 
       - name: Probe datasets
         if: inputs.stage == 'probe'
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: eraser-eval
+          name: eraser-eval-${{ inputs.stage }}
           path: out
           retention-days: 7
 
@@ -74,9 +74,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan eval-eraser-results
+          git checkout --orphan eval-eraser-${{ inputs.stage }}
           git rm -rq --cached .
           mkdir -p results && find out -maxdepth 1 -type f \( -name '*.json' -o -name '*.txt' \) -exec cp {} results/ \;
           git add results
           git commit -qm "Eraser evaluation ${{ github.run_number }}"
-          git push -f origin eval-eraser-results
+          git push -f origin eval-eraser-${{ inputs.stage }}
