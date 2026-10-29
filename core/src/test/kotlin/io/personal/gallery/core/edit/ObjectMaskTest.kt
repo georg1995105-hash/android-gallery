@@ -162,6 +162,13 @@ class ObjectMaskTest {
         // Пустой вариант не берётся, даже самый уверенный.
         assertEquals(2, ObjectMask.chooseTap(intArrayOf(40, 0, 1070), floatArrayOf(0.8f, 0.99f, 0.9f)))
         assertEquals(-1, ObjectMask.chooseTap(intArrayOf(0, 0, 0), floatArrayOf(0.9f, 0.9f, 0.9f)))
+        // Касание середины щита (фото владельца): грань 0,74, середина 0,62, весь щит 0,30 — но весь щит устойчив.
+        val shield = intArrayOf(5100, 10700, 17300)
+        assertEquals(2, ObjectMask.chooseTap(shield, floatArrayOf(0.742f, 0.616f, 0.298f), floatArrayOf(0.97f, 0.77f, 0.89f)))
+        // Неустойчивый крупный вариант («полкадра») не берётся.
+        assertEquals(1, ObjectMask.chooseTap(intArrayOf(3400, 16800, 82300), floatArrayOf(0.711f, 0.467f, 0.089f), floatArrayOf(0.85f, 0.97f, 0.08f)))
+        // Нет устойчивых — прежнее правило.
+        assertEquals(1, ObjectMask.chooseTap(intArrayOf(58, 495, 900), floatArrayOf(0.93f, 0.97f, 0.80f), floatArrayOf(0.5f, 0.6f, 0.7f)))
         val areas = intArrayOf(100, 0, 900)
         // Выделено 100 → следующий крупнее 900; почти такой же (110) не считается; с самого крупного — по кругу
         // к самому крупному из меньших (QR, а не его крошечная часть); единственный вариант — других нет.

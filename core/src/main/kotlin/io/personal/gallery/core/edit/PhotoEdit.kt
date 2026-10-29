@@ -68,7 +68,11 @@ sealed interface Annotation {
  * Мазок маски умного ластика. [width] — доля большей стороны исходника; [erase] — стирание маски.
  * [fill] — замкнутый контур, закрашенный внутри (объект, найденный автоопределением); [width] — обводка контура.
  */
-data class MaskStroke(val points: List<NPoint>, val width: Float, val erase: Boolean, val fill: Boolean = false)
+/**
+ * Мазок маски ластика. [fill] — закрашенный контур (найденный объект). [exact] — без общего запаса
+ * ([InpaintMath.dilationPx]): так хранится уже посчитанный запас вокруг объекта ([InpaintMargin]).
+ */
+data class MaskStroke(val points: List<NPoint>, val width: Float, val erase: Boolean, val fill: Boolean = false, val exact: Boolean = false)
 
 object InpaintMath {
     /**

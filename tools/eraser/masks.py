@@ -20,9 +20,17 @@ def side(m):
     return max(ys.max() - ys.min(), xs.max() - xs.min()) + 1
 
 
-def local_std(img, r=5):
-    """Разброс яркости в окне r×r после лёгкого размытия (зерно фото не считается текстурой)."""
-    lum = ndimage.gaussian_filter(img.astype(np.float32).mean(-1), 1.0)
+def local_std(img, r=5, hole=None):
+    """Разброс яркости в окне r×r после лёгкого размытия (зерно фото не считается текстурой). Дыра [hole] с полосой
+    2 px заполняется медианой фона рядом — край самого объекта не текстура (как InpaintMargin)."""
+    f = img.astype(np.float32)
+    if hole is not None and hole.any():
+        d = ndimage.distance_transform_edt(~hole)
+        ring = (d > 2) & (d <= 8)
+        if ring.any():
+            f = f.copy()
+            f[d <= 2] = np.median(f[ring], axis=0)
+    lum = ndimage.gaussian_filter(f.mean(-1), 1.0)
     m = ndimage.uniform_filter(lum, r)
     m2 = ndimage.uniform_filter(lum * lum, r)
     return np.sqrt(np.maximum(m2 - m * m, 0))
@@ -51,7 +59,7 @@ def smooth(sel, img, k, flat=3.0, base=0.036):
     """Узкий запас везде + широкий (до k стороны объекта) по ровной поверхности, связно с объектом."""
     s = side(sel)
     m = dilate(sel, max(3, s * base))
-    ok = local_std(img) < flat
+    ok = local_std(img, hole=m) < flat
     return grow(m, ok, s * k)
 
 
@@ -76,7 +84,7 @@ def effect(sel, img, k=0.25, tol=10, flat=3.0):
     f = img.astype(np.float32)
     bg = np.median(f[ring], axis=0)
     differs = np.abs(ndimage.gaussian_filter(f, (1.5, 1.5, 0)) - bg).max(-1) > tol
-    return grow(sel, differs & (local_std(img) < flat * 2), s * k)
+    return grow(sel, differs & (local_std(img, hole=sel) < flat * 2), s * k)
 
 
 VARIANTS = {

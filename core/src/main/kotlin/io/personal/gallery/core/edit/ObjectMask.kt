@@ -244,18 +244,30 @@ object ObjectMask {
     }
 
     /**
-     * Вариант касания из масок модели (площади [areas] после [select], оценки [scores]): самый крупный из почти
-     * так же уверенных, как лучший (оценка не ниже лучшей − [TAP_SCORE_SLACK]). На 840 касаниях по фото COCO
-     * (tools/segment/coco_bench.py, SAM 2.1 small) это правило точнее «среднего по площади»: точно 44 % против
-     * 34 %, выделение вылезает за объект в 7 % касаний против 9 %. -1 — все пустые.
+     * Вариант касания из масок модели (площади [areas] после [select], оценки [scores], устойчивость [stability] —
+     * доля пикселей с логитом > 1 среди логита > −1): самый крупный из устойчивых (не ниже [TAP_STABLE]) с оценкой не
+     * ниже [TAP_MIN_SCORE] — целый предмет, а не его часть (касание середины щита брало только грань: у целого щита
+     * оценка модели ниже, но маска устойчива; мусор «полкадра» неустойчив). Нет устойчивых — самый крупный из почти так
+     * же уверенных, как лучший (оценка не ниже лучшей − [TAP_SCORE_SLACK]). Проверка — tools/eraser/select_bench.py
+     * на 840 касаниях по фото COCO. -1 — все пустые.
      */
-    fun chooseTap(areas: IntArray, scores: FloatArray): Int {
+    fun chooseTap(areas: IntArray, scores: FloatArray, stability: FloatArray? = null): Int {
         val options = areas.indices.filter { areas[it] > 0 }
         if (options.isEmpty()) return -1
+        if (stability != null) {
+            val stable = options.filter { stability[it] >= TAP_STABLE && scores[it] >= TAP_MIN_SCORE }
+            if (stable.isNotEmpty()) return stable.maxWith(compareBy<Int> { areas[it] }.thenBy { scores[it] })
+        }
         val best = options.maxOf { scores[it] }
         return options.filter { scores[it] >= best - TAP_SCORE_SLACK }
             .maxWith(compareBy<Int> { areas[it] }.thenBy { scores[it] })
     }
+
+    /** Устойчивость маски варианта касания, с которой он считается целым предметом ([chooseTap]). */
+    const val TAP_STABLE = 0.85f
+
+    /** Наименьшая оценка модели для устойчивого варианта касания ([chooseTap]). */
+    const val TAP_MIN_SCORE = 0.2f
 
     /** Допуск по оценке модели для более крупного варианта касания ([chooseTap]). */
     const val TAP_SCORE_SLACK = 0.05f

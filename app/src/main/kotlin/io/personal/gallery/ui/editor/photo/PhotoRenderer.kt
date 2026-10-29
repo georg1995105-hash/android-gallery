@@ -138,7 +138,8 @@ object PhotoRenderer {
     private fun regionSide(region: NRect, srcW: Int, srcH: Int) = max(region.width * srcW, region.height * srcH)
 
     /**
-     * Мазки маски. Закрашивающие расширяются на [grow] пикселей исходника с каждой стороны, стирающие — нет.
+     * Мазки маски. Закрашивающие расширяются на [grow] пикселей исходника с каждой стороны, стирающие и точные
+     * ([MaskStroke.exact]) — нет.
      * [blurPx] > 0 — мягкий край (в пикселях холста; тогда [srcToCanvas] должен быть равномерным масштабом [pxPerSrc]).
      */
     private fun drawMaskStrokes(
@@ -167,7 +168,7 @@ object PhotoRenderer {
             val paint = if (s.erase) erase else draw
             // Контур найденного объекта закрашивается целиком и обводится — обводка расширяет его, как мазок.
             paint.style = if (s.fill) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
-            val widthSrc = s.width * maxSide + if (s.erase) 0f else 2 * grow
+            val widthSrc = s.width * maxSide + if (s.erase || s.exact) 0f else 2 * grow
             val path = Path().apply {
                 moveTo(s.points[0].x * srcW, s.points[0].y * srcH)
                 // Точка — короткий отрезок, чтобы круглые концы дали круг.

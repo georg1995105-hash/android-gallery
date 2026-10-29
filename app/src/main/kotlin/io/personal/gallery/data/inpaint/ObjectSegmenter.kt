@@ -227,7 +227,10 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             ObjectMask.outlines(selected, w, h).filter { it.size >= 3 }.map { MaskStroke(it, OUTLINE_WIDTH, erase = false, fill = true) }
         }
 
-    /** Касание: вариант модели по [ObjectMask.chooseTap]; при [larger] — следующий по размеру ([ObjectMask.nextOption]). */
+    /**
+     * Касание: вариант модели по [ObjectMask.chooseTap] (оценка и устойчивость маски); при [larger] — следующий по
+     * размеру ([ObjectMask.nextOption]).
+     */
     private fun tapObject(
         dec: OrtSession,
         environment: OrtEnvironment,
@@ -237,12 +240,23 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         h: Int,
         larger: List<MaskStroke>?,
     ): BooleanArray {
-        val decoded = decode(dec, environment, ObjectMask.prompt(stroke, w, h), w, h)
+        val decoded = decode(dec, environment, ObjectMask.prompt(stroke, w, h), w, h, keepLogits = true)
         val options = decoded.tapOptions().map { ObjectMask.select(decoded.masks[it], seed, w, h) }
         val scores = decoded.tapOptions().map { decoded.scores[it] }.toFloatArray()
         val areas = options.map { m -> m.count { it } }.toIntArray()
+        // Устойчивость варианта: доля уверенных пикселей (логит > 1) в его широкой маске (логит > −1).
+        val stability = decoded.tapOptions().mapIndexed { k, m ->
+            if (areas[k] == 0) 0f else {
+                val logits = decoded.logits!![m]
+                val wide = ObjectMask.select(BooleanArray(w * h) { logits[it] > -1f }, seed, w, h)
+                var all = 0
+                var sure = 0
+                for (i in wide.indices) if (wide[i]) { all++; if (logits[i] > 1f) sure++ }
+                if (all == 0) 0f else sure.toFloat() / all
+            }
+        }.toFloatArray()
         val pick = if (larger == null) {
-            ObjectMask.chooseTap(areas, scores)
+            ObjectMask.chooseTap(areas, scores, stability)
         } else {
             ObjectMask.nextOption(areas, ObjectMask.fill(larger.map { it.points }, w, h).count { it })
         }
@@ -282,13 +296,13 @@ class ObjectSegmenter(private val context: Context) : Closeable {
      * Маски декодера (true — объект) и их оценки. Декодер со всеми вариантами даёт 4 маски: 0 — для подсказки из
      * многих точек (рамка мазка), 1–3 — для одной точки; старый декодер — одну.
      */
-    private class Decoded(val masks: List<BooleanArray>, val scores: FloatArray) {
+    private class Decoded(val masks: List<BooleanArray>, val scores: FloatArray, val logits: List<FloatArray>? = null) {
         fun strokeMask() = masks[0]
         fun tapOptions(): List<Int> = if (masks.size >= 4) listOf(1, 2, 3) else listOf(0)
     }
 
     /** Маски декодера по подсказке [prompt] (пиксели кадра w×h). */
-    private fun decode(dec: OrtSession, environment: OrtEnvironment, prompt: List<PromptPoint>, w: Int, h: Int): Decoded {
+    private fun decode(dec: OrtSession, environment: OrtEnvironment, prompt: List<PromptPoint>, w: Int, h: Int, keepLogits: Boolean = false): Decoded {
         val coords = FloatArray(prompt.size * 2)
         prompt.forEachIndexed { i, p -> coords[2 * i] = p.x; coords[2 * i + 1] = p.y }
         val labels = FloatArray(prompt.size) { prompt[it].label.toFloat() }
@@ -307,7 +321,8 @@ class ObjectSegmenter(private val context: Context) : Closeable {
             val scores = (result.get(1) as OnnxTensor).floatBuffer
             val count = scores.remaining()
             val plane = w * h
-            Decoded(List(count) { m -> BooleanArray(plane) { logits.get(m * plane + it) > 0f } }, FloatArray(count) { scores.get(it) })
+            val raw = if (keepLogits) List(count) { m -> FloatArray(plane) { logits.get(m * plane + it) } } else null
+            Decoded(List(count) { m -> BooleanArray(plane) { logits.get(m * plane + it) > 0f } }, FloatArray(count) { scores.get(it) }, raw)
         }
     }
 

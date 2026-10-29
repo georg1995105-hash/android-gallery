@@ -5,19 +5,24 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
 import io.personal.gallery.core.edit.Annotation
+import io.personal.gallery.core.edit.InpaintMargin
 import io.personal.gallery.core.edit.InpaintMath
 import io.personal.gallery.core.edit.MaskStroke
+import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.NRect
+import io.personal.gallery.core.edit.ObjectMask
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.data.inpaint.RegionReader
+import java.nio.ByteBuffer
 import java.util.UUID
 import kotlin.math.ceil
 import kotlin.math.floor
 
 /**
  * Умный ластик: фрагмент исходника вокруг маски (без чтения всего фото) → предыдущие удаления →
- * 512×512 → LaMa → результат хранится отдельно и накладывается по маске при показе и сохранении.
+ * 512×512 → запас вокруг объекта ([InpaintMargin]) → LaMa → результат хранится отдельно и накладывается по маске
+ * при показе и сохранении.
  * Оригинал не меняется.
  */
 object ObjectRemover {
@@ -69,15 +74,50 @@ object ObjectRemover {
             if (input !== fragment) fragment.recycle()
         }
         var mask: Bitmap? = null
+        var used = strokes
         val patch = try {
             checkCancellation()
-            mask = PhotoRenderer.modelMask(strokes, region, srcW, srcH, LamaInpainter.SIZE)
+            // Запас вокруг объекта по кайме и ровной поверхности (InpaintMargin) — хранится точными мазками до
+            // мазков пользователя: стёртое им из маски остаётся стёртым.
+            used = margin(input!!, strokes, region, srcW, srcH) + strokes
+            mask = PhotoRenderer.modelMask(used, region, srcW, srcH, LamaInpainter.SIZE)
             inpainter.inpaint(input!!, mask, isCancelled)
         } finally {
             input?.recycle()
             mask?.recycle()
         }
-        val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString())
+        val annotation = Annotation.Inpaint(region, used, UUID.randomUUID().toString())
         return Result(annotation, patch, inpainter.lastRunMs, (System.nanoTime() - started) / 1_000_000)
+    }
+
+    /**
+     * Запас вокруг маски [strokes] на сетке модели: свечение, тень, мягкий край объекта и ровная поверхность рядом
+     * ([InpaintMargin.grow]) — без него LaMa продолжает ореол внутрь дыры («призрак» объекта). Возвращает точные
+     * закрашенные контуры в долях исходника (пусто — расти некуда).
+     */
+    private fun margin(input: Bitmap, strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int): List<MaskStroke> {
+        val size = LamaInpainter.SIZE
+        fun cells(m: Bitmap): BooleanArray {
+            val bytes = ByteBuffer.allocate(m.rowBytes * m.height).also { m.copyPixelsToBuffer(it) }
+            return BooleanArray(size * size) { (bytes.get((it / size) * m.rowBytes + it % size).toInt() and 0xFF) > 127 }
+        }
+        val holeMask = PhotoRenderer.modelMask(strokes, region, srcW, srcH, size)
+        val hole = try { cells(holeMask) } finally { holeMask.recycle() }
+        if (hole.none { it }) return emptyList()
+        val erased = strokes.filter { it.erase }
+        val blocked = if (erased.isEmpty()) null else {
+            val m = PhotoRenderer.modelMask(erased.map { it.copy(erase = false, exact = true) }, region, srcW, srcH, size)
+            try { cells(m) } finally { m.recycle() }
+        }
+        val pixels = IntArray(size * size)
+        input.getPixels(pixels, 0, size, 0, 0, size, size)
+        val grown = InpaintMargin.grow(pixels, hole, size, blocked)
+        if (grown.contentEquals(hole)) return emptyList()
+        // Ширина обводки — пиксель сетки модели в долях длинной стороны исходника.
+        val width = region.width * srcW / size / maxOf(srcW, srcH)
+        return ObjectMask.outlines(grown, size, size).filter { it.size >= 3 }.map { outline ->
+            MaskStroke(outline.map { NPoint(region.left + it.x * region.width, region.top + it.y * region.height) },
+                width, erase = false, fill = true, exact = true)
+        }
     }
 }

@@ -27,9 +27,10 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Мозаика, которая сама следует за объектом: VitTrack (OpenCV zoo, Apache-2.0, 0,7 МБ, локально) ведёт рамку
- * области по кадрам от текущего момента вперёд до конца области и назад до её начала; рамки становятся
- * контрольными точками ([MosaicTracking]). На DAVIS 2017 — tools/track/track_eval.py, track_eval2.py.
+ * Мозаика, которая сама следует за объектом: трекер ведёт объект по кадрам от текущего момента вперёд до конца
+ * области и назад до её начала; рамки становятся контрольными точками ([MosaicTracking]). Трекер — EdgeTAM
+ * ([EdgeTam], память объекта, ответ «объект в кадре»; tools/track/edgetam_check.py), если он есть в сборке, иначе
+ * VitTrack (OpenCV zoo, 0,7 МБ) с правилами ухода и возврата ([ObjectFollow]; tools/track/jvm).
  */
 class MosaicFollower(private val context: Context) : Closeable {
     companion object {
@@ -114,6 +115,9 @@ class MosaicFollower(private val context: Context) : Closeable {
 
         FrameReader(context, uri, info, times).use { frames ->
             val f0 = frames.frame(start)
+            if (EdgeTam.isAvailable(context)) {
+                followWithMemory(frames, f0, times, region, pose, info, timeMs, start, forward, backward, total, onProgress)?.let { return it }
+            }
             val dw = f0.w.toFloat()
             val dh = f0.h.toFloat()
             val b = MosaicMath.bounds(region, pose, info.displayWidth.toFloat(), info.displayHeight.toFloat())
@@ -152,9 +156,60 @@ class MosaicFollower(private val context: Context) : Closeable {
 
     private fun toFraction(b: VitTracker.Box, w: Float, h: Float) = NRect(b.x / w, b.y / h, (b.x + b.w) / w, (b.y + b.h) / h)
 
+    private var edgeTam: EdgeTam? = null
+
+    /**
+     * Слежение трекером с памятью ([EdgeTam]): на каждом кадре — маска объекта и ответ «объект в кадре»; мозаика идёт
+     * за рамкой маски, где объекта нет — скрыта. null — модель не нашла объект в рамке области (тогда — VitTrack).
+     */
+    private suspend fun followWithMemory(
+        frames: FrameReader,
+        f0: TrackFrame,
+        times: LongArray,
+        region: MosaicRegion,
+        pose: MosaicKey,
+        info: VideoInfo,
+        timeMs: Long,
+        start: Int,
+        forward: List<Int>,
+        backward: List<Int>,
+        total: Int,
+        onProgress: (Float) -> Unit,
+    ): Result? {
+        val tam = edgeTam ?: EdgeTam(context).also { edgeTam = it }
+        val dw = f0.w.toFloat()
+        val dh = f0.h.toFloat()
+        val b = MosaicMath.bounds(region, pose, info.displayWidth.toFloat(), info.displayHeight.toFloat())
+        val box = VitTracker.clip(
+            VitTracker.Box((b.left * dw).roundToInt(), (b.top * dh).roundToInt(),
+                ((b.right - b.left) * dw).roundToInt(), ((b.bottom - b.top) * dh).roundToInt()),
+            f0.w, f0.h, 10,
+        )
+        var done = 0
+        suspend fun run(indices: List<Int>): List<MosaicTracking.Sample>? {
+            // Рамка маски первого кадра — опорная (MosaicTracking.follow): мозаика стоит, как её поставили.
+            val first = tam.start(f0, box).box(f0.w, f0.h) ?: return null
+            val out = ArrayList<MosaicTracking.Sample>(indices.size + 1)
+            out += MosaicTracking.Sample(timeMs, toFraction(first, dw, dh))
+            frames.each(indices) { i, fr ->
+                out += MosaicTracking.Sample(times[i] / 1000, tam.step(fr).box(fr.w, fr.h)?.let { toFraction(it, dw, dh) })
+                done++
+                onProgress(done.toFloat() / total)
+            }
+            return out
+        }
+        val ahead = run(forward) ?: return null
+        currentCoroutineContext().ensureActive()
+        val behind = run(backward) ?: return null
+        val keys = MosaicTracking.follow(pose, behind, UNION_MS).drop(1).reversed() + MosaicTracking.follow(pose, ahead, UNION_MS)
+        return Result(MosaicTracking.simplify(keys), behind.last().timeMs, ahead.last().timeMs, MosaicTracking.lostRanges(ahead + behind))
+    }
+
     override fun close() {
         session?.runCatching { close() }
         session = null
+        edgeTam?.runCatching { close() }
+        edgeTam = null
     }
 }
 

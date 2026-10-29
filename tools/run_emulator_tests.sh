@@ -37,6 +37,6 @@ PY
 fi
 mkdir -p app/build/quality-evidence
 adb pull /sdcard/Download/GalleryQualityEvidence/. app/build/quality-evidence/ || true
-adb logcat -d -s InpaintTest:I ObjectSegmenterTest:I EraserShowcase:I MosaicFollowTest:I PhotoEraserUiTest:I PhotoQualityTest:I EditorTouchIsolationUiTest:I VideoAudioExtractTest:I \
+adb logcat -d -s InpaintTest:I ObjectSegmenterTest:I EraserShowcase:I EraserGlowTest:I MosaicFollowTest:I PhotoEraserUiTest:I PhotoQualityTest:I EditorTouchIsolationUiTest:I VideoAudioExtractTest:I \
   PhotoTextCanvasUiTest:I VideoComposerExportTest:I VideoEditorUiTest:I VideoSurfaceBaseline:I VideoEditor:W UiShot:I
 exit "$status"

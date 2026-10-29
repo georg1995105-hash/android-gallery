@@ -1,0 +1,70 @@
+package io.personal.gallery.core.edit
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.hypot
+import kotlin.random.Random
+
+class InpaintMarginTest {
+    private val size = 128
+
+    private fun gray(v: Int) = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+
+    /** Квадрат-объект 40×40 в центре (дыра), фон [bg] (i → цвет). */
+    private fun scene(bg: (Int) -> Int): Pair<IntArray, BooleanArray> {
+        val hole = BooleanArray(size * size) { val x = it % size; val y = it / size; x in 44 until 84 && y in 44 until 84 }
+        val px = IntArray(size * size) { if (hole[it]) gray(220) else bg(it) }
+        return px to hole
+    }
+
+    @Test
+    fun distanceIsEuclidean() {
+        val rnd = Random(3)
+        val n = 24
+        val hole = BooleanArray(n * n) { rnd.nextInt(40) == 0 }
+        val d = InpaintMargin.distance(hole, n)
+        for (i in hole.indices) {
+            var best = Float.MAX_VALUE
+            for (j in hole.indices) if (hole[j]) best = minOf(best, hypot((i % n - j % n).toFloat(), (i / n - j / n).toFloat()))
+            assertEquals(best, d[i], 1e-3f)
+        }
+    }
+
+    @Test
+    fun flatSurfaceGetsWideMargin() {
+        val rnd = Random(1)
+        val (px, hole) = scene { gray(100 + rnd.nextInt(3)) }
+        val out = InpaintMargin.grow(px, hole, size, halo = 0f)
+        // Сторона 40 → до 5,6 px по ровному фону.
+        assertTrue(out[64 * size + 44 - 5])
+        assertTrue(out[64 * size + 83 + 5])
+        assertFalse(out[64 * size + 44 - 8])
+    }
+
+    @Test
+    fun textureKeepsNarrowMargin() {
+        val rnd = Random(2)
+        val (px, hole) = scene { gray(60 + rnd.nextInt(80)) }
+        val out = InpaintMargin.grow(px, hole, size, halo = 0f)
+        var added = 0
+        for (i in out.indices) if (out[i] && !hole[i]) added++
+        // Периметр 160 px: в среднем не больше 2 px вширь (полоса у края, заполненная фоном при оценке).
+        assertTrue("на текстуре дыра выросла на $added px", added < 320)
+    }
+
+    @Test
+    fun glowAroundObjectIsTaken() {
+        // Светлая кайма 3 px вокруг объекта на ровном тёмном фоне; рост по ровному выключен.
+        val (px, hole) = scene { i ->
+            val x = i % size
+            val y = i / size
+            if (x in 41 until 87 && y in 41 until 87) gray(170) else gray(40)
+        }
+        val out = InpaintMargin.grow(px, hole, size, flatReach = 0f)
+        assertTrue(out[64 * size + 42])
+        assertTrue(out[42 * size + 64])
+        assertFalse(out[64 * size + 38])
+    }
+}
