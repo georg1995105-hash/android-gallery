@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   track:
+    if: inputs.stage != 'edgetam'
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
@@ -76,28 +77,6 @@ jobs:
           curl -fsSL -o sam2src/checkpoints/sam2.1_hiera_small.pt https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt
           (cd sam2src && PYTHONPATH=$PWD timeout 7200 python ../tools/track/tam_eval.py ../DAVIS configs/sam2.1/sam2.1_hiera_s.yaml checkpoints/sam2.1_hiera_small.pt sam21_small_first10 ../out 10) || true
 
-      - name: EdgeTAM to ONNX, check against PyTorch, mosaic on DAVIS with cuts
-        if: inputs.stage == 'edgetam'
-        run: |
-          pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch torchvision
-          pip install --quiet hydra-core iopath tqdm timm onnx
-          git clone -q https://github.com/facebookresearch/EdgeTAM.git edgetam
-          echo "EdgeTAM $(git -C edgetam rev-parse HEAD)" | tee out/edgetam_sources.txt
-          sha256sum edgetam/checkpoints/edgetam.pt | tee -a out/edgetam_sources.txt
-          lscpu | grep -E 'Model name|^CPU\(s\)' | tee -a out/edgetam_sources.txt
-          PYTHONPATH=$PWD/edgetam python tools/track/export_edgetam.py $PWD/edgetam et
-          for g in image init track memory; do python tools/models/fp16_weights.py et/edgetam_$g.onnx et/edgetam_${g}_fp16.onnx; done
-          (cd et && ls -l && sha256sum *.onnx edgetam_tpos.bin) | tee -a out/edgetam_sources.txt
-          PYTHONPATH=$PWD/edgetam python tools/track/edgetam_check.py $PWD/edgetam DAVIS et out "" check || true
-          PYTHONPATH=$PWD/edgetam python tools/track/edgetam_check.py $PWD/edgetam DAVIS et out _fp16
-
-      - uses: actions/upload-artifact@v4
-        if: inputs.stage == 'edgetam' && always()
-        with:
-          name: edgetam-onnx
-          path: et
-          retention-days: 14
-
       - name: Evaluate (refine VitTrack)
         if: inputs.stage == 'refine'
         env:
@@ -120,3 +99,56 @@ jobs:
           git add results
           git commit -qm "Track evaluation ${{ github.run_number }}"
           git push -f origin eval-track-results
+
+  # EdgeTAM: экспорт в ONNX (кадр 1024 и 512), сверка с исходником, мозаика по ONNX на DAVIS со склейками.
+  edgetam:
+    if: inputs.stage == 'edgetam'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { size: 1024, strides: '1', check: 'both' }
+          - { size: 1024, strides: '2', check: 'eval' }
+          - { size: 512, strides: '1,2', check: 'eval' }
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Tools, DAVIS 2017 val, EdgeTAM (pinned checkpoint)
+        run: |
+          pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          pip install --quiet hydra-core iopath tqdm timm onnx onnxruntime numpy scipy pillow
+          curl -fsSL -o davis.zip https://data.vision.ee.ethz.ch/csergi/share/davis/DAVIS-2017-trainval-480p.zip
+          unzip -q davis.zip && rm davis.zip
+          git clone -q https://github.com/facebookresearch/EdgeTAM.git edgetam
+          echo "ed2d4850b8792c239689b043c47046ec239b6e808a3d9b6ae676c803fd8780df  edgetam/checkpoints/edgetam.pt" | sha256sum -c -
+          mkdir -p out
+          echo "EdgeTAM $(git -C edgetam rev-parse HEAD)" | tee out/edgetam_sources.txt
+          lscpu | grep -E 'Model name|^CPU\(s\)' | tee -a out/edgetam_sources.txt
+
+      - name: Export ONNX (${{ matrix.size }}) and float16 weights
+        run: |
+          PYTHONPATH=$PWD/edgetam python tools/track/export_edgetam.py $PWD/edgetam et ${{ matrix.size }}
+          for g in image init track memory; do python tools/models/fp16_weights.py et/edgetam_$g.onnx et/edgetam_${g}_fp16.onnx; done
+          (cd et && ls -l && sha256sum *.onnx edgetam_tpos.bin) | tee -a out/edgetam_sources.txt
+
+      - name: Check against PyTorch, mosaic on DAVIS with cuts
+        run: |
+          if [ "${{ matrix.check }}" = both ]; then
+            PYTHONPATH=$PWD/edgetam python tools/track/edgetam_check.py $PWD/edgetam DAVIS et out "" check || true
+          fi
+          PYTHONPATH=$PWD/edgetam python tools/track/edgetam_check.py $PWD/edgetam DAVIS et out _fp16 ${{ matrix.check }} ${{ matrix.strides }} _${{ matrix.size }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: edgetam-${{ matrix.size }}-s${{ strategy.job-index }}
+          path: |
+            et
+            out
+          retention-days: 14

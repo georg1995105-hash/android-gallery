@@ -25,6 +25,7 @@ class OnnxTracker:
         g = lambda n: session(os.path.join(folder, f"edgetam_{n}{suffix}.onnx"))  # noqa: E731
         self.image, self.init_s, self.track_s, self.memory = g("image"), g("init"), g("track"), g("memory")
         self.tpos = np.fromfile(os.path.join(folder, "edgetam_tpos.bin"), dtype="<f4").reshape(7, 64)
+        self.side = self.image.get_inputs()[0].shape[-1]
         self.ms = {"image": 0.0, "init": 0.0, "track": 0.0, "memory": 0.0}
         self.calls = {k: 0 for k in self.ms}
 
@@ -38,7 +39,7 @@ class OnnxTracker:
         return out
 
     def encode(self, frame):
-        x = np.asarray(frame.convert("RGB").resize((1024, 1024), Image.BILINEAR), np.float32).transpose(2, 0, 1)[None]
+        x = np.asarray(frame.convert("RGB").resize((self.side, self.side), Image.BILINEAR), np.float32).transpose(2, 0, 1)[None]
         feat, s0, s1 = self.run("image", self.image, {"image": np.ascontiguousarray(x)})
         return feat, s0, s1
 
@@ -76,6 +77,6 @@ class OnnxTracker:
 
 
 def to_video(mask, w, h):
-    """Логиты 256×256 → маска кадра w×h (билинейно, как _get_orig_video_res_output)."""
+    """Логиты (сторона/4)² → маска кадра w×h (билинейно, как _get_orig_video_res_output)."""
     m = Image.fromarray(mask[0, 0].astype(np.float32), mode="F").resize((w, h), Image.BILINEAR)
     return np.asarray(m) > 0

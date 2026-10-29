@@ -18,7 +18,7 @@ EdgeTAM (Meta, Apache-2.0, https://github.com/facebookresearch/EdgeTAM) — ви
 Поворотная кодировка (RoPE) переписана на cos/sin — комплексных чисел ONNX не знает; совпадение с исходником
 проверяет tools/track/edgetam_check.py.
 
-Запуск (GitHub Actions): PYTHONPATH=<клон EdgeTAM> python export_edgetam.py <клон EdgeTAM> <выход>
+Запуск (GitHub Actions): PYTHONPATH=<клон EdgeTAM> python export_edgetam.py <клон EdgeTAM> <выход> [сторона кадра, 1024]
 """
 import os
 import sys
@@ -86,19 +86,20 @@ class Track(nn.Module):
     def __init__(self, model):
         super().__init__()
         self.model = model
+        g = self.grid = model.sam_image_embedding_size
         ma = model.memory_attention
         layer = ma.layers[0]
         sa, ca = layer.self_attn, layer.cross_attn_image
-        cs, ss = axial(sa.internal_dim // sa.num_heads, 64, 64)
+        cs, ss = axial(sa.internal_dim // sa.num_heads, g, g)
         self.register_buffer("cos_s", cs)
         self.register_buffer("sin_s", ss)
-        cq, sq = axial(ca.internal_dim // ca.num_heads, 64, 64)
+        cq, sq = axial(ca.internal_dim // ca.num_heads, g, g)
         self.register_buffer("cos_q", cq)
         self.register_buffer("sin_q", sq)
         ck, sk = axial(ca.internal_dim // ca.num_heads, 16, 16)
         self.register_buffer("cos_k", ck)
         self.register_buffer("sin_k", sk)
-        pos = model.image_encoder.neck.position_encoding(torch.zeros(1, 256, 64, 64))
+        pos = model.image_encoder.neck.position_encoding(torch.zeros(1, 256, g, g))
         self.register_buffer("pos", pos.flatten(2).permute(0, 2, 1).contiguous())
 
     def self_attn(self, attn, x):
@@ -131,7 +132,7 @@ class Track(nn.Module):
             x = x + self.cross_attn(layer.cross_attn_image, layer.norm2(x), mem, mem_pos, ptrs)
             x = x + layer.linear2(layer.activation(layer.linear1(layer.norm3(x))))
         x = ma.norm(x)
-        pix = x.permute(0, 2, 1).reshape(1, -1, 64, 64)
+        pix = x.permute(0, 2, 1).reshape(1, -1, self.grid, self.grid)
         _, _, ious, low, _, ptr, score = m._forward_sam_heads(pix, None, None, [s0, s1], multimask_output=True)
         return low, ptr, score, ious.max(dim=-1, keepdim=True).values
 
@@ -143,7 +144,7 @@ class Memory(nn.Module):
 
     def forward(self, feat, mask, score):
         m = self.model
-        high = F.interpolate(mask, size=(1024, 1024), mode="bilinear", align_corners=False)
+        high = F.interpolate(mask, size=(m.image_size, m.image_size), mode="bilinear", align_corners=False)
         x = torch.sigmoid(high) * m.sigmoid_scale_for_mem_enc + m.sigmoid_bias_for_mem_enc
         out = m.memory_encoder(feat, x, skip_mask_sigmoid=True)
         feats, pos = out["vision_features"], out["vision_pos_enc"][0]
@@ -165,13 +166,27 @@ def build(repo):
     return model
 
 
-def export(model, out):
+def resize(model, size):
+    """Кадр size×size вместо 1024 (сетка признаков size/16): кодировщик, голова SAM и кодировщик памяти работают
+    на любой сетке; подсказки (рамка) остаются в координатах 1024 — их нормирует кодировщик подсказок."""
+    g = size // 16
+    model.image_size = size
+    model.sam_image_embedding_size = g
+    model.sam_prompt_encoder.image_embedding_size = (g, g)
+    model.sam_prompt_encoder.mask_input_size = (4 * g, 4 * g)
+    return model
+
+
+def export(model, out, size=1024):
     os.makedirs(out, exist_ok=True)
+    if size != 1024:
+        resize(model, size)
+    g = size // 16
     kw = dict(opset_version=17, do_constant_folding=True, dynamo=False)
     with torch.no_grad():
-        torch.onnx.export(ImageEnc(model), (torch.rand(1, 3, 1024, 1024) * 255,), os.path.join(out, "edgetam_image.onnx"),
+        torch.onnx.export(ImageEnc(model), (torch.rand(1, 3, size, size) * 255,), os.path.join(out, "edgetam_image.onnx"),
                           input_names=["image"], output_names=["feat", "s0", "s1"], **kw)
-        f, s0, s1 = torch.randn(1, 256, 64, 64), torch.randn(1, 32, 256, 256), torch.randn(1, 64, 128, 128)
+        f, s0, s1 = torch.randn(1, 256, g, g), torch.randn(1, 32, 4 * g, 4 * g), torch.randn(1, 64, 2 * g, 2 * g)
         torch.onnx.export(Init(model), (f, s0, s1, torch.tensor([[[100.0, 200.0], [400.0, 600.0]]])),
                           os.path.join(out, "edgetam_init.onnx"), input_names=["feat", "s0", "s1", "box"],
                           output_names=["mask", "ptr", "score", "iou"], **kw)
@@ -179,7 +194,7 @@ def export(model, out):
                           os.path.join(out, "edgetam_track.onnx"), input_names=["feat", "s0", "s1", "mem", "mem_pos", "ptrs"],
                           output_names=["mask", "ptr", "score", "iou"],
                           dynamic_axes={"mem": {1: "nm"}, "mem_pos": {1: "nm"}, "ptrs": {1: "np"}}, **kw)
-        torch.onnx.export(Memory(model), (f, torch.randn(1, 1, 256, 256), torch.ones(1, 1)), os.path.join(out, "edgetam_memory.onnx"),
+        torch.onnx.export(Memory(model), (f, torch.randn(1, 1, 4 * g, 4 * g), torch.ones(1, 1)), os.path.join(out, "edgetam_memory.onnx"),
                           input_names=["feat", "mask", "score"], output_names=["mem", "mem_pos"], **kw)
     tpos = model.maskmem_tpos_enc.detach().reshape(7, 64).numpy().astype("<f4")
     tpos.tofile(os.path.join(out, "edgetam_tpos.bin"))
@@ -188,4 +203,4 @@ def export(model, out):
 
 
 if __name__ == "__main__":
-    export(build(sys.argv[1]), sys.argv[2])
+    export(build(sys.argv[1]), sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 1024)

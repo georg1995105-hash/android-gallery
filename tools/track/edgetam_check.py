@@ -3,7 +3,7 @@
    по кадрам (IoU) и ответа «объект в кадре»; 2) время графов на процессоре; 3) мозаика по ONNX-слежению на DAVIS
    со склейками (те же меры, что tam_eval.py и код приложения), каждый кадр и каждый второй (между ними — рамка
    соседнего обработанного кадра).
-Запуск: PYTHONPATH=<клон EdgeTAM> python edgetam_check.py <клон EdgeTAM> <DAVIS> <каталог ONNX> <выход> [суффикс] [check|eval|both]
+Запуск: PYTHONPATH=<клон EdgeTAM> python edgetam_check.py <клон EdgeTAM> <DAVIS> <каталог ONNX> <выход> [суффикс] [check|eval|both] [шаги кадров, 1,2] [метка]
 """
 import json
 import os
@@ -70,7 +70,7 @@ def check(repo, root, folder, out, suffix):
     print(json.dumps(report, indent=1), flush=True)
 
 
-def evaluate(root, folder, out, suffix, strides=(1, 2)):
+def evaluate(root, folder, out, suffix, strides=(1, 2), tag=""):
     tr = OnnxTracker(folder, suffix)
     names = [s.strip() for s in open(os.path.join(root, "ImageSets/2017/val.txt")) if s.strip()]
     stats = {st: (te.Stats(), te.Stats()) for st in strides}
@@ -98,7 +98,7 @@ def evaluate(root, folder, out, suffix, strides=(1, 2)):
         print(s, {st: stats[st][0].json() for st in strides}, round(time.time() - t0), "s", flush=True)
     report = {f"stride{st}": {"cut": stats[st][0].json(), "plain": stats[st][1].json()} for st in strides}
     report["ms_per_call"] = {k: round(tr.ms[k] / max(1, tr.calls[k]), 1) for k in tr.ms}
-    with open(os.path.join(out, f"edgetam_onnx_eval{suffix}.json"), "w") as fp:
+    with open(os.path.join(out, f"edgetam_onnx_eval{suffix}{tag}.json"), "w") as fp:
         json.dump(report, fp, indent=1)
     print(json.dumps(report, indent=1))
 
@@ -108,7 +108,9 @@ if __name__ == "__main__":
     suffix = sys.argv[5] if len(sys.argv) > 5 else ""
     os.makedirs(out, exist_ok=True)
     mode = sys.argv[6] if len(sys.argv) > 6 else "both"
+    strides = tuple(int(x) for x in (sys.argv[7] if len(sys.argv) > 7 else "1,2").split(","))
+    tag = sys.argv[8] if len(sys.argv) > 8 else ""
     if mode in ("check", "both"):
         check(repo, root, folder, out, suffix)
     if mode in ("eval", "both"):
-        evaluate(root, folder, out, suffix)
+        evaluate(root, folder, out, suffix, strides, tag)
