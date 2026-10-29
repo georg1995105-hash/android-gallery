@@ -31,7 +31,7 @@ class EdgeTam(private val context: Context) : Closeable {
 
         fun isAvailable(context: Context): Boolean = runCatching {
             GRAPHS.all { g -> context.assets.openFd("${DIR}edgetam_$g.onnx").use { it.length > 1_000_000 } } &&
-                context.assets.openFd(TPOS).use { it.length == 7L * 64 * 4 }
+                context.assets.open(TPOS).use { it.readBytes().size == 7 * 64 * 4 }
         }.getOrDefault(false)
     }
 
