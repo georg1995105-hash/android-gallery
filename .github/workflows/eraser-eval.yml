@@ -34,7 +34,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install tools
-        run: pip install --quiet huggingface_hub onnxruntime numpy scipy pillow pycocotools pyarrow
+        run: pip install --quiet huggingface_hub onnxruntime numpy scipy pillow pycocotools opencv-python-headless
 
       - name: Probe datasets
         if: inputs.stage == 'probe'
@@ -78,5 +78,5 @@ jobs:
           git rm -rq --cached .
           mkdir -p results && find out -maxdepth 1 -type f \( -name '*.json' -o -name '*.txt' \) -exec cp {} results/ \;
           git add results
-          git commit -qm "Eraser evaluation ${{ github.run_number }}"
+          git commit -qm "Eraser evaluation ${{ github.run_number }}" || exit 0
           git push -f origin eval-eraser-${{ inputs.stage }}

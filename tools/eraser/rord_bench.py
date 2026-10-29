@@ -1,7 +1,7 @@
 """
 Умный ластик на настоящих парах «с предметом / без него» — тени, блики, свечение у предмета настоящие (не вклейки):
 - RemovalBench (OmniEraser, 70 пар из видео): images/, gt/, masks/;
-- OBER test (ObjectClear): parquet с картинкой, чистым фоном и масками.
+- RORD-50 (RORD, BMVC 2022): видео с предметом, без него и маски — по 3 кадра из 50 видео.
 Путь как в приложении: касание в глубине предмета → SAM 2.1 small (варианты декодера, правило выбора) → маска удаления
 (tools/eraser/masks.py) → LaMa 512 (очистка окрестности, зерно). Отдельно — маска набора как идеальный мазок
 (проверка только запаса вокруг). Мера — средняя ошибка (0..255) против чистого фото там, где предмет менял кадр
@@ -56,33 +56,24 @@ def removal_bench():
             yield "rb_" + stem, Image.open(os.path.join(d, "images", n)), Image.open(g), Image.open(m)
 
 
-def ober(limit):
-    from huggingface_hub import hf_hub_download
-    import pyarrow.parquet as pq
-    p = hf_hub_download("sczhou/OBERDataset_ObjectClear", "data/test-00000-of-00001.parquet", repo_type="dataset")
-    t = pq.ParquetFile(p)
-    print("OBER columns:", t.schema_arrow, flush=True)
-    seen = 0
-    for batch in t.iter_batches(batch_size=8):
-        rows = batch.to_pylist()
-        for r in rows:
-            imgs = {}
-            for k, v in r.items():
-                if isinstance(v, dict) and v.get("bytes"):
-                    imgs[k] = Image.open(io.BytesIO(v["bytes"]))
-            if seen == 0:
-                print("OBER first row keys:", {k: (type(v).__name__ if not isinstance(v, dict) else list(v)) for k, v in r.items()}, flush=True)
-            key = lambda *words: next((k for k in imgs if any(w in k.lower() for w in words)), None)  # noqa: E731
-            gk = key("gt", "target", "clean", "background", "output")
-            mk = key("mask")
-            ik = next((k for k in imgs if k not in (gk, mk)), None)
-            if not (gk and mk and ik):
-                print("OBER: не узнаю столбцы", list(imgs), flush=True)
-                return
-            yield f"ob_{seen}", imgs[ik], imgs[gk], imgs[mk]
-            seen += 1
-            if seen >= limit:
-                return
+def rord50(per_video=3):
+    """RORD-50: видео с предметом, видео без него (gts/) и маски (masks/) — берём несколько кадров каждого."""
+    import cv2
+    from huggingface_hub import snapshot_download
+    d = snapshot_download("HigherHu/RORD-50", repo_type="dataset")
+    for n in sorted(os.listdir(os.path.join(d, "videos"))):
+        caps = [cv2.VideoCapture(os.path.join(d, sub, n)) for sub in ("videos", "gts", "masks")]
+        if not all(c.isOpened() for c in caps):
+            continue
+        count = int(min(c.get(cv2.CAP_PROP_FRAME_COUNT) for c in caps))
+        for k, idx in enumerate(np.linspace(0, max(0, count - 1), per_video).astype(int)):
+            frames = []
+            for c in caps:
+                c.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+                ok, f = c.read()
+                frames.append(Image.fromarray(cv2.cvtColor(f, cv2.COLOR_BGR2RGB)) if ok else None)
+            if all(f is not None for f in frames):
+                yield f"rr_{os.path.splitext(n)[0]}_{k}", frames[0], frames[1], frames[2]
 
 
 def prepare(img, gt, mask):
@@ -123,7 +114,7 @@ def main(models, out, only=""):
     rows = {f"{p}/{v}": [] for p, v in combos}
     sheet = []
     t0 = time.time()
-    cases = list(removal_bench()) + list(ober(int(os.environ.get("OBER_LIMIT", "80"))))
+    cases = list(removal_bench()) + list(rord50())
     print("cases", len(cases), flush=True)
     for ci, (name, im, g, mk) in enumerate(cases):
         img, gt, obj = prepare(im, g, mk)
@@ -173,7 +164,7 @@ def main(models, out, only=""):
             "ghost_share": round(float((a("err_effect") > 20).mean()), 3),
             "effect_covered_mean": round(float(a("covered").mean()), 3), "sel_iou_mean": round(float(a("sel_iou").mean()), 3),
         }
-        for prefix in ("rb_", "ob_"):
+        for prefix in ("rb_", "rr_"):
             sub = [r for r in v if r["case"].startswith(prefix)]
             if sub:
                 summary[key][prefix + "err_mean"] = round(float(np.mean([r["err"] for r in sub])), 2)
