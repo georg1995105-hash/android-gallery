@@ -10,6 +10,10 @@ import io.personal.gallery.core.edit.MosaicShape
 import io.personal.gallery.ui.editor.video.MosaicFollower
 import io.personal.gallery.ui.editor.video.VideoTools
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,6 +52,29 @@ class MosaicFollowTest {
 
     @Test
     fun followsMovingObjectInRotatedVideo() = check("follow_rot.mp4")
+
+    @Test
+    fun cancelledTrackingCanBeRepeatedAndClosedFollowerRejectsWork() = runBlocking {
+        val bytes = InstrumentationRegistry.getInstrumentation().context.assets.open("follow/follow_plain.mp4").use { it.readBytes() }
+        val (_, uri) = publishFixture(bytes, "cancel_follow_${System.nanoTime()}.mp4", "video/mp4", folder, 640, 428, 3000)
+        val info = VideoTools.probe(testContext, uri)
+        val g = truth(45)
+        val time = info.framesUs[45] / 1000
+        val region = MosaicRegion(1, MosaicShape.RECT, (g[2] - g[0]) * 1.2f / 640, (g[3] - g[1]) * 1.2f / 428,
+            keys = listOf(MosaicKey(time, (g[0] + g[2]) / 1280f, (g[1] + g[3]) / 856f)), startMs = 0, endMs = 3000)
+        val follower = MosaicFollower(testContext)
+        try {
+            val progressed = CompletableDeferred<Unit>()
+            val cancelled = async(Dispatchers.Default) { follower.follow(uri, info, region, time) { progressed.complete(Unit) } }
+            progressed.await()
+            cancelled.cancelAndJoin()
+            assertTrue(cancelled.isCancelled)
+            val repeated = follower.follow(uri, info, region, time) {}
+            assertTrue(repeated.keys.isNotEmpty())
+            assertTrue(repeated.fromMs <= 40 && repeated.toMs >= 2900)
+        } finally { follower.close() }
+        assertTrue(runCatching { follower.follow(uri, info, region, time) {} }.isFailure)
+    }
 
     private fun check(asset: String) {
         assertTrue("VitTrack нет в сборке", MosaicFollower.isAvailable(testContext))

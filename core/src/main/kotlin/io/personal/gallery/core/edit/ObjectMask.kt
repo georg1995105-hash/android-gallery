@@ -16,6 +16,32 @@ data class PromptPoint(val x: Float, val y: Float, val label: Int)
  * Тот же порядок шагов, что в tools/segment/segment_eval.py.
  */
 object ObjectMask {
+    /**
+     * Insert an asynchronous selection beside its prompt, before any newer manual corrections.
+     * Identity distinguishes repeated taps at exactly the same coordinates. An undone prompt cannot
+     * resurrect its selection; cycling replaces only the contours belonging to the earlier selection.
+     */
+    fun withSelection(
+        strokes: List<MaskStroke>,
+        prompt: MaskStroke,
+        found: List<MaskStroke>,
+        replaced: List<MaskStroke>? = null,
+    ): List<MaskStroke> {
+        val index = strokes.indexOfFirst { it === prompt }
+        if (index < 0 || (replaced == null && found.isEmpty())) return strokes
+        if (replaced == null) return strokes.take(index + 1) + found + strokes.drop(index + 1)
+        if (found.isEmpty()) return strokes.filterIndexed { i, _ -> i != index }
+        // Cycling also keeps corrections on top: replace the contours where they originally stood.
+        fun oldSelection(i: Int) = i < index && replaced.any { it === strokes[i] }
+        val insertAt = (0 until index).firstOrNull(::oldSelection) ?: index
+        return buildList {
+            for (i in strokes.indices) {
+                if (i == insertAt) addAll(found)
+                if (i != index && !oldSelection(i)) add(strokes[i])
+            }
+        }
+    }
+
     /** Маска шире этой доли кадра — модель выделила фон, а не объект: результат не используется. */
     const val MAX_FRACTION = 0.5f
 

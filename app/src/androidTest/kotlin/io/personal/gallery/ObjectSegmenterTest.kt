@@ -160,6 +160,18 @@ class ObjectSegmenterTest {
         }
     }
 
+    @Test
+    fun editorOwnedCompositesAreReleasedButCachedFrameNeedsNoNewBitmap() {
+        val image = poster()
+        ObjectSegmenter(testContext, recycleImages = true).use { segmenter ->
+            segmenter.prepare("owned", { image })
+            assertTrue("Editor composite leaked after encoding", image.isRecycled)
+            val tap = MaskStroke(listOf(NPoint(cx / w, cy / h)), 0.03f, false)
+            val found = segmenter.detect("owned", { error("Cached encoding must not allocate another composite") }, tap)
+            assertTrue(found.isNotEmpty())
+        }
+    }
+
     private companion object {
         const val TAG = "ObjectSegmenterTest"
     }

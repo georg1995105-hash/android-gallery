@@ -169,6 +169,8 @@ import kotlin.math.roundToInt
 
 internal val PhotoEditorStateKey = SemanticsPropertyKey<PhotoEditState>("PhotoEditorState")
 internal var SemanticsPropertyReceiver.photoEditorState by PhotoEditorStateKey
+internal val PhotoDetectingKey = SemanticsPropertyKey<Boolean>("PhotoDetecting")
+internal var SemanticsPropertyReceiver.photoDetecting by PhotoDetectingKey
 internal val PhotoViewportKey = SemanticsPropertyKey<PhotoViewport>("PhotoViewport")
 internal var SemanticsPropertyReceiver.photoViewport by PhotoViewportKey
 internal val PhotoRenderedStateKey = SemanticsPropertyKey<PhotoEditState>("PhotoRenderedState")
@@ -339,15 +341,15 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     var comparing by remember { mutableStateOf(false) }
     val inpainter = remember { LamaInpainter(context.applicationContext) }
     DisposableEffect(inpainter) { onDispose { inpainter.close() } }
-    val segmenter = remember { ObjectSegmenter(context.applicationContext) }
+    val segmenter = remember { ObjectSegmenter(context.applicationContext, recycleImages = true) }
     DisposableEffect(segmenter) { onDispose { segmenter.close() } }
     var detecting by remember { mutableStateOf<Job?>(null) }
+    val pendingDetections = remember(item.id) { ArrayDeque<MaskStroke>() }
     var preparing by remember { mutableStateOf<Job?>(null) }
     /** Подсказка о повторном касании показывается один раз за сеанс редактора. */
     var expandHintShown by remember { mutableStateOf(false) }
 
     fun requestExit() {
-        detecting?.cancel()
         if (saving != null || removing != null) return
         if (controller.state.hasUnsavedWork) confirmExit = true else onClose(null)
     }
@@ -400,58 +402,69 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
 
     /**
      * Автоопределение: объект под мазком [stroke] добавляется в маску закрашенным контуром — отдельной записью
-     * в истории (отмена убирает только найденный контур, мазок остаётся). Новый мазок отменяет прежний поиск.
+     * в истории (отмена убирает только найденный контур, мазок остаётся). Быстрые мазки обрабатываются по очереди;
+     * найденный контур вставляется перед более поздними ручными исправлениями маски.
      */
     fun detectObject(stroke: MaskStroke) {
         val src = source ?: return
         if (!ObjectSegmenter.isAvailable(context)) return
-        detecting?.cancel()
-        val inpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
-        // Заранее начатый расчёт этого же кадра (prepareDetection) продолжается — касание его дождётся.
-        segmenter.cancelStale(inpaints)
-        // Касание внутри уже найденного контура — другой размер выделения (часть → объект → целиком → часть).
-        val tapped = if (ObjectMask.isTap(stroke, src.srcWidth, src.srcHeight)) stroke.points[stroke.points.size / 2] else null
-        val previous = tapped?.let { p -> controller.state.maskStrokes.filter { it.fill && ObjectMask.contains(it.points, p) } }
-            ?.takeIf { it.isNotEmpty() }
+        pendingDetections.addLast(stroke)
+        if (detecting?.isActive == true) return
         detecting = scope.launch {
             settings.detecting = true
             try {
-                val found = withContext(Dispatchers.Default) {
-                    val operation = currentCoroutineContext()
-                    segmenter.detect(inpaints, { detectionFrame(src, inpaints) }, stroke, previous) { !operation.isActive }
-                }
-                val now = controller.state
-                when {
-                    stroke !in now.maskStrokes -> Unit // мазок уже отменён
-                    previous != null && found.isEmpty() -> {
-                        // Других вариантов нет: касание по выделенному ничего не добавляет.
-                        controller.commit(now.copy(maskStrokes = now.maskStrokes - stroke))
-                        ops.message("Другого размера выделения нет")
-                    }
-                    previous != null -> controller.commit(now.copy(maskStrokes = now.maskStrokes - stroke - previous.toSet() + found))
-                    found.isEmpty() -> ops.message("Объект не выделен — уберётся только закрашенное")
-                    else -> {
-                        controller.commit(now.copy(maskStrokes = now.maskStrokes + found))
-                        if (tapped != null && !expandHintShown) {
-                            expandHintShown = true
-                            ops.message("Коснитесь выделенного ещё раз — выделение станет крупнее или меньше")
+                while (pendingDetections.isNotEmpty()) {
+                    val prompt = pendingDetections.removeFirst()
+                    val snapshot = controller.state
+                    val promptIndex = snapshot.maskStrokes.indexOfFirst { it === prompt }
+                    if (promptIndex < 0) continue // Уже отменён пользователем.
+                    val inpaints = snapshot.annotations.filterIsInstance<Annotation.Inpaint>()
+                    segmenter.cancelStale(inpaints)
+                    val tapped = if (ObjectMask.isTap(prompt, src.srcWidth, src.srcHeight)) prompt.points[prompt.points.size / 2] else null
+                    val previous = tapped?.let { p -> snapshot.maskStrokes.take(promptIndex)
+                        .filter { it.fill && ObjectMask.contains(it.points, p) } }?.takeIf { it.isNotEmpty() }
+                    try {
+                        val found = withContext(Dispatchers.Default) {
+                            val operation = currentCoroutineContext()
+                            segmenter.detect(inpaints, { detectionFrame(src, inpaints) }, prompt, previous) { !operation.isActive }
                         }
+                        val now = controller.state
+                        if (now.annotations.filterIsInstance<Annotation.Inpaint>() != inpaints || now.maskStrokes.none { it === prompt }) continue
+                        val updated = ObjectMask.withSelection(now.maskStrokes, prompt, found, previous)
+                        if (updated != now.maskStrokes) controller.commit(now.copy(maskStrokes = updated))
+                        when {
+                            previous != null && found.isEmpty() -> ops.message("Другого размера выделения нет")
+                            found.isEmpty() -> ops.message("Объект не выделен — уберётся только закрашенное")
+                            previous == null && tapped != null && !expandHintShown -> {
+                                expandHintShown = true
+                                ops.message("Коснитесь выделенного ещё раз — выделение станет крупнее или меньше")
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: InpaintException) {
+                        if (e.message != "Отменено") ops.message(e.message ?: "Не удалось выделить объект")
+                    } catch (e: Exception) {
+                        ops.message("Не удалось выделить объект: ${e.message ?: e.javaClass.simpleName}")
+                    } catch (e: OutOfMemoryError) {
+                        ops.message("Недостаточно памяти для выделения объекта")
                     }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: InpaintException) {
-                if (e.message != "Отменено") ops.message(e.message ?: "Не удалось выделить объект")
-            } catch (e: Exception) {
-                ops.message("Не удалось выделить объект: ${e.message ?: e.javaClass.simpleName}")
-            } catch (e: OutOfMemoryError) {
-                ops.message("Недостаточно памяти для выделения объекта")
             } finally {
                 if (detecting === currentCoroutineContext().job) {
+                    pendingDetections.clear()
                     detecting = null
                     settings.detecting = false
                 }
             }
+        }
+    }
+
+    LaunchedEffect(settings.autoDetect) {
+        if (!settings.autoDetect) {
+            pendingDetections.clear()
+            detecting?.cancel()
+            segmenter.cancel()
         }
     }
 
@@ -460,9 +473,10 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     // LaMa и SAM не делят процессор.
     val shownInpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
     LaunchedEffect(source, tool, settings.autoDetect, shownInpaints, removing == null) {
+        preparing?.cancel()
+        preparing = null
         val src = source ?: return@LaunchedEffect
         if (tool != Tool.REMOVE || !settings.autoDetect || removing != null || !ObjectSegmenter.isAvailable(context)) return@LaunchedEffect
-        preparing?.cancel()
         preparing = scope.launch(Dispatchers.Default) {
             val operation = currentCoroutineContext()
             try {
@@ -603,7 +617,10 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         )
     }
 
-    Box(Modifier.fillMaxSize().testTag("photo_editor").semantics { photoEditorState = controller.state }) {
+    Box(Modifier.fillMaxSize().testTag("photo_editor").semantics {
+        photoEditorState = controller.state
+        photoDetecting = settings.detecting
+    }) {
         EditorScaffold(
             topBar = {
                 EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null && removing == null) {
@@ -1166,7 +1183,9 @@ private fun ToolOverlay(
                 },
             )
         }
-        Tool.REMOVE -> Modifier.pointerInput(source, maskErase, maskWidth, state) {
+        // A completed background selection changes state while the next stroke can still be held down.
+        // Keep that gesture alive; its final commit already reads controller.state and the latest mapping.
+        Tool.REMOVE -> Modifier.pointerInput(source, maskErase, maskWidth) {
             // Один детектор владеет жестом целиком: второй палец отменяет черновой мазок.
             // После мультитача рисование возобновляется только после отпускания всех пальцев.
             awaitEachGesture {

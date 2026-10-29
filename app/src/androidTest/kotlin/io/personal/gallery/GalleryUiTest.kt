@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -170,6 +171,122 @@ class GalleryUiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
         back()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun favoriteRoundTripKeepsOriginalBytesAndRemovesOnlyTheStar() {
+        waitForGrid()
+        val id = if (compose.onAllNodesWithTag("media_${fixtureIds.first()}").fetchSemanticsNodes().isNotEmpty())
+            fixtureIds.first() else fixtureIds.last()
+        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+        val original = resolver.openInputStream(uri)!!.use { it.readBytes() }
+        val favorites = (compose.activity.application as GalleryApp).container.favorites
+        compose.onNodeWithTag("media_$id").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_favorite").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("viewer_favorite").performClick()
+        compose.waitUntil(10_000) { id in favorites.ids.value }
+        back()
+        compose.onNodeWithTag("tab_favorites").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("media_$id").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_favorite").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("viewer_favorite").performClick()
+        compose.waitUntil(10_000) { id !in favorites.ids.value }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("tab_photos").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
+        org.junit.Assert.assertArrayEquals(original, resolver.openInputStream(uri)!!.use { it.readBytes() })
+        assertEquals(FIXTURES, countFixtures())
+    }
+
+    @Test
+    fun settingsChangeGridAndDiagnosticsReturnWithoutLosingMedia() {
+        waitForGrid()
+        val configuration = compose.activity.resources.configuration
+        val profile = io.personal.gallery.core.GridProfile.of(configuration.smallestScreenWidthDp,
+            configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+        val settings = (compose.activity.application as GalleryApp).container.settings
+        val old = settings.columns.value[profile] ?: profile.default
+        val next = if (old == profile.max) profile.min else profile.max
+        val tag = if (compose.onAllNodesWithTag("media_${fixtureIds.first()}").fetchSemanticsNodes().isNotEmpty())
+            "media_${fixtureIds.first()}" else "media_${fixtureIds.last()}"
+        val initialWidth = compose.onNodeWithTag(tag).fetchSemanticsNode().size.width
+        fun openSettings() {
+            compose.onNodeWithTag("menu").performClick()
+            compose.onNodeWithTag("menu_settings").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("settings").fetchSemanticsNodes().isNotEmpty() }
+        }
+        openSettings()
+        compose.onNodeWithTag("columns_${profile.name}_$next").performScrollTo().performClick()
+        back()
+        compose.waitUntil(10_000) { compose.onNodeWithTag(tag).fetchSemanticsNode().size.width != initialWidth }
+        assertEquals(next, settings.columns.value[profile])
+        openSettings()
+        compose.onNodeWithTag("columns_${profile.name}_$old").performScrollTo().performClick()
+        compose.onNodeWithTag("open_diagnostics").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("diagnostics").fetchSemanticsNodes().isNotEmpty() }
+        back()
+        compose.onNodeWithTag("settings").assertExists()
+        back()
+        waitForGrid()
+        assertEquals(old, settings.columns.value[profile])
+        assertEquals(FIXTURES, countFixtures())
+    }
+
+    @Test
+    fun systemTrashCanBeCancelledAndRestoredWithoutChangingOriginal() {
+        waitForGrid()
+        val id = if (compose.onAllNodesWithTag("media_${fixtureIds.first()}").fetchSemanticsNodes().isNotEmpty())
+            fixtureIds.first() else fixtureIds.last()
+        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+        val original = resolver.openInputStream(uri)!!.use { it.readBytes() }
+        fun count(match: io.personal.gallery.data.media.MediaStoreSource.Match) =
+            io.personal.gallery.data.media.MediaStoreSource.countMatching(resolver, listOf(id), match)
+        fun systemButton(positive: Boolean) {
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            compose.waitUntil(15_000) {
+                val root = automation.rootInActiveWindow
+                val buttonId = if (positive) "android:id/button1" else "android:id/button2"
+                root?.findAccessibilityNodeInfosByViewId(buttonId)?.firstOrNull()
+                    ?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+        }
+        fun showTrashButton() {
+            if (compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isEmpty()) {
+                compose.onNodeWithTag("viewer_pager").performTouchInput { click(center) }
+                compose.waitUntil(2_000) { compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isNotEmpty() }
+            }
+        }
+        try {
+        compose.onNodeWithTag("media_$id").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("viewer_trash").performClick()
+        systemButton(positive = false)
+        assertEquals(1, count(io.personal.gallery.data.media.MediaStoreSource.Match.NORMAL))
+        assertEquals(0, count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED))
+        showTrashButton()
+        compose.onNodeWithTag("viewer_trash").performClick()
+        systemButton(positive = true)
+        compose.waitUntil(10_000) { count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED) == 1 }
+        if (compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty()) back()
+        compose.onNodeWithTag("tab_trash").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("media_$id").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_restore").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("viewer_restore").performClick()
+        systemButton(positive = true)
+        compose.waitUntil(10_000) { count(io.personal.gallery.data.media.MediaStoreSource.Match.NORMAL) == 1 }
+        if (compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty()) back()
+        compose.onNodeWithTag("tab_photos").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
+        org.junit.Assert.assertArrayEquals(original, resolver.openInputStream(uri)!!.use { it.readBytes() })
+        assertEquals(FIXTURES, countFixtures())
+        } finally {
+            // A failed UI assertion must not leave the synthetic fixture in the trash for later tests.
+            if (count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED) > 0) {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 0) }, null, null)
+            }
+        }
     }
 
     @Test

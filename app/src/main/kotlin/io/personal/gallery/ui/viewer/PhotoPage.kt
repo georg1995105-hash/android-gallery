@@ -172,7 +172,7 @@ fun PhotoPage(
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-        } else {
+        } else if (decodable == true) {
             ZoomableAsyncImage(
                 model = remember(item.id, item.dateModifiedSec) {
                     ImageRequest.Builder(context)

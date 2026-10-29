@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
  * декодер (десятки мс) — на каждый мазок. Найденный объект возвращается закрашенными контурами
  * ([MaskStroke.fill]) в долях исходника: дальше они работают как обычная маска ластика.
  */
-class ObjectSegmenter(private val context: Context) : Closeable {
+class ObjectSegmenter(private val context: Context, private val recycleImages: Boolean = false) : Closeable {
     companion object {
         const val ENCODER_ASSET = "models/sam2_small_encoder.onnx"
         const val DECODER_ASSET = "models/sam2_small_decoder.onnx"
@@ -150,10 +150,18 @@ class ObjectSegmenter(private val context: Context) : Closeable {
         val w = max(1, (src.width * k).roundToInt())
         val h = max(1, (src.height * k).roundToInt())
         // Вход SAM 2.1 — кадр, растянутый до 1024×1024 (как SAM2Transforms), RGB 0..255; нормализация в модели.
-        val square = Bitmap.createScaledBitmap(src, SIDE, SIDE, true)
         val squarePixels = IntArray(SIDE * SIDE)
-        square.getPixels(squarePixels, 0, SIDE, 0, 0, SIDE, SIDE)
-        if (square !== src) square.recycle()
+        try {
+            val square = Bitmap.createScaledBitmap(src, SIDE, SIDE, true)
+            try {
+                square.getPixels(squarePixels, 0, SIDE, 0, 0, SIDE, SIDE)
+            } finally {
+                if (square !== src) square.recycle()
+            }
+        } finally {
+            // The editor supplies a fresh composite; tests and other callers may supply a borrowed image.
+            if (recycleImages) src.recycle()
+        }
         val plane = SIDE * SIDE
         val input = ByteBuffer.allocateDirect(plane * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         for (i in 0 until plane) {

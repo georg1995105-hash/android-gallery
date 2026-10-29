@@ -17,6 +17,11 @@ import io.personal.gallery.core.edit.ObjectFollow
 import io.personal.gallery.core.edit.VitTracker
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
 import java.io.FileInputStream
 import java.nio.FloatBuffer
@@ -60,6 +65,8 @@ class MosaicFollower(private val context: Context) : Closeable {
 
     private var env: OrtEnvironment? = null
     private var session: OrtSession? = null
+    private val workLock = Mutex()
+    @Volatile private var closed = false
 
     private fun session(): Pair<OrtEnvironment, OrtSession> {
         session?.let { return env!! to it }
@@ -98,7 +105,13 @@ class MosaicFollower(private val context: Context) : Closeable {
      * Ведёт область [region] от момента [timeMs] (мс исходного файла) до её концов. [onProgress] — 0..1.
      * Отмена — через корутину. Вызывать не из главного потока.
      */
-    suspend fun follow(uri: Uri, info: VideoInfo, region: MosaicRegion, timeMs: Long, onProgress: (Float) -> Unit): Result {
+    suspend fun follow(uri: Uri, info: VideoInfo, region: MosaicRegion, timeMs: Long, onProgress: (Float) -> Unit): Result = workLock.withLock {
+        currentCoroutineContext().ensureActive()
+        check(!closed) { "Слежение закрыто" }
+        followLocked(uri, info, region, timeMs, onProgress)
+    }
+
+    private suspend fun followLocked(uri: Uri, info: VideoInfo, region: MosaicRegion, timeMs: Long, onProgress: (Float) -> Unit): Result {
         val pose = MosaicMath.pose(region, timeMs) ?: error("Область в этот момент не показывается")
         val (environment, s) = session()
         val times = info.framesUs.takeIf { it.isNotEmpty() } ?: error("Нет списка кадров видео")
@@ -206,10 +219,16 @@ class MosaicFollower(private val context: Context) : Closeable {
     }
 
     override fun close() {
-        session?.runCatching { close() }
-        session = null
-        edgeTam?.runCatching { close() }
-        edgeTam = null
+        closed = true
+        // Disposal may happen while a cancelled coroutine is still decoding or running native inference.
+        CoroutineScope(Dispatchers.Default).launch {
+            workLock.withLock {
+                session?.runCatching { close() }
+                session = null
+                edgeTam?.runCatching { close() }
+                edgeTam = null
+            }
+        }
     }
 }
 
@@ -257,12 +276,15 @@ internal class FrameReader(context: Context, uri: Uri, private val info: VideoIn
             val decoded: List<Bitmap>? = if (byIndex) {
                 runCatching { retriever.getFramesAtIndex(lo, hi - lo + 1) }.getOrNull().also { if (it == null) byIndex = false }
             } else null
-            for (i in chunk) {
-                currentCoroutineContext().ensureActive()
-                val bmp = decoded?.getOrNull(i - lo) ?: byTime(i)
-                use(i, convert(bmp))
+            try {
+                for (i in chunk) {
+                    currentCoroutineContext().ensureActive()
+                    val bmp = decoded?.getOrNull(i - lo) ?: byTime(i)
+                    use(i, convert(bmp))
+                }
+            } finally {
+                decoded?.forEach { it.recycle() }
             }
-            decoded?.forEach { it.recycle() }
             pos += chunk.size
         }
     }

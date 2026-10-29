@@ -377,7 +377,11 @@ class PhotoEraserUiTest {
     }
 
     @After
-    fun removeCopies() { copies().forEach { context.contentResolver.delete(it, null, null) } }
+    fun removeCopies() {
+        // Stop the viewer's asynchronous tile reads before deleting the image it is displaying.
+        compose.activityRule.scenario.close()
+        copies().forEach { context.contentResolver.delete(it, null, null) }
+    }
 
     companion object {
         private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
