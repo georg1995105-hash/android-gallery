@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
  * (tools/track/export_edgetam.py): кадр → признаки; первая рамка → маска; слежение по памяти → маска; маска → память.
  * Порядок работы и память — как в проверке tools/track/edgetam_onnx.py ([EdgeTamMemory]).
  */
-class EdgeTam(private val context: Context) : Closeable {
+internal class EdgeTam(private val context: Context) : Closeable {
     companion object {
         private const val DIR = "models/"
         private val GRAPHS = listOf("image", "init", "track", "memory")
