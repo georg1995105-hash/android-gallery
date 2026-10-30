@@ -1,0 +1,189 @@
+# Понятия умного поиска: английская подсказка для модели <TAB> русские слова и синонимы через запятую.
+cat	кот,кошка,котёнок,котик,кошечка
+dog	собака,пёс,щенок,собачка,пес
+bird	птица,птичка,голубь,воробей
+parrot	попугай
+horse	лошадь,конь,жеребёнок
+cow	корова,бык,телёнок
+sheep	овца,баран,ягнёнок
+goat	коза,козёл
+chicken	курица,петух,цыплёнок
+fish	рыба,рыбка
+aquarium	аквариум
+insect	насекомое,жук,муха
+butterfly	бабочка
+spider	паук
+rabbit	кролик,заяц
+hamster	хомяк
+squirrel	белка
+bear	медведь
+wolf	волк
+fox	лиса
+monkey	обезьяна
+elephant	слон
+lion	лев
+tiger	тигр
+snake	змея
+turtle	черепаха
+car	машина,автомобиль,авто,тачка
+truck	грузовик,фура
+bus	автобус
+motorcycle	мотоцикл,байк
+bicycle	велосипед
+scooter	самокат,скутер
+train	поезд,электричка
+tram	трамвай
+airplane	самолёт,самолет,авиалайнер
+helicopter	вертолёт
+boat	лодка,катер,яхта
+ship	корабль,теплоход
+road	дорога,трасса,шоссе
+street	улица
+traffic	пробка,перекрёсток
+parking lot	парковка,стоянка
+sea	море,морской
+ocean	океан
+beach	пляж,побережье
+lake	озеро
+river	река,речка
+waterfall	водопад
+mountains	горы,гора,горный
+hills	холмы
+forest	лес,лесной,роща
+tree	дерево,деревья
+field	поле,луг
+desert	пустыня
+snow	снег,снежный,сугроб
+winter	зима,зимний
+sunset	закат
+sunrise	рассвет
+sky	небо
+clouds	облака,тучи
+rain	дождь
+night	ночь,ночной
+moon	луна
+stars	звёзды,звезды
+fireworks	салют,фейерверк
+city	город,городской
+buildings	здания,дома,многоэтажки
+house	дом,домик,коттедж
+village	деревня,село,аул
+mosque	мечеть
+church	церковь,храм,собор
+bridge	мост
+tower	башня
+park	парк,сквер
+garden	сад,огород
+flowers	цветы,цветок,букет
+rose	роза,розы
+grass	трава,газон
+plants	растения,растение
+food	еда,блюдо,пища,кушанье
+meal	обед,ужин,завтрак
+pizza	пицца
+burger	бургер,гамбургер
+sandwich	бутерброд,сэндвич
+salad	салат
+soup	суп,борщ
+meat	мясо,шашлык,стейк
+kebab	кебаб,шаурма,шаверма
+fish dish	рыбное блюдо
+sushi	суши,роллы
+pasta	макароны,паста,спагетти
+rice	рис,плов
+bread	хлеб,лепёшка,лаваш
+cake	торт,пирожное
+pie	пирог,чуду,хычин
+dessert	десерт,сладости
+ice cream	мороженое
+fruit	фрукты,фрукт
+apple	яблоко,яблоки
+banana	банан
+watermelon	арбуз
+grapes	виноград
+vegetables	овощи,овощ
+coffee	кофе,капучино
+tea	чай,чаепитие
+drink	напиток,сок
+wine	вино
+table with food	застолье,стол накрытый
+restaurant	ресторан,кафе
+kitchen	кухня
+document	документ,бумага,справка,лист
+passport	паспорт
+id card	удостоверение,права,карточка
+receipt	чек,квитанция
+invoice	счёт,накладная
+contract	договор,контракт
+book	книга,книги
+notebook	тетрадь,блокнот
+handwriting	почерк,рукопись,записка
+text	текст,надпись
+screenshot	скриншот,снимок экрана,скрин
+chat screenshot	переписка,чат
+table	таблица
+chart	график,диаграмма
+map	карта
+whiteboard	доска
+sign	вывеска,табличка,знак
+qr code	qr,кьюар,qr-код
+barcode	штрихкод
+money	деньги,купюры,наличные
+coins	монеты
+bank card	банковская карта,кредитка
+person	человек,люди
+man	мужчина,парень
+woman	женщина,девушка
+child	ребёнок,дети,малыш,ребенок
+baby	младенец,малыш
+selfie	селфи
+portrait	портрет
+group of people	группа,компания,толпа
+family	семья
+wedding	свадьба,невеста,жених
+party	праздник,вечеринка
+birthday	день рождения
+crowd	толпа
+football	футбол,мяч
+sport	спорт,тренировка
+gym	спортзал,качалка
+swimming pool	бассейн
+mountain hiking	поход
+camping	палатка,кемпинг
+phone	телефон,смартфон
+computer	компьютер,ноутбук,ноут
+keyboard	клавиатура
+television	телевизор
+camera	фотоаппарат,камера
+watch	часы
+glasses	очки
+shoes	обувь,кроссовки,туфли
+clothes	одежда,платье,куртка
+bag	сумка,рюкзак
+jewelry	украшения,кольцо,серьги
+furniture	мебель,диван,кресло
+bed	кровать,спальня
+room	комната,интерьер
+bathroom	ванная,туалет
+office	офис
+shop	магазин,супермаркет
+market	рынок,базар
+toy	игрушка,игрушки
+balloon	шарики,воздушные шары
+gift	подарок
+christmas tree	ёлка,новый год
+candle	свеча,свечи
+fire	огонь,костёр
+smoke	дым
+construction	стройка,ремонт
+tools	инструменты
+medicine	лекарства,таблетки
+hospital	больница
+car interior	салон машины
+license plate	номер машины,номерной знак
+dashboard	приборная панель
+painting	картина,рисунок
+drawing	рисунок,чертёж
+cartoon	мультик,мультфильм
+meme	мем
+logo	логотип

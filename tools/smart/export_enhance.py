@@ -1,0 +1,64 @@
+"""
+Экспорт модели «Улучшить» (2×) в ONNX для телефона: 2xPublic_realplksr_dysample_layernorm_real (Phhofm, RealPLKSR,
+7,4 млн параметров) — выбрана по tools/enhance (естественные шерсть и кожа без «пластика», родной 2×).
+
+Вход фиксированный: [1,3,256,256] RGB 0..1 → [1,3,512,512]. Приложение режет фото на перекрывающиеся окна.
+Проверки: совпадение ONNX (веса float16, расчёт float32) с PyTorch по PSNR, время окна в ONNX Runtime.
+
+Запуск: python export_enhance.py <модель.pth|.safetensors> <выход>
+"""
+import json
+import os
+import sys
+import time
+
+import numpy as np
+import onnxruntime as ort
+import torch
+from PIL import Image
+
+TILE = 256
+
+
+def main():
+    src, out = sys.argv[1:3]
+    os.makedirs(os.path.join(out, "publish"), exist_ok=True)
+    from spandrel import ModelLoader
+    desc = ModelLoader().load_from_file(src)
+    assert desc.scale == 2, desc.scale
+    model = desc.model.eval()
+    raw = os.path.join(out, "enhance_fp32.onnx")
+    torch.onnx.export(model, torch.zeros(1, 3, TILE, TILE), raw, input_names=["image"], output_names=["output"],
+                      opset_version=17, dynamo=False)
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, os.path.join(here, "..", "models"))
+    from fp16_weights import convert
+    final = os.path.join(out, "publish", "enhance_x2.onnx")
+    convert(raw, final)
+
+    from skimage import data
+    tests = [data.astronaut(), data.chelsea(), data.coffee()]
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = 4
+    sess = ort.InferenceSession(final, so, providers=["CPUExecutionProvider"])
+    psnrs, times = [], []
+    for img in tests:
+        x = np.asarray(Image.fromarray(img).resize((TILE, TILE), Image.BICUBIC), np.float32).transpose(2, 0, 1)[None] / 255.0
+        with torch.no_grad():
+            ref = model(torch.from_numpy(x)).clamp(0, 1).numpy()
+        t0 = time.perf_counter()
+        y = np.clip(sess.run(None, {"image": x})[0], 0, 1)
+        times.append(time.perf_counter() - t0)
+        mse = float(np.mean((ref - y) ** 2))
+        psnrs.append(10 * np.log10(1 / max(mse, 1e-12)))
+    report = {"source": os.path.basename(src), "params_m": round(sum(p.numel() for p in model.parameters()) / 1e6, 2),
+              "tile": TILE, "onnx_mb": round(os.path.getsize(final) / 1e6, 1),
+              "min_psnr_vs_torch": round(min(psnrs), 1), "ms_per_tile": round(1000 * float(np.median(times)))}
+    json.dump(report, open(os.path.join(out, "enhance_report.json"), "w"), indent=1)
+    print("enhance", json.dumps(report), flush=True)
+    if min(psnrs) < 40:
+        raise SystemExit(f"ONNX output differs from PyTorch: PSNR {min(psnrs):.1f}")
+
+
+if __name__ == "__main__":
+    main()

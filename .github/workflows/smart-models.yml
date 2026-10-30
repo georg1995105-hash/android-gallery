@@ -1,0 +1,75 @@
+name: Smart models
+
+# Модели умного поиска (CLIP-кодировщик + векторы русских понятий, OCR PP-OCRv5 eslav) и «Улучшить» (2×):
+# выбор и проверка (tools/smart), экспорт в ONNX, публикация в служебный выпуск из tools/models/smart.release
+# (только если его ещё нет; файлы в выпуске не перезаписываются). Отчёты — в ветку eval-smart-results.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ccr-f82662a3-xosod5]
+    paths: ['tools/smart/**', '.github/workflows/smart-models.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install tools
+        run: |
+          pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          pip install --quiet open_clip_torch timm spandrel onnx onnxruntime huggingface_hub pycocotools scipy pyyaml scikit-image pillow numpy
+          pip list 2>/dev/null | grep -iE 'open.clip|timm|spandrel|onnx|torch' || true
+      - name: Enhance model (RealPLKSR 2x real)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out src
+          curl -fsSL "https://api.github.com/repos/Phhofm/models/releases?per_page=100" -H "Authorization: Bearer $GH_TOKEN" \
+            | python -c "import json,sys; [print(r['tag_name'], a['browser_download_url']) for r in json.load(sys.stdin) for a in r.get('assets',[]) if a['name'] in ('2xPublic_realplksr_dysample_layernorm_real.pth','2xPublic_realplksr_dysample_layernorm_real.safetensors')]" \
+            | head -1 | tee out/enhance_source.txt
+          URL="$(cut -d' ' -f2 out/enhance_source.txt)"
+          test -n "$URL"
+          curl -fsSL --retry 3 -o "src/$(basename "$URL")" "$URL"
+          curl -fsSL "https://api.github.com/repos/Phhofm/models/license" -H "Authorization: Bearer $GH_TOKEN" \
+            | python -c "import json,sys; d=json.load(sys.stdin); print('license', (d.get('license') or {}).get('spdx_id'))" | tee -a out/enhance_source.txt || true
+          python tools/smart/export_enhance.py "src/$(basename "$URL")" out
+      - name: Search models (CLIP candidates on COCO, OCR on Russian text)
+        run: |
+          curl -fsSL --retry 3 -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
+          mkdir -p coco/img && unzip -q -j ann.zip annotations/instances_val2017.json -d coco
+          python tools/smart/smart_models.py coco/instances_val2017.json coco/img out
+          lscpu | grep -E 'Model name|^CPU\(s\)' > out/cpu.txt
+          (cd out/publish && sha256sum * > ../SHA256SUMS && cat ../SHA256SUMS)
+      - name: Publish models (service release, not an app release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$(tr -d ' \n' < tools/models/smart.release)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Выпуск $TAG уже есть; модели в нём не перезаписываются"
+          else
+            cp out/SHA256SUMS out/publish/SHA256SUMS
+            gh release create "$TAG" out/publish/* --prerelease \
+              --title "Модели: умный поиск и «Улучшить» (служебное хранилище, не выпуск приложения)" \
+              --notes "CLIP-кодировщик изображений и векторы понятий, PP-OCRv5 mobile det + eslav rec (Apache-2.0), RealPLKSR 2x (Phhofm). Отбор и проверка: tools/smart, запуск ${{ github.run_id }}."
+          fi
+      - name: Publish reports to branch eval-smart-results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan eval-smart-results
+          git rm -rq --cached . || true
+          mkdir -p results
+          cp out/*.json out/*.txt out/SHA256SUMS results/ 2>/dev/null || true
+          cp out/publish/smart_meta.json out/publish/concepts.txt results/ 2>/dev/null || true
+          git add results
+          git commit -qm "Smart models ${{ github.run_number }}" || exit 0
+          git push -f origin eval-smart-results
