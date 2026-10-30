@@ -78,7 +78,12 @@ object FlatSurfaceInpaint {
         fun channel(i: Int, ch: Int) = (source[i] ushr (16 - ch * 8)) and 255
         val median = IntArray(3) { ch -> ring.map { channel(it, ch) }.sorted()[ring.size / 2] }
         val inliers = ring.filter { i -> (0..2).all { abs(channel(i, it) - median[it]) <= 12 } }
-        if (inliers.size < ring.size * .82) return null
+        // Dense text around the hole (a list on a plain card): letters are many small separate details. They must
+        // not veto the card, otherwise LaMa invents letter-like scribbles from them. A second surface (a contiguous
+        // band of the ring) still does.
+        val text = inliers.size < ring.size * .82 && inliers.size >= ring.size * .6 && scatteredDetails(ring, inliers, size)
+        if (inliers.size < ring.size * .82 && !text) return null
+        val support = if (text) inliers else ring
         val cx = (minX + maxX) / 2.0; val cy = (minY + maxY) / 2.0
         val scale = max(maxX - minX + 1, maxY - minY + 1).toDouble()
         fun basis(i: Int) = doubleArrayOf(1.0, (i % size - cx) / scale, (i / size - cy) / scale)
@@ -99,14 +104,14 @@ object FlatSurfaceInpaint {
             return f[0] + f[1] * v[1] + f[2] * v[2]
         }
         // JPEG ringing around a saturated progress bar can vary by 5–6 levels on a flat card.
-        val consensus = ring.filter { i -> (0..2).all { abs(channel(i, it) - prediction(i, it)) <= 6 } }
-        if (consensus.size < ring.size * .82) return null
+        val consensus = support.filter { i -> (0..2).all { abs(channel(i, it) - prediction(i, it)) <= 6 } }
+        if (consensus.size < support.size * (if (text) .95 else .82)) return null
         // A second surface or texture must not pass simply because its average colour is similar.
         val squared = consensus.sumOf { i -> (0..2).sumOf { (channel(i, it) - prediction(i, it)).pow(2) } }
         if (sqrt(squared / (consensus.size * 3)) > 2.5) return null
         val sides = IntArray(4)
         val good = IntArray(4)
-        for (i in ring) {
+        for (i in support) {
             val side = if (abs((i % size - cx) / (maxX - minX + 1)) > abs((i / size - cy) / (maxY - minY + 1))) {
                 if (i % size < cx) 0 else 1
             } else if (i / size < cy) 2 else 3
@@ -115,6 +120,38 @@ object FlatSurfaceInpaint {
         }
         if (sides.count { it >= 8 } < 3 || (0..3).any { sides[it] >= 8 && good[it] < sides[it] * .65 }) return null
         return Array(3) { fit[it]!! }
+    }
+
+    /**
+     * Ring pixels outside [inliers] form only small separate pieces (letters), none longer than a tenth of the ring:
+     * a neighbouring surface would form one long contiguous run.
+     */
+    private fun scatteredDetails(ring: List<Int>, inliers: List<Int>, size: Int): Boolean {
+        val outliers = HashSet<Int>(ring.size * 2).apply { addAll(ring); removeAll(inliers.toSet()) }
+        if (outliers.isEmpty()) return true
+        val limit = maxOf(24, ring.size / 10)
+        val seen = HashSet<Int>(outliers.size * 2)
+        val stack = ArrayDeque<Int>()
+        for (start in outliers) {
+            if (!seen.add(start)) continue
+            var count = 0
+            stack.addLast(start)
+            while (stack.isNotEmpty()) {
+                val i = stack.removeLast()
+                count++
+                if (count > limit) return false
+                val x = i % size
+                val y = i / size
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue
+                    val j = ny * size + nx
+                    if (j in outliers && seen.add(j)) stack.addLast(j)
+                }
+            }
+        }
+        return true
     }
 
     private fun solve(a: Array<DoubleArray>): DoubleArray? {

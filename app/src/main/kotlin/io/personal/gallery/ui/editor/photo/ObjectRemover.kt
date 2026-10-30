@@ -82,26 +82,30 @@ object ObjectRemover {
         var mask: Bitmap? = null
         var coverMask: Bitmap? = null
         val side = maxOf(px.width(), px.height()).toFloat()
-        val spread = InpaintMath.spreadPx(side)
+        // Запас дыры и полоса перехода — не больше доли толщины выделения: у строки списка размер области
+        // (втрое шире строки) давал 13–18 px и задевал соседние строки (фото владельца 30.10.2026).
+        val half = selectionHalfThickness(strokes, region, srcW, srcH)
+        val spread = minOf(InpaintMath.spreadPx(side), maxOf(1.5f, half * 0.35f))
+        val grow = minOf(InpaintMath.dilationPx(side), maxOf(3f, half * 0.75f))
         var margin = emptyList<MaskStroke>()
         val patch = try {
             checkCancellation()
             // Larger model-only hole suppresses halo/letter hallucinations. The margin is also replaced on screen:
             // otherwise a letter outline just outside the selection stays where the text was erased.
-            val margins = margin(input!!, strokes, region, srcW, srcH)
+            val margins = margin(input!!, strokes, region, srcW, srcH, grow)
             margin = margins.second
             val used = margins.first + strokes
-            mask = PhotoRenderer.modelMask(used, region, srcW, srcH, LamaInpainter.SIZE)
+            mask = PhotoRenderer.maskBitmap(used, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, grow)
             if (cloud != null) {
                 input?.recycle(); input = null
                 return removeCloud(context, uri, source, previous, patches, strokes, margin, spread,
-                    InpaintMath.dilationPx(side), cloud, started, isCancelled)
+                    grow, cloud, started, isCancelled)
             }
             tiledPlan(mask!!, px, srcW, srcH)?.let { (plan, box) ->
                 input?.recycle(); input = null
                 mask?.recycle(); mask = null
                 return removeTiled(context, uri, source, previous, patches, strokes, margins.first, margin, spread,
-                    InpaintMath.dilationPx(side), plan, box, inpainter, started, isCancelled)
+                    grow, plan, box, inpainter, started, isCancelled)
             }
             coverMask = PhotoRenderer.maskBitmap(margin + strokes, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, spread)
             val size = LamaInpainter.SIZE
@@ -217,6 +221,15 @@ object ObjectRemover {
         if (!PoissonBlend.correct(original, px, w, h, hole)) return out
         out.recycle()
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /** Наибольшая полутолщина видимого выделения (без запаса), пиксели исходника; по сетке 512 области [region]. */
+    private fun selectionHalfThickness(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int): Float {
+        val size = LamaInpainter.SIZE
+        val m = PhotoRenderer.maskBitmap(strokes.map { it.copy(exact = true) }, region, srcW, srcH, size, size, 0f)
+        val hole = try { cells(m, size, size) } finally { m.recycle() }
+        val cell = maxOf(region.width * srcW, region.height * srcH) / size
+        return InpaintTiling.halfThickness(hole, size, size) * cell
     }
 
     private fun cells(m: Bitmap, w: Int, h: Int): BooleanArray {
@@ -369,9 +382,9 @@ object ObjectRemover {
      * закрашенные контуры в долях исходника: весь запас для модели и только кайму (обводка букв, ореол) для
      * наложения — ровную поверхность вокруг заменять на экране незачем.
      */
-    private fun margin(input: Bitmap, strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int): Pair<List<MaskStroke>, List<MaskStroke>> {
+    private fun margin(input: Bitmap, strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, grow: Float): Pair<List<MaskStroke>, List<MaskStroke>> {
         val size = LamaInpainter.SIZE
-        val holeMask = PhotoRenderer.modelMask(strokes, region, srcW, srcH, size)
+        val holeMask = PhotoRenderer.maskBitmap(strokes, region, srcW, srcH, size, size, grow)
         val hole = try { cells(holeMask, size, size) } finally { holeMask.recycle() }
         if (hole.none { it }) return emptyList<MaskStroke>() to emptyList()
         val erased = strokes.filter { it.erase }
@@ -393,7 +406,8 @@ object ObjectRemover {
         // On screen only a narrow rim (twice the blend band): a letter outline or glow, never a neighbouring surface
         // whose colour merely differs from the ring median far away.
         val side = InpaintMargin.extent(hole, size).coerceAtLeast(1)
-        val rim = 2 * InpaintMath.spreadPx(maxOf(region.width * srcW, region.height * srcH)) * size / maxOf(region.width * srcW, region.height * srcH)
+        val regionSide = maxOf(region.width * srcW, region.height * srcH)
+        val rim = 2 * minOf(InpaintMath.spreadPx(regionSide), maxOf(1.5f, selectionHalfThickness(strokes, region, srcW, srcH) * 0.35f)) * size / regionSide
         val halo = outlines(InpaintMargin.grow(pixels, hole, size, blocked, halo = minOf(InpaintMargin.HALO, rim / side), flatReach = 0f))
         return model to halo
     }

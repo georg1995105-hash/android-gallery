@@ -91,4 +91,19 @@ class FlatSurfaceInpaintTest {
         assertEquals(0, FlatSurfaceInpaint.restore(source,hole,n,output))
         assertTrue(output.all { it == rgb(77) })
     }
+
+    @Test fun denseTextListAroundTheHoleStillRestoresThePlainCard() {
+        // A list on a cream card: rows of letters right above and below the selected row (owner's screenshot).
+        val card = 236
+        val source = IntArray(n * n) { rgb(card) }
+        val hole = mask()
+        for (i in source.indices) if (hole[i]) source[i] = if (i % 5 < 2) rgb(30) else rgb(card)
+        for (row in listOf(52..60, 89..97)) for (x in 18..142) for (y in row) {
+            // Letters: 3 px strokes with 2 px gaps — many small separate pieces.
+            if (x % 5 < 3 && (y + x / 5) % 3 != 0) source[y * n + x] = rgb(25)
+        }
+        val output = source.copyOf()
+        assertEquals(hole.count { it }, FlatSurfaceInpaint.restore(source, hole, n, output))
+        for (i in source.indices) assertEquals("pixel $i", if (hole[i]) rgb(card) else source[i], output[i])
+    }
 }

@@ -169,4 +169,61 @@ class FlatEraserTest {
         assertArrayEquals(bytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
         original.recycle(); source.preview.recycle()
     }
+
+    /** Owner's screenshot 30.10.2026: one row of a dense list on a cream card; neighbours must stay, no scribbles. */
+    @Test fun rowOfDenseListLeavesCleanCardAndNeighbours() {
+        val w = 900
+        val h = 600
+        val cream = android.graphics.Color.rgb(244, 240, 232)
+        val card = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26f; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        val rows = listOf("Норфлоксацин", "Офлоксацин", "Клиндамицин", "Эритромицин", "Нимесулид", "Мефенаминовая кислота",
+            "Аспирин", "Трамадол", "Диклофенак")
+        Canvas(card).apply {
+            drawColor(cream)
+            rows.forEachIndexed { k, name ->
+                p.color = if (k % 3 == 1) 0xffd2691e.toInt() else 0xff1b1b1b.toInt()
+                drawText("${k + 17}.", 60f, 90f + k * 30f, p)
+                drawText(name, 110f, 90f + k * 30f, p)
+                p.color = 0xff1b1b1b.toInt()
+                drawLine(110f + p.measureText(name) + 10f, 82f + k * 30f, 440f, 82f + k * 30f, p)
+                drawText("Боль и воспаление", 460f, 90f + k * 30f, p)
+            }
+        }
+        val bytes = ByteArrayOutputStream().also { card.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        val (item, uri) = publishFixture(bytes, "list_${System.nanoTime()}.jpg", "image/jpeg", folder, w, h)
+        val source = PhotoRenderer.loadPreview(testContext, uri, item.mimeType)
+        val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val target = 5 // «Мефенаминовая кислота», baseline 240
+        val textW = p.measureText(rows[target])
+        // A tight selection around the row, as automatic selection gives it.
+        val selection = MaskStroke(listOf(NPoint(106f / w, 219f / h), NPoint((114f + textW) / w, 219f / h),
+            NPoint((114f + textW) / w, 247f / h), NPoint(106f / w, 247f / h)), 1f / w, false, fill = true)
+        LamaInpainter(testContext).use { model ->
+            val result = ObjectRemover.remove(testContext, uri, source, emptyList(), emptyMap(), listOf(selection), model)
+            val out = PhotoRenderer.composite(decoded.copy(Bitmap.Config.ARGB_8888, true), listOf(result.annotation.copy(grainAmount = 0f)),
+                w, h, scale = 1f, patches = mapOf(result.annotation.patchKey to result.patch))
+            var neighbour = 0
+            var maximum = 0
+            for (y in 0 until h) for (x in 0 until w) {
+                val rowAbove = y in 190..214 && x in 100..(110 + p.measureText(rows[target - 1]).toInt() + 4)
+                val rowBelow = y in 251..275 && x in 100..(110 + p.measureText(rows[target + 1]).toInt() + 4)
+                if ((rowAbove || rowBelow) && decoded.getPixel(x, y) != out.getPixel(x, y)) neighbour++
+                if (x in 112..(110 + textW.toInt()) && y in 222..244) {
+                    val c = out.getPixel(x, y)
+                    maximum = maxOf(maximum, abs(((c shr 16) and 255) - 244), abs(((c shr 8) and 255) - 240), abs((c and 255) - 232))
+                }
+            }
+            Log.i("FlatEraserTest", "dense list: changed neighbour pixels $neighbour, max card error $maximum, model ${result.modelMs} ms, " +
+                "spread ${result.annotation.spread}, margin ${result.annotation.margin.size}")
+            val sheet = Bitmap.createBitmap(w, h * 2, Bitmap.Config.ARGB_8888)
+            Canvas(sheet).apply { drawBitmap(decoded, 0f, 0f, null); drawBitmap(out, 0f, h.toFloat(), null) }
+            saveQualityEvidence("dense_list.png", sheet)
+            logShot("dense_list", sheet, maxWidth = 600)
+            assertEquals("Neighbouring rows changed", 0, neighbour)
+            assertTrue("Scribbles or smear left on the card: $maximum", maximum <= 8)
+            result.patch.recycle(); out.recycle(); sheet.recycle()
+        }
+        card.recycle(); decoded.recycle(); source.preview.recycle()
+    }
 }
