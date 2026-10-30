@@ -44,7 +44,7 @@ SHA-256 в `smart.sha256`, скачиваются при сборке `fetch_sma
 | `concepts.bin`, `concepts.txt` | Векторы 188 понятий словаря `tools/smart/concepts.tsv` (8 шаблонов подсказок) | — | 0,2 МБ |
 | `ocr_det.onnx` | PP-OCRv5 mobile det (PaddlePaddle) | Apache-2.0 | 4,8 МБ |
 | `ocr_rec.onnx`, `ocr_dict.txt` | eslav PP-OCRv5 mobile rec: русский, украинский, белорусский, английский | Apache-2.0 | 7,9 МБ |
-| `enhance_x4.onnx` | 4xNomosUni_span_multijpg (Phhofm, SPAN, обучена на фото с JPEG), окно 512 → 2048, веса float16 | CC-BY-4.0 (автор Philip Hofmann) | ~0,8 МБ |
+| `enhance_x4.onnx` | 4xNomosUni_span_multijpg (Phhofm, SPAN, обучена на фото с JPEG), окно 512 → 2048, веса float16 | CC-BY-4.0 (автор Philip Hofmann) | 0,9 МБ |
 | `enhance_x2.onnx` | 2xNomosUni_span_multijpg_ldl (Phhofm, SPAN, обучена на фото с JPEG), окно 512 → 1024, веса float16 | CC-BY-4.0 (автор Philip Hofmann) | 0,8 МБ |
 
 Почему эти модели (30.10.2026):
