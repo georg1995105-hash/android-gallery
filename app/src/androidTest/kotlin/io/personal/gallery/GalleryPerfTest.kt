@@ -69,9 +69,11 @@ class GalleryPerfTest {
     /** Первая видимая в сетке фикстура (порядок сетки — по дате добавления в MediaStore). */
     private fun visibleFixture(): Long? {
         val wanted = ids.toHashSet()
-        return compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("fixture") { node ->
-            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.removePrefix("media_")?.toLongOrNull() in wanted
-        }).fetchSemanticsNodes().firstOrNull()?.config?.get(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.removePrefix("media_")?.toLong()
+        val key = androidx.compose.ui.semantics.SemanticsProperties.TestTag
+        fun id(c: androidx.compose.ui.semantics.SemanticsConfiguration) =
+            if (c.contains(key)) c[key].removePrefix("media_").toLongOrNull() else null
+        return compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("fixture") { node -> id(node.config) in wanted })
+            .fetchSemanticsNodes().firstOrNull()?.let { id(it.config) }
     }
 
     @Test fun startScrollOpenAddDeleteAndMemory() {
