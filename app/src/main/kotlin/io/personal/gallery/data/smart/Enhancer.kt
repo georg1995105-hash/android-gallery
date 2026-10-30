@@ -76,7 +76,7 @@ class Enhancer(context: Context) : Closeable {
                         val fb = (result[0] as OnnxTensor).floatBuffer
                         val plane = 4 * TILE * TILE
                         for (i in 0 until plane) {
-                            val p = plain[i]
+                            val p = if (share < 1f) plain[i] else 0
                             val r = (fb.get(i) * 255f * share + ((p shr 16) and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
                             val g = (fb.get(plane + i) * 255f * share + ((p shr 8) and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
                             val b = (fb.get(2 * plane + i) * 255f * share + (p and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
