@@ -81,6 +81,9 @@ class SearchIndexer(context: Context) {
 
     fun isIndexed(id: Long) = entries.containsKey(id)
 
+    /** Запись индекса (для проверок). */
+    fun debugEntry(id: Long): SearchEntry? = entries[id]
+
     suspend fun search(query: String): List<SmartQuery.Hit> = withContext(kotlinx.coroutines.Dispatchers.Default) {
         ensureLoaded()
         SmartQuery.search(query, entries.values, vocabulary, meta.topK, meta.minProb)

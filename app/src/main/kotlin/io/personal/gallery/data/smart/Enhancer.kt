@@ -53,7 +53,7 @@ class Enhancer(context: Context) : Closeable {
             val buf = FloatBuffer.allocate(3 * TILE * TILE)
             val res = IntArray(4 * TILE * TILE)
             val plain = IntArray(4 * TILE * TILE)
-            val k = MODEL_SHARE
+            val share = MODEL_SHARE
             tiles.forEachIndexed { k, t ->
                 if (cancelled()) throw kotlinx.coroutines.CancellationException()
                 src.getPixels(px, 0, TILE, t.x, t.y, TILE, TILE)
@@ -75,9 +75,9 @@ class Enhancer(context: Context) : Closeable {
                         val plane = 4 * TILE * TILE
                         for (i in 0 until plane) {
                             val p = plain[i]
-                            val r = (fb.get(i) * 255f * k + ((p shr 16) and 255) * (1 - k)).roundToInt().coerceIn(0, 255)
-                            val g = (fb.get(plane + i) * 255f * k + ((p shr 8) and 255) * (1 - k)).roundToInt().coerceIn(0, 255)
-                            val b = (fb.get(2 * plane + i) * 255f * k + (p and 255) * (1 - k)).roundToInt().coerceIn(0, 255)
+                            val r = (fb.get(i) * 255f * share + ((p shr 16) and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
+                            val g = (fb.get(plane + i) * 255f * share + ((p shr 8) and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
+                            val b = (fb.get(2 * plane + i) * 255f * share + (p and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
                             res[i] = (0xff shl 24) or (r shl 16) or (g shl 8) or b
                         }
                     }

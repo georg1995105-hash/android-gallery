@@ -102,6 +102,10 @@ class SearchTest {
         Log.i("SearchTest", "indexed $total photos in ${System.currentTimeMillis() - started} ms, native heap +${(Debug.getNativeHeapAllocatedSize() - heapBefore) / 1024} KB")
         fun found(q: String) = runBlocking { indexer.search(q).map { it.id } }
         val cats = found("кошка")
+        Log.i("SearchTest", "concepts: " + listOf(cat, coffee, astronaut, doc).joinToString { item ->
+            val e = indexer.debugEntry(item.id)
+            "${item.displayName}: " + (e?.concepts?.indices?.joinToString { k -> indexer.vocabulary.labels[e.concepts[k]] + " " + "%.2f".format(e.probs[k]) } ?: "-")
+        })
         Log.i("SearchTest", "кошка -> $cats; кофе -> ${found("кофе")}; договор -> ${found("договор")}; человек -> ${found("человек")}")
         assertTrue("cat not found: $cats", cat.id in cats)
         assertTrue("document found as a cat", doc.id !in cats && coffee.id !in cats)
