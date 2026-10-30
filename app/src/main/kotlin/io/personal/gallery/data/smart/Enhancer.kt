@@ -28,8 +28,11 @@ class Enhancer(context: Context) : Closeable {
         /** Окно модели (tools/smart/export_enhance.py, ENHANCE_TILE). */
         const val TILE = 512
         const val OVERLAP = 16
-        /** Длинная сторона входа: результат не больше 4096 px. */
-        const val MAX_INPUT = 2048
+        /**
+         * Длинная сторона входа: 4 окна по ширине (2·OVERLAP + 4·(TILE − 2·OVERLAP)), фото 4:3 — 3 окна по высоте,
+         * всего 12 окон вместо 20 при 2048 px. Результат 3904×2928 (11,4 Мп).
+         */
+        const val MAX_INPUT = 2 * OVERLAP + 4 * (TILE - 2 * OVERLAP)
         /**
          * Доля модели в результате (остальное — точное увеличение). NomosUni SPAN не добавляет лишней фактуры
          * (tools/enhance), поэтому результат — модель целиком.

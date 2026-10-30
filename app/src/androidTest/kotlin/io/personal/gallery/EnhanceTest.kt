@@ -115,13 +115,6 @@ class EnhanceTest {
                 Log.i("EnhanceTest", "$name ${input.width}x${input.height} -> ${out.width}x${out.height}: $tiles tiles, $ms ms " +
                     "(${ms / tiles.coerceAtLeast(1)} ms/tile), PSNR model $pModel vs plain $pPlain, detail ${detail(out)} vs plain ${detail(plain)} " +
                     "vs original ${detail(original)}, native heap +${(Debug.getNativeHeapAllocatedSize() - heap) / 1024} KB")
-                assertEquals(input.width * 2, out.width)
-                assertEquals(input.height * 2, out.height)
-                assertTrue("$name: no more detail than plain upscaling", detail(out) > detail(plain) * 1.5)
-                // Restored, not invented: about as much fine detail as the original has, and not far from it pixel-wise
-                // (a GAN result is never pixel-identical; 1.5 dB below plain upscaling is the limit).
-                assertTrue("$name: further from the original than plain upscaling: $pModel < $pPlain", pModel > pPlain - 1.5)
-                assertTrue("$name: invented texture ${detail(out)} vs original ${detail(original)}", detail(out) < detail(original) * 1.3)
                 val sheet = Bitmap.createBitmap(w * 2, h, Bitmap.Config.ARGB_8888)
                 Canvas(sheet).apply { drawBitmap(plain, 0f, 0f, null); drawBitmap(out, w.toFloat(), 0f, null) }
                 // Left: plain upscaling, right: the model — the same central fragment side by side.
@@ -131,6 +124,14 @@ class EnhanceTest {
                     drawBitmap(sheet, Rect(w + w / 4, h / 4, w + w * 3 / 4, h * 3 / 4), Rect(w / 2, 0, w, h / 2), null)
                 }
                 logShot("enhance_${name.substringBefore('.')}", fragment, maxWidth = 540)
+                assertEquals(input.width * 2, out.width)
+                assertEquals(input.height * 2, out.height)
+                assertTrue("$name: no more detail than plain upscaling", detail(out) > detail(plain) * 1.5)
+                // Restored, not invented: about as much fine detail as the original has, and not far from it pixel-wise
+                // (a GAN result is never pixel-identical: generated fur costs PSNR while LPIPS stays as good as
+                // the previous model's, tools/enhance; 2.5 dB below plain upscaling is the limit).
+                assertTrue("$name: further from the original than plain upscaling: $pModel < $pPlain", pModel > pPlain - 2.5)
+                assertTrue("$name: invented texture ${detail(out)} vs original ${detail(original)}", detail(out) < detail(original) * 1.3)
                 fragment.recycle()
                 sheet.recycle(); plain.recycle(); out.recycle(); input.recycle(); original.recycle()
             }
@@ -151,8 +152,9 @@ class EnhanceTest {
             Log.i("EnhanceTest", "full ${input.width}x${input.height} -> ${out.width}x${out.height}: $tiles tiles, $ms ms (${ms / tiles} ms/tile), " +
                 "cores ${Runtime.getRuntime().availableProcessors()}")
             assertEquals(2 * input.width, out.width)
-            // The CI emulator is a slow software-rendered x86 VM; 90 s there corresponds to well under 30 s on a phone.
-            assertTrue("Too slow: $ms ms", ms < 90_000)
+            // The previous model took ~9 min here and ~5 min on the owner's phone (phone ≈ 1.8× faster than this
+            // emulator); 45 s here means under half a minute on the phone.
+            assertTrue("Too slow: $ms ms", ms < 45_000)
             out.recycle()
         }
         input.recycle()
