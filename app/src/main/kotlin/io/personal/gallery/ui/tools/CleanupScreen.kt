@@ -1,0 +1,233 @@
+package io.personal.gallery.ui.tools
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.RuFormats
+import io.personal.gallery.core.cleanup.CleanupGroup
+import io.personal.gallery.core.cleanup.GroupKind
+import io.personal.gallery.data.media.MediaStoreSource
+import io.personal.gallery.data.media.ThumbRequest
+import io.personal.gallery.ui.common.EmptyState
+import io.personal.gallery.ui.common.LocalAppContainer
+import io.personal.gallery.ui.common.LocalMediaOps
+import io.personal.gallery.ui.common.TitleBar
+import io.personal.gallery.ui.nav.MediaSource
+import io.personal.gallery.ui.theme.GalleryColors
+
+/**
+ * «Разобрать»: точные копии, серии, похожие фото и видео. Для каждой группы предложен кадр, который стоит
+ * оставить (лучший по резкости, лицам и экспозиции; у копий — самый ранний). Ничего не выбирается и не удаляется
+ * само: пользователь отмечает файлы или нажимает «Оставить лучший», затем — «В корзину» (с подтверждением Android).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) {
+    val container = LocalAppContainer.current
+    val ops = LocalMediaOps.current
+    val library by container.media.library.collectAsStateWithLifecycle()
+    val analyzer = container.analyzer
+    val state by analyzer.state.collectAsStateWithLifecycle()
+    LaunchedEffect(library.items, library.loaded) { if (library.loaded) analyzer.start(library.items) }
+    var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
+    BackHandler(onBack = onBack)
+
+    // Только существующие файлы: удалённые в корзину сразу пропадают из групп.
+    val groups = remember(state.groups, library) {
+        state.groups.mapNotNull { g ->
+            val ids = g.ids.filter { it in library.byId }
+            if (ids.size < 2) null else g.copy(ids = ids, keep = if (g.keep in ids) g.keep else ids.first())
+        }
+    }
+    val selectedSet = selected.toSet()
+    fun size(id: Long) = library.byId[id]?.sizeBytes ?: 0L
+    fun toggle(id: Long) { selected = if (id in selectedSet) selected - id else selected + id }
+    fun keepBest(g: CleanupGroup) {
+        val extra = g.ids.filter { it != g.keep }
+        selected = (selected.filter { it !in g.ids } + extra)
+    }
+
+    Column(Modifier.fillMaxSize().background(GalleryColors.Background)) {
+        TitleBar(title = "Разобрать", onBack = onBack)
+        if (state.running) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("cleanup_progress")) {
+                Text("${state.stage}: ${state.done} из ${state.total}", color = GalleryColors.SecondaryText, fontSize = 12.sp)
+                Spacer(Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = { if (state.total > 0) state.done.toFloat() / state.total else 0f },
+                    color = GalleryColors.Accent,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (state.analyzed && groups.isEmpty()) {
+                EmptyState(Icons.Outlined.AutoAwesomeMosaic, "Всё в порядке", "Копий, серий и похожих снимков не найдено.")
+            } else LazyColumn(Modifier.fillMaxSize().testTag("cleanup_list")) {
+                for (kind in GroupKind.entries) {
+                    val ofKind = groups.filter { it.kind == kind }
+                    if (ofKind.isEmpty()) continue
+                    val reclaim = ofKind.sumOf { g -> g.ids.filter { it != g.keep }.sumOf(::size) }
+                    item(key = "h_${kind.name}") {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(kind.title, color = GalleryColors.PrimaryText, fontSize = 16.sp)
+                                Text("${RuFormats.plural(ofKind.size, "группа", "группы", "групп")} · можно освободить ${RuFormats.size(reclaim)}",
+                                    color = GalleryColors.SecondaryText, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { ofKind.forEach(::keepBest) }, modifier = Modifier.testTag("cleanup_pick_${kind.name}")) {
+                                Text("Выбрать лишние", fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    items(ofKind, key = { g -> "${kind.name}_${g.ids.first()}" }) { g ->
+                        GroupCard(g, library.byId, state.reasons[g.keep].orEmpty(), selectedSet, ::size,
+                            onToggle = ::toggle, onKeepBest = { keepBest(g) },
+                            onOpen = { item -> onOpen(MediaSource.Picked(g.ids), item) })
+                    }
+                }
+                item { Spacer(Modifier.height(80.dp)) }
+            }
+        }
+        if (selected.isNotEmpty()) {
+            val bytes = selected.sumOf(::size)
+            Row(
+                Modifier.fillMaxWidth().background(GalleryColors.SurfaceElevated).navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Выбрано: ${selected.size}", color = GalleryColors.PrimaryText, fontSize = 15.sp, modifier = Modifier.testTag("cleanup_count"))
+                    Text("Освободится ${RuFormats.size(bytes)}", color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                        modifier = Modifier.testTag("cleanup_bytes"))
+                }
+                TextButton(onClick = { selected = emptyList() }) { Text("Сбросить") }
+                Button(
+                    onClick = {
+                        val items = selected.mapNotNull { library.byId[it] }
+                        ops.moveToTrash(items) { ok -> if (ok) selected = emptyList() }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+                    modifier = Modifier.testTag("cleanup_trash"),
+                ) { Text("В корзину") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GroupCard(
+    g: CleanupGroup,
+    byId: Map<Long, MediaItem>,
+    reasons: List<String>,
+    selected: Set<Long>,
+    sizeOf: (Long) -> Long,
+    onToggle: (Long) -> Unit,
+    onKeepBest: () -> Unit,
+    onOpen: (MediaItem) -> Unit,
+) {
+    val reclaim = g.ids.filter { it != g.keep }.sumOf(sizeOf)
+    val keepLabel = if (g.kind == GroupKind.DUPLICATE) "Оригинал" else "Лучший"
+    val thumbDp = 112.dp
+    val thumbPx = with(LocalDensity.current) { thumbDp.toPx() }.toInt()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+        .clip(RoundedCornerShape(12.dp)).background(GalleryColors.Surface).padding(10.dp)
+        .testTag("cleanup_group")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${RuFormats.plural(g.ids.size, "файл", "файла", "файлов")} · освободится ${RuFormats.size(reclaim)}" +
+                if (reasons.isNotEmpty()) " · лучший: ${reasons.joinToString(", ")}" else "",
+                color = GalleryColors.SecondaryText, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f))
+            TextButton(onClick = onKeepBest, modifier = Modifier.testTag("cleanup_keep_best")) {
+                Text(if (g.kind == GroupKind.DUPLICATE) "Оставить оригинал" else "Оставить лучший", fontSize = 12.sp)
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(g.ids, key = { it }) { id ->
+                val item = byId[id] ?: return@items
+                val isSelected = id in selected
+                Column(Modifier.width(thumbDp)) {
+                    Box(
+                        Modifier.size(thumbDp).clip(RoundedCornerShape(8.dp))
+                            .then(if (isSelected) Modifier.border(3.dp, GalleryColors.Danger, RoundedCornerShape(8.dp)) else Modifier)
+                            .combinedClickable(onClick = { onToggle(id) }, onLongClick = { onOpen(item) })
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "${if (item.isVideo) "Видео" else "Фото"}, ${RuFormats.size(item.sizeBytes)}" +
+                                    if (id == g.keep) ", $keepLabel" else ""
+                                this.selected = isSelected
+                            }
+                            .testTag("cleanup_item_$id"),
+                    ) {
+                        AsyncImage(
+                            model = remember(item.id, item.dateModifiedSec, thumbPx) {
+                                ThumbRequest(MediaStoreSource.uriOf(item), item.dateModifiedSec, thumbPx)
+                            },
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().background(GalleryColors.SurfaceElevated),
+                        )
+                        if (id == g.keep) Text(keepLabel, color = Color.White, fontSize = 11.sp,
+                            modifier = Modifier.align(Alignment.TopStart).background(GalleryColors.Accent, RoundedCornerShape(bottomEnd = 6.dp))
+                                .padding(horizontal = 5.dp, vertical = 2.dp))
+                        if (isSelected) Icon(Icons.Filled.CheckCircle, null, tint = GalleryColors.Danger,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(Color.White, CircleShape))
+                    }
+                    Text(RuFormats.size(item.sizeBytes), color = GalleryColors.MutedText, fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}

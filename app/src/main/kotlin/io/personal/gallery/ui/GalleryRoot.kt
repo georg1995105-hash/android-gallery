@@ -1,5 +1,7 @@
 package io.personal.gallery.ui
 
+import io.personal.gallery.ui.tools.CleanupScreen
+import io.personal.gallery.ui.tools.LargeFilesScreen
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -120,6 +122,7 @@ fun GalleryRoot(
                                 reveal = reveal,
                                 onRequestAccess = onRequestAccess,
                                 onOpen = ::openViewer,
+                                onTool = { overlays.add(it) },
                             )
                         }
                     }
@@ -181,6 +184,8 @@ fun GalleryRoot(
                     }
                     Overlay.Settings -> SettingsScreen(onBack = ::closeTop, onOpenDiagnostics = { overlays.add(Overlay.Diagnostics) })
                     Overlay.Diagnostics -> DiagnosticsScreen(onBack = ::closeTop)
+                    Overlay.LargeFiles -> LargeFilesScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)
+                    Overlay.Cleanup -> CleanupScreen(onBack = ::closeTop, onOpen = ::openViewer)
                 }
             }
 
@@ -203,6 +208,7 @@ private fun TabContent(
     reveal: RevealState,
     onRequestAccess: () -> Unit,
     onOpen: (MediaSource, MediaItem) -> Unit,
+    onTool: (Overlay) -> Unit,
 ) {
     when (tab) {
         Tab.PHOTOS -> MediaCollectionScreen(
@@ -211,7 +217,7 @@ private fun TabContent(
             titleIcon = Icons.Outlined.PhotoLibrary,
             onBack = null,
             menu = menu,
-            onOpen = { onOpen(MediaSource.All, it) },
+            onOpen = onOpen,
             reveal = reveal,
             header = { if (access == MediaAccess.PARTIAL) PartialAccessBanner(onRequestAccess) },
             empty = {
@@ -223,14 +229,14 @@ private fun TabContent(
                 )
             },
         )
-        Tab.FOLDERS -> FoldersTab(menu = menu, reveal = reveal, onOpen = onOpen)
+        Tab.FOLDERS -> FoldersTab(menu = menu, reveal = reveal, onOpen = onOpen, onTool = onTool)
         Tab.FAVORITES -> MediaCollectionScreen(
             source = MediaSource.Favorites,
             title = "Избранное",
             titleIcon = Icons.Outlined.StarOutline,
             onBack = null,
             menu = menu,
-            onOpen = { onOpen(MediaSource.Favorites, it) },
+            onOpen = onOpen,
             reveal = reveal,
             empty = {
                 EmptyState(
@@ -264,7 +270,7 @@ private fun TrashTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (Media
         titleIcon = Icons.Outlined.DeleteOutline,
         onBack = null,
         menu = trashMenu,
-        onOpen = { onOpen(MediaSource.Trash, it) },
+        onOpen = onOpen,
         reveal = reveal,
         header = {
             if (trash.isNotEmpty()) {

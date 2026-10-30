@@ -1,5 +1,14 @@
 package io.personal.gallery.ui.folders
 
+import io.personal.gallery.ui.nav.Overlay
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,11 +69,11 @@ private data class FolderCard(val source: MediaSource, val title: String, val co
 
 /** Раздел «Папки»: обзор папок и открытая папка (та же сетка, просмотр и выделение). */
 @Composable
-fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit) {
+fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit, onTool: (Overlay) -> Unit = {}) {
     var open by rememberSaveable { mutableStateOf<MediaSource?>(null) }
     val current = open
     if (current == null) {
-        FoldersOverview(menu = menu, onOpenFolder = { open = it })
+        FoldersOverview(menu = menu, onOpenFolder = { open = it }, onTool = onTool)
     } else {
         BackHandler { open = null }
         MediaCollectionScreen(
@@ -73,7 +82,7 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
             titleIcon = null,
             onBack = { open = null },
             menu = menu,
-            onOpen = { onOpen(current, it) },
+            onOpen = onOpen,
             reveal = reveal,
             empty = {
                 EmptyState(
@@ -94,7 +103,7 @@ private fun titleOf(source: MediaSource): String = when (source) {
 }
 
 @Composable
-private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) -> Unit) {
+private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) -> Unit, onTool: (Overlay) -> Unit) {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val cards = remember(library.folders, library.photosInfo, library.videosInfo) {
@@ -128,6 +137,15 @@ private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) 
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize().testTag("folders_grid"),
                 ) {
+                    // Инструменты места на устройстве — одна строка над папками, без новых вкладок и кнопок на панелях.
+                    item(key = "tools", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ToolCard(Icons.Outlined.AutoAwesomeMosaic, "Разобрать", "Дубликаты и похожие", "tool_cleanup",
+                                Modifier.weight(1f)) { onTool(Overlay.Cleanup) }
+                            ToolCard(Icons.Outlined.Inventory2, "Крупные файлы", "От самых больших", "tool_large",
+                                Modifier.weight(1f)) { onTool(Overlay.LargeFiles) }
+                        }
+                    }
                     items(cards, key = { it.source.toString() }) { card ->
                         FolderCardView(card, thumbPx) { onOpenFolder(card.source) }
                     }
@@ -164,5 +182,27 @@ private fun FolderCardView(card: FolderCard, thumbPx: Int, onClick: () -> Unit) 
         Spacer(Modifier.height(6.dp))
         Text(card.title, color = GalleryColors.PrimaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(countText, color = GalleryColors.MutedText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ToolCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, text: String, tag: String,
+    modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(GalleryColors.Surface)
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "$title, $text" }
+            .testTag(tag)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = GalleryColors.Accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(title, color = GalleryColors.PrimaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, color = GalleryColors.MutedText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

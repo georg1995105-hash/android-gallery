@@ -15,6 +15,8 @@ class AppContainer(app: Application) {
     val settings = SettingsStore(app)
     val favorites = FavoritesStore(app)
     val media = MediaRepository(app, favorites)
+    /** «Разобрать»: создаётся при первом открытии, не влияет на запуск галереи. */
+    val analyzer by lazy { io.personal.gallery.data.cleanup.MediaAnalyzer(app) }
 }
 
 class GalleryApp : Application(), SingletonImageLoader.Factory {

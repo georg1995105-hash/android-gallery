@@ -124,7 +124,7 @@ fun OverflowMenu(items: List<MenuAction>, tint: Color = GalleryColors.PrimaryTex
 
 /** Строка режима выбора: × · «Выбрано: N» · действия. */
 @Composable
-fun SelectionBar(count: Int, onClose: () -> Unit, actions: @Composable RowScope.() -> Unit) {
+fun SelectionBar(count: Int, onClose: () -> Unit, subtitle: String? = null, actions: @Composable RowScope.() -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -137,12 +137,16 @@ fun SelectionBar(count: Int, onClose: () -> Unit, actions: @Composable RowScope.
         IconButton(onClick = onClose, modifier = Modifier.testTag("selection_close")) {
             Icon(Icons.Filled.Close, contentDescription = "Отменить выбор", tint = GalleryColors.PrimaryText)
         }
-        Text(
-            text = "Выбрано: $count",
-            color = GalleryColors.PrimaryText,
-            fontSize = 19.sp,
-            modifier = Modifier.weight(1f).padding(start = 8.dp).testTag("selection_count"),
-        )
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(
+                text = "Выбрано: $count",
+                color = GalleryColors.PrimaryText,
+                fontSize = 19.sp,
+                modifier = Modifier.testTag("selection_count"),
+            )
+            if (subtitle != null) Text(subtitle, color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                modifier = Modifier.testTag("selection_size"))
+        }
         actions()
     }
 }

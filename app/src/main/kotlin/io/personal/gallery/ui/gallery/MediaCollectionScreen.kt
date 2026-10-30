@@ -1,5 +1,9 @@
 package io.personal.gallery.ui.gallery
 
+import io.personal.gallery.ui.nav.showsSizes
+import io.personal.gallery.core.SizeOrder
+import io.personal.gallery.core.MediaSorting
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -66,10 +70,12 @@ fun MediaCollectionScreen(
     titleIcon: ImageVector?,
     onBack: (() -> Unit)?,
     menu: List<MenuAction>,
-    onOpen: (MediaItem) -> Unit,
+    onOpen: (MediaSource, MediaItem) -> Unit,
     reveal: RevealState,
     empty: @Composable () -> Unit,
     header: @Composable () -> Unit = {},
+    /** Меню «Сначала большие / маленькие / По дате». */
+    sortable: Boolean = source != MediaSource.Trash && source !is MediaSource.Large,
 ) {
     val container = LocalAppContainer.current
     val ops = LocalMediaOps.current
@@ -77,9 +83,17 @@ fun MediaCollectionScreen(
     val favorites by container.favorites.ids.collectAsStateWithLifecycle()
     val columnsMap by container.settings.columns.collectAsStateWithLifecycle()
 
+    var order by rememberSaveable(source) { mutableStateOf(SizeOrder.DATE) }
+    // Порядок по размеру — тот же набор в другом порядке; просмотр листает так же, как сетка.
+    val shown = if (order == SizeOrder.DATE || !sortable) source else MediaSource.Sorted(source, order)
     val favoritesKey = if (source == MediaSource.Favorites) favorites else null
-    val items = remember(source, library, favoritesKey) { itemsFor(source, library, favorites) }
-    val model = remember(source, library, items) { gridModelFor(source, library, items) }
+    val items = remember(shown, library, favoritesKey) { itemsFor(shown, library, favorites) }
+    val model = remember(shown, library, items) { gridModelFor(shown, library, items) }
+    val sortMenu = if (!sortable) menu else listOfNotNull(
+        MenuAction("Сначала большие", "sort_largest") { order = SizeOrder.LARGEST }.takeIf { order != SizeOrder.LARGEST },
+        MenuAction("Сначала маленькие", "sort_smallest") { order = SizeOrder.SMALLEST }.takeIf { order != SizeOrder.SMALLEST },
+        MenuAction("По дате", "sort_date") { order = SizeOrder.DATE }.takeIf { order != SizeOrder.DATE },
+    ) + menu
 
     val profile = currentGridProfile()
     val columns = columnsMap[profile] ?: profile.default
@@ -94,7 +108,11 @@ fun MediaCollectionScreen(
 
     Column(Modifier.fillMaxSize()) {
         if (selection.active) {
-            SelectionBar(count = selection.count, onClose = selection::clear) {
+            val selectedBytes = if (shown.showsSizes()) {
+                remember(selection.selected, items) { MediaSorting.totalBytes(items.filter { it.id in selection.selected }) }
+            } else null
+            SelectionBar(count = selection.count, onClose = selection::clear,
+                subtitle = selectedBytes?.let { RuFormats.size(it) }) {
                 if (isTrash) {
                     BarAction(Icons.Outlined.RestoreFromTrash, "Восстановить", "action_restore", selection.count > 0) {
                         ops.restore(selectedItems()) { ok -> if (ok) selection.clear() }
@@ -124,7 +142,7 @@ fun MediaCollectionScreen(
                 )
             }
         } else {
-            TitleBar(title = title, icon = titleIcon, onBack = onBack, menu = menu)
+            TitleBar(title = title, icon = titleIcon, onBack = onBack, menu = sortMenu)
         }
         header()
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -139,9 +157,10 @@ fun MediaCollectionScreen(
                     columns = columns,
                     state = gridState,
                     selection = selection,
-                    onOpen = onOpen,
+                    onOpen = { onOpen(shown, it) },
                     onPinch = { zoomIn -> container.settings.setColumns(profile, profile.step(columns, zoomIn)) },
                     trashMode = isTrash,
+                    sizeLabels = shown.showsSizes(),
                     revealId = reveal.id,
                     onRevealHandled = { reveal.id = null },
                 )

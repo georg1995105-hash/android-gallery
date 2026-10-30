@@ -84,6 +84,7 @@ fun MediaGrid(
     onPinch: (zoomIn: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     trashMode: Boolean = false,
+    sizeLabels: Boolean = false,
     revealId: Long? = null,
     onRevealHandled: () -> Unit = {},
 ) {
@@ -164,6 +165,7 @@ fun MediaGrid(
                             selected = isSelected,
                             selectionActive = selection.active,
                             trashDaysLeft = if (trashMode) TrashInfo.daysLeft(item.expiresSec, nowMs) else null,
+                            sizeLabel = sizeLabels,
                             zone = zone,
                             onA11yClick = { callbacks.onTap(item.id) },
                             onA11yLongClick = { selection.selectSingle(item.id) },
@@ -193,6 +195,7 @@ private fun MediaCell(
     selected: Boolean,
     selectionActive: Boolean,
     trashDaysLeft: Int?,
+    sizeLabel: Boolean = false,
     zone: ZoneId,
     onA11yClick: () -> Unit,
     onA11yLongClick: () -> Unit,
@@ -203,7 +206,7 @@ private fun MediaCell(
     }
     var failed by remember(item.id) { mutableStateOf(false) }
     val kind = if (item.isVideo) "Видео" else "Фото"
-    val description = "$kind, ${RuFormats.shortDate(item.sortTimeMs, zone)}"
+    val description = "$kind, ${RuFormats.shortDate(item.sortTimeMs, zone)}" + if (sizeLabel) ", ${RuFormats.size(item.sizeBytes)}" else ""
 
     Box(
         Modifier
@@ -236,9 +239,14 @@ private fun MediaCell(
             )
         }
         if (item.isVideo) VideoBadge(item.durationMs, Modifier.align(Alignment.BottomStart))
-        if (trashDaysLeft != null) {
+        val corner = when {
+            trashDaysLeft != null -> RuFormats.plural(trashDaysLeft, "день", "дня", "дней")
+            sizeLabel -> RuFormats.size(item.sizeBytes)
+            else -> null
+        }
+        if (corner != null) {
             Text(
-                text = RuFormats.plural(trashDaysLeft, "день", "дня", "дней"),
+                text = corner,
                 color = Color.White,
                 fontSize = 11.sp,
                 modifier = Modifier

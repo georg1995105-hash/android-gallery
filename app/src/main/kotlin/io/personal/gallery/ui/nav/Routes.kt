@@ -3,6 +3,8 @@ package io.personal.gallery.ui.nav
 import android.os.Parcelable
 import io.personal.gallery.core.GridModel
 import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.MediaSorting
+import io.personal.gallery.core.SizeOrder
 import io.personal.gallery.data.media.Library
 import kotlinx.parcelize.Parcelize
 import java.time.LocalDate
@@ -24,7 +26,15 @@ sealed interface MediaSource : Parcelable {
     @Parcelize data class Bucket(val bucketId: Long, val name: String) : MediaSource
     @Parcelize data object Favorites : MediaSource
     @Parcelize data object Trash : MediaSource
+    /** Крупные файлы: все, только фото или только видео — от самых больших. */
+    @Parcelize data class Large(val kind: LargeKind) : MediaSource
+    /** Тот же набор, упорядоченный по размеру (просмотр листает в том же порядке, что сетка). */
+    @Parcelize data class Sorted(val base: MediaSource, val order: SizeOrder) : MediaSource
+    /** Произвольный набор (группа «Разобрать», результаты поиска) в заданном порядке. */
+    @Parcelize data class Picked(val ids: List<Long>) : MediaSource
 }
+
+enum class LargeKind(val title: String) { ALL("Все"), PHOTOS("Фото"), VIDEOS("Видео") }
 
 /** Полноэкранные слои поверх вкладок. */
 sealed interface Overlay : Parcelable {
@@ -33,6 +43,8 @@ sealed interface Overlay : Parcelable {
     @Parcelize data class PhotoEditor(val itemId: Long) : Overlay
     @Parcelize data class VideoEditor(val itemId: Long) : Overlay
     @Parcelize data object Settings : Overlay
+    @Parcelize data object LargeFiles : Overlay
+    @Parcelize data object Cleanup : Overlay
     @Parcelize data object Diagnostics : Overlay
 }
 
@@ -43,12 +55,26 @@ fun itemsFor(source: MediaSource, library: Library, favorites: Set<Long>): List<
     is MediaSource.Bucket -> library.items.filter { it.bucketId == source.bucketId }
     MediaSource.Favorites -> if (favorites.isEmpty()) emptyList() else library.items.filter { it.id in favorites }
     MediaSource.Trash -> library.trash
+    is MediaSource.Large -> MediaSorting.apply(when (source.kind) {
+        LargeKind.ALL -> library.items
+        LargeKind.PHOTOS -> library.items.filter { !it.isVideo }
+        LargeKind.VIDEOS -> library.items.filter { it.isVideo }
+    }, SizeOrder.LARGEST)
+    is MediaSource.Sorted -> MediaSorting.apply(itemsFor(source.base, library, favorites), source.order)
+    is MediaSource.Picked -> source.ids.mapNotNull { library.byId[it] }
 }
+
+/** Сетка без заголовков месяцев: корзина и любые наборы по размеру. */
+fun MediaSource.dateHeaders(): Boolean = this != MediaSource.Trash && this !is MediaSource.Large && this !is MediaSource.Sorted &&
+    this !is MediaSource.Picked
+
+/** Под миниатюрами показывается размер файла. */
+fun MediaSource.showsSizes(): Boolean = this is MediaSource.Large || this is MediaSource.Sorted
 
 fun gridModelFor(source: MediaSource, library: Library, items: List<MediaItem>): GridModel {
     if (source == MediaSource.All) return library.photosModel
     val zone = ZoneId.systemDefault()
-    return GridModel.build(items, zone, LocalDate.now(zone).year, withHeaders = source != MediaSource.Trash)
+    return GridModel.build(items, zone, LocalDate.now(zone).year, withHeaders = source.dateHeaders())
 }
 
 fun GridModel.itemById(id: Long): MediaItem? {
