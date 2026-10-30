@@ -12,12 +12,12 @@ import kotlin.math.sqrt
  * Запас дыры вокруг удаляемого объекта (сетка модели size×size, перед LaMa). Объект на фото — не только контур:
  * мягкий край, кайма, свечение, тень. Если дыра обнимает контур, LaMa продолжает этот ореол внутрь и рисует
  * «призрак» объекта (бурое пятно на месте светящегося щита на фото владельца). Поэтому дыра растёт:
+ * 0) ширина каймы по профилю ([edgeWidth]) прибавляется к обычному запасу (ObjectRemover): сглаженный светлый край
+ *    белых значков и цифр поверх видео (фото владельца 30.10.2026: на месте «93» оставались контуры цифр — их край
+ *    шире запаса дыры, а отличие от фона меньше [HALO_TOLERANCE]);
  * 1) по кайме — до [HALO] стороны объекта в пиксели, заметно отличные от фона вокруг (связно с объектом);
  * 2) по ровной поверхности — до [FLAT_REACH] стороны: там широкий запас ничего не портит, а на текстуре и у соседних
  *    деталей (буквы, край предмета) рост останавливается.
- * 0) по профилю каймы — равномерно на ширину светлой или тёмной полосы, которая обходит весь контур ([growEdge]):
- *    сглаженный край и тень белых значков и цифр поверх видео (фото владельца 30.10.2026: на месте «93» и «112»
- *    оставались контуры цифр — их край шире запаса дыры, а отличие от фона меньше [HALO_TOLERANCE]);
  * Как masks.py (halo, smooth) в tools/eraser; проверка — tools/eraser/rord_bench.py на настоящих парах фото.
  */
 object InpaintMargin {
@@ -63,11 +63,10 @@ object InpaintMargin {
         halo: Float = HALO,
         flatReach: Float = FLAT_REACH,
         flat: Float = FLAT,
-        edge: Boolean = true,
     ): BooleanArray {
         val side = extent(hole, size)
         if (side == 0) return hole
-        var out = if (edge) growEdge(pixels, hole, size, blocked) else hole
+        var out = hole
         if (halo > 0f) out = growHalo(pixels, out, size, side * halo, blocked)
         if (flatReach > 0f) {
             // Край самого объекта не должен считаться текстурой: дыра (с полосой 2 px) заполняется цветом фона рядом.
@@ -104,29 +103,28 @@ object InpaintMargin {
     }
 
     /**
-     * Рост по профилю каймы того же знака, что объект: средняя яркость колец на расстоянии 1, 2, … клеток от дыры. По всему контуру текстура
+     * Ширина каймы (клетки) того же знака, что объект, по профилю: средняя яркость колец на расстоянии 1, 2, … клеток от дыры. По всему контуру текстура
      * фона усредняется, а сглаженный край, свечение или тень объекта остаются систематическим сдвигом, который
-     * убывает от контура. Дыра растёт равномерно на ширину полосы, где сдвиг больше 15 % исходного (и 4 из 255), если
-     * он убывает и гаснет не дальше [EDGE_MAX] клеток. Без каймы — без изменений; детали сцены рядом (край чашки, шлем) не убывают
-     * от контура и рост останавливают.
+     * убывает от контура. Ширина — полоса, где сдвиг больше 15 % исходного (и 4 из 255), если он убывает и гаснет
+     * не дальше [EDGE_MAX] клеток; иначе 0 (нет каймы; дыра внутри цветной плашки; деталь сцены рядом).
      */
-    fun growEdge(pixels: IntArray, hole: BooleanArray, size: Int, blocked: BooleanArray? = null): BooleanArray {
+    fun edgeWidth(pixels: IntArray, hole: BooleanArray, size: Int): Int {
         val dist = distance(hole, size)
         val sum = DoubleArray(EDGE_RINGS + 1)
         val count = IntArray(EDGE_RINGS + 1)
         for (i in pixels.indices) {
             val d = dist[i]
-            if (d <= 0f || d > EDGE_RINGS || blocked?.get(i) == true) continue
+            if (d <= 0f || d > EDGE_RINGS) continue
             val k = ceil(d).toInt().coerceIn(1, EDGE_RINGS)
             val p = pixels[i]
             sum[k] += 0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255)
             count[k]++
         }
-        if ((1..EDGE_RINGS).any { count[it] == 0 }) return hole
+        if ((1..EDGE_RINGS).any { count[it] == 0 }) return 0
         val profile = FloatArray(EDGE_RINGS + 1) { if (it == 0) 0f else (sum[it] / count[it]).toFloat() }
         val far = profile.slice(EDGE_RINGS / 2 + 1..EDGE_RINGS).sorted().let { it[it.size / 2] }
         val first = profile[1] - far
-        if (abs(first) < EDGE_CONTRAST) return hole
+        if (abs(first) < EDGE_CONTRAST) return 0
         // Только кайма цвета самого объекта (светлый край белого значка): по тени рост заливкой ухудшал результат
         // (больше площадь модели — больше ошибка; tools/eraser, синтетические значки с тенью на фото).
         var inside = 0.0
@@ -136,7 +134,7 @@ object InpaintMargin {
             inside += 0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255)
             inCount++
         }
-        if (inCount == 0 || (inside / inCount - far) * first <= 0) return hole
+        if (inCount == 0 || (inside / inCount - far) * first <= 0) return 0
         val tolerance = max(4f, abs(first) * 0.15f)
         // Кайма — узкая: сдвиг убывает и гаснет до фона не дальше EDGE_MAX клеток. Если он тянется дальше или растёт
         // (дыра внутри цветной плашки, рядом деталь сцены) — это не кайма, дыра не растёт.
@@ -149,9 +147,7 @@ object InpaintMargin {
             if (e > previous + 1f) break
             width++
         }
-        if (!settled || width == 0) return hole
-        val reach = width + 0.5f
-        return growWhere(hole, size, reach, dist) { blocked?.get(it) != true }
+        return if (settled) width else 0
     }
 
     /** Рост по кайме: пиксели, отличные от медианы кольца за пределом роста больше [HALO_TOLERANCE]. */
