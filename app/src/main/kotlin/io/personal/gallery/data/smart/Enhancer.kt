@@ -19,22 +19,22 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * «Улучшить»: повышение разрешения вдвое с восстановлением деталей (RealPLKSR 2×, выбор — tools/enhance) окнами
- * 256×256 с перекрытием. Текст модель не трогает: строки, найденные детектором OCR, берутся из точного увеличения
+ * «Улучшить»: повышение разрешения вдвое с восстановлением деталей (NomosUni SPAN 2×, выбор — tools/enhance) окнами
+ * 512×512 с перекрытием. Текст модель не трогает: строки, найденные детектором OCR, берутся из точного увеличения
  * с лёгкой резкостью — GAN-модели на мелком тексте придумывают несуществующие буквы.
  */
 class Enhancer(context: Context) : Closeable {
     companion object {
-        const val TILE = 256
+        /** Окно модели (tools/smart/export_enhance.py, ENHANCE_TILE). */
+        const val TILE = 512
         const val OVERLAP = 16
         /** Длинная сторона входа: результат не больше 4096 px. */
         const val MAX_INPUT = 2048
         /**
-         * Доля модели в результате (остальное — точное увеличение). На 4 фото (tools/smart, 30.10.2026) при 0,65–0,8
-         * результат ближе всего к оригиналу, а количество деталей — как у оригинала; чистая модель местами
-         * добавляет лишнюю фактуру шерсти.
+         * Доля модели в результате (остальное — точное увеличение). NomosUni SPAN не добавляет лишней фактуры
+         * (tools/enhance), поэтому результат — модель целиком.
          */
-        const val MODEL_SHARE = 0.75f
+        const val MODEL_SHARE = 1f
     }
 
     private val session = SmartAssets.session(context, SmartAssets.ENHANCE, threads = 4)
@@ -44,7 +44,7 @@ class Enhancer(context: Context) : Closeable {
     fun enhance(input: Bitmap, text: List<RectF>, progress: (Int, Int) -> Unit, cancelled: () -> Boolean): Bitmap {
         val w = input.width
         val h = input.height
-        // Модель принимает только окно 256×256: маленькие снимки дополняются продолжением краёв.
+        // Модель принимает только окно TILE×TILE: маленькие снимки дополняются продолжением краёв.
         val src = if (w >= TILE && h >= TILE) input else padded(input)
         val out = Bitmap.createBitmap(2 * w, 2 * h, Bitmap.Config.ARGB_8888)
         try {
@@ -52,17 +52,19 @@ class Enhancer(context: Context) : Closeable {
             val px = IntArray(TILE * TILE)
             val buf = FloatBuffer.allocate(3 * TILE * TILE)
             val res = IntArray(4 * TILE * TILE)
-            val plain = IntArray(4 * TILE * TILE)
+            val plain = IntArray(if (MODEL_SHARE < 1f) 4 * TILE * TILE else 0)
             val share = MODEL_SHARE
             tiles.forEachIndexed { k, t ->
                 if (cancelled()) throw kotlinx.coroutines.CancellationException()
                 src.getPixels(px, 0, TILE, t.x, t.y, TILE, TILE)
-                // Точное увеличение окна — для смешивания с моделью.
-                val tileBitmap = Bitmap.createBitmap(px, TILE, TILE, Bitmap.Config.ARGB_8888)
-                val plainTile = Bitmap.createScaledBitmap(tileBitmap, 2 * TILE, 2 * TILE, true)
-                plainTile.getPixels(plain, 0, 2 * TILE, 0, 0, 2 * TILE, 2 * TILE)
-                plainTile.recycle()
-                tileBitmap.recycle()
+                // Точное увеличение окна — для смешивания с моделью (только если доля модели меньше 1).
+                if (share < 1f) {
+                    val tileBitmap = Bitmap.createBitmap(px, TILE, TILE, Bitmap.Config.ARGB_8888)
+                    val plainTile = Bitmap.createScaledBitmap(tileBitmap, 2 * TILE, 2 * TILE, true)
+                    plainTile.getPixels(plain, 0, 2 * TILE, 0, 0, 2 * TILE, 2 * TILE)
+                    plainTile.recycle()
+                    tileBitmap.recycle()
+                }
                 buf.clear()
                 for (c in 0..2) {
                     val shift = 16 - 8 * c

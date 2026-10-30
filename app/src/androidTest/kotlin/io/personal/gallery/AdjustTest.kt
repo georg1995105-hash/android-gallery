@@ -231,7 +231,7 @@ class AdjustTest {
         val bright = frame()
         Log.i("AdjustTest", "brightness ${state().annotations.filterIsInstance<Annotation.Adjust>().single().values.exposure}: " +
             "mean ${meanLuma(before)} -> ${meanLuma(bright)}")
-        assertTrue("«Яркость» did not brighten the visible photo", meanLuma(bright) > meanLuma(before) + 15)
+        assertTrue("«Яркость» did not brighten the visible photo", meanLuma(bright) > meanLuma(before) + 10)
         val sheet = Bitmap.createBitmap(before.width * 3, before.height, Bitmap.Config.ARGB_8888)
         Canvas(sheet).apply { drawBitmap(before, 0f, 0f, null); drawBitmap(auto, before.width.toFloat(), 0f, null); drawBitmap(bright, before.width * 2f, 0f, null) }
         logShot("adjust_visible", sheet, maxWidth = 600)

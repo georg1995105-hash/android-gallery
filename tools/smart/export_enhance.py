@@ -1,8 +1,10 @@
 """
-Экспорт модели «Улучшить» (2×) в ONNX для телефона: 2xPublic_realplksr_dysample_layernorm_real (Phhofm, RealPLKSR,
-7,4 млн параметров) — выбрана по tools/enhance (естественные шерсть и кожа без «пластика», родной 2×).
+Экспорт модели «Улучшить» (2×) в ONNX для телефона: 2xNomosUni_span_multijpg_ldl (Phhofm, SPAN, 2,2 млн параметров,
+обучена на фото с JPEG-сжатием) — выбрана по tools/enhance: естественные лица и шерсть, текст без выдуманных букв,
+в 16 раз быстрее прежней RealPLKSR (0,5 с против 8,1 с на окно 256×256 на процессоре CI).
 
-Вход фиксированный: [1,3,256,256] RGB 0..1 → [1,3,512,512]. Приложение режет фото на перекрывающиеся окна.
+Вход фиксированный: [1,3,T,T] RGB 0..1 → [1,3,2T,2T], T = ENHANCE_TILE (по умолчанию 512). Приложение режет фото
+на перекрывающиеся окна; крупное окно — меньше перекрытий и быстрее.
 Проверки: совпадение ONNX (веса float16, расчёт float32) с PyTorch по PSNR, время окна в ONNX Runtime.
 
 Запуск: python export_enhance.py <модель.pth|.safetensors> <выход>
@@ -17,7 +19,7 @@ import onnxruntime as ort
 import torch
 from PIL import Image
 
-TILE = 256
+TILE = int(os.environ.get("ENHANCE_TILE", "512"))
 
 
 def main():
