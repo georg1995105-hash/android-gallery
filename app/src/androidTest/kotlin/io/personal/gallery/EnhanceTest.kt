@@ -136,23 +136,6 @@ class EnhanceTest {
         }
     }
 
-    @Test fun xnnpackIsNotSlowerAndGivesTheSameResult() {
-        assumeTrue(SmartAssets.enhanceAvailable(testContext))
-        val input = half(asset("astronaut.jpg"))
-        fun run(xnnpack: Boolean): Pair<Bitmap, Long> = Enhancer(testContext, xnnpack).use { e ->
-            e.enhance(input, emptyList(), { _, _ -> }, { false }) // warm-up
-                .recycle()
-            val t = System.currentTimeMillis()
-            e.enhance(input, emptyList(), { _, _ -> }, { false }) to System.currentTimeMillis() - t
-        }
-        val (cpu, cpuMs) = run(false)
-        val (xnn, xnnMs) = run(true)
-        val same = psnr(cpu, xnn)
-        Log.i("EnhanceTest", "astronaut 256x256: CPU $cpuMs ms, XNNPACK $xnnMs ms, PSNR between them $same")
-        assertTrue("XNNPACK changes the result: $same dB", same > 40)
-        cpu.recycle(); xnn.recycle(); input.recycle()
-    }
-
     @Test fun textStaysExactlyAsLegibleAsTheInput() {
         assumeTrue(SmartAssets.enhanceAvailable(testContext) && SmartAssets.searchAvailable(testContext))
         val doc = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888)

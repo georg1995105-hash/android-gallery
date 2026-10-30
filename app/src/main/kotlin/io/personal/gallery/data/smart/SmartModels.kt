@@ -51,23 +51,12 @@ object SmartAssets {
 
     fun text(context: Context, asset: String) = context.assets.open(asset).use { it.readBytes().toString(Charsets.UTF_8) }
 
-    fun session(context: Context, asset: String, threads: Int = 4, xnnpack: Boolean = false): OrtSession {
+    fun session(context: Context, asset: String, threads: Int = 4): OrtSession {
         val buffer = context.assets.openFd(asset).use { fd ->
             FileInputStream(fd.fileDescriptor).use { it.channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength) }
         }
+        // XNNPACK проверялся (30.10.2026): процесс падал в нативном коде на модели «Улучшить» — только CPU.
         val n = threads.coerceIn(1, Runtime.getRuntime().availableProcessors())
-        if (xnnpack) {
-            // XNNPACK считает свёртки быстрее на ARM; его потоки — свои, у ONNX Runtime остаётся один.
-            runCatching {
-                return OrtSession.SessionOptions().use { options ->
-                    options.addXnnpack(mapOf("intra_op_num_threads" to n.toString()))
-                    options.setIntraOpNumThreads(1)
-                    options.setCPUArenaAllocator(false)
-                    options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                    OrtEnvironment.getEnvironment().createSession(buffer, options)
-                }
-            }
-        }
         return OrtSession.SessionOptions().use { options ->
             options.setIntraOpNumThreads(n)
             options.setCPUArenaAllocator(false)

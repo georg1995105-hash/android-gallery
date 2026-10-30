@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
  * 256×256 с перекрытием. Текст модель не трогает: строки, найденные детектором OCR, берутся из точного увеличения
  * с лёгкой резкостью — GAN-модели на мелком тексте придумывают несуществующие буквы.
  */
-class Enhancer(context: Context, xnnpack: Boolean = true) : Closeable {
+class Enhancer(context: Context) : Closeable {
     companion object {
         const val TILE = 256
         const val OVERLAP = 16
@@ -37,7 +37,7 @@ class Enhancer(context: Context, xnnpack: Boolean = true) : Closeable {
         const val MODEL_SHARE = 0.75f
     }
 
-    private val session = SmartAssets.session(context, SmartAssets.ENHANCE, threads = 4, xnnpack = xnnpack)
+    private val session = SmartAssets.session(context, SmartAssets.ENHANCE, threads = 4)
     private val env = OrtEnvironment.getEnvironment()
 
     /** [input] ARGB_8888 не больше [MAX_INPUT]; [text] — строки текста в координатах [input]. */
