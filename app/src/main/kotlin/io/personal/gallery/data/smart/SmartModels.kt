@@ -108,7 +108,8 @@ object SmartAssets {
 
 /** Кодировщик снимков CLIP: короткая сторона к размеру входа, центральный квадрат, нормализация → вектор длины 1. */
 class ClipEncoder(context: Context, private val meta: SmartAssets.ClipMeta) : Closeable {
-    private val session = SmartAssets.session(context, SmartAssets.CLIP, threads = 2)
+    // Фоновая индексация — один поток: телефон остаётся отзывчивым.
+    private val session = SmartAssets.session(context, SmartAssets.CLIP, threads = 1)
     private val env = OrtEnvironment.getEnvironment()
 
     fun embed(bitmap: Bitmap): FloatArray {
@@ -140,8 +141,8 @@ class ClipEncoder(context: Context, private val meta: SmartAssets.ClipMeta) : Cl
 
 /** Текст на фото: PP-OCRv5 mobile — строки детектором, затем распознавание каждой строки (русский и английский). */
 class OcrEngine(context: Context) : Closeable {
-    private val det = SmartAssets.session(context, SmartAssets.OCR_DET, threads = 2)
-    private val rec = SmartAssets.session(context, SmartAssets.OCR_REC, threads = 2)
+    private val det = SmartAssets.session(context, SmartAssets.OCR_DET, threads = 1)
+    private val rec = SmartAssets.session(context, SmartAssets.OCR_REC, threads = 1)
     private val dict = SmartAssets.text(context, SmartAssets.OCR_DICT).split('\n').let { lines ->
         // Последняя строка словаря может быть пробелом (use_space_char) — не обрезать её.
         if (lines.lastOrNull()?.isEmpty() == true) lines.dropLast(1) else lines

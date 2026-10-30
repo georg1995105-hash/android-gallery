@@ -141,15 +141,18 @@ object AdjustMath {
         val hiP = pct(0.99)
         val clippedHigh = hist.sliceArray(250..255).sum().toDouble() / pixels.size
         val clippedLow = hist.sliceArray(0..5).sum().toDouble() / pixels.size
-        val exposure = ((ln2(0.45 * 255 / max(mid, 8)) / 1.5) * 0.6).toFloat().coerceIn(-0.4f, 0.5f)
+        // Середина тонов к ~0,45 (экспозиция в ступенях, 80 % пути), растяжка диапазона и немного «объёма»:
+        // заметно, но естественно, как автоулучшение в галереях.
+        val exposure = ((ln2(0.45 * 255 / max(mid, 8)) / 1.5) * 0.8).toFloat().coerceIn(-0.5f, 0.6f)
         val range = (hiP - lo).coerceAtLeast(1)
-        val contrast = if (range < 200) ((200 - range) / 200f * 0.6f).coerceIn(0f, 0.35f) else 0f
-        val highlights = if (clippedHigh > 0.01) (-min(0.6, clippedHigh * 8)).toFloat() else 0f
-        val shadows = if (clippedLow > 0.02 || mid < 80) min(0.5, 0.15 + clippedLow * 4).toFloat() else 0f
+        val contrast = (0.1f + if (range < 220) (220 - range) / 220f * 0.7f else 0f).coerceIn(0f, 0.45f)
+        val highlights = if (clippedHigh > 0.005) (-min(0.7, 0.15 + clippedHigh * 8)).toFloat() else -0.1f
+        val shadows = if (clippedLow > 0.01 || mid < 100) min(0.6, 0.2 + clippedLow * 4).toFloat() else 0.1f
+        // Баланс белого — мягко: закат и тёплый свет остаются тёплыми, убирается только явный оттенок.
         val warm = (sr - sb) / max(1e-6, (sr + sb) / 2)
-        val temperature = (-warm * 0.8).toFloat().coerceIn(-0.3f, 0.3f)
+        val temperature = (-warm * 0.35).toFloat().coerceIn(-0.15f, 0.15f)
         return Adjustments(exposure = exposure, contrast = contrast, highlights = highlights, shadows = shadows,
-            saturation = 0.08f, temperature = temperature, sharpness = 0f)
+            saturation = 0.15f, temperature = temperature, sharpness = 0.25f)
     }
 
     private fun ln2(x: Double) = kotlin.math.ln(x) / kotlin.math.ln(2.0)

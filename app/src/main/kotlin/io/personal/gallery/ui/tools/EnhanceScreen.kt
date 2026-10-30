@@ -81,7 +81,18 @@ private sealed interface EnhanceStep {
  * шторкой (одним пальцем), масштаб — двумя пальцами, обе стороны двигаются вместе. Оригинал не меняется.
  */
 @Composable
-fun EnhanceScreen(item: MediaItem, onBack: () -> Unit, onSaved: (Long) -> Unit) {
+fun EnhanceScreen(
+    item: MediaItem,
+    onBack: () -> Unit,
+    onSaved: (Long) -> Unit,
+    /** Фото для улучшения (из редактора — уже с правками); по умолчанию — оригинал файла. */
+    load: (suspend () -> Bitmap)? = null,
+) {
+    // Пока открыт этот экран, фоновые индекс поиска и «Разобрать» ждут: ластик и модели получают весь процессор.
+    DisposableEffect(Unit) {
+        val done = io.personal.gallery.data.smart.HeavyWork.begin()
+        onDispose { done() }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var step by remember(item.id) { mutableStateOf<EnhanceStep>(EnhanceStep.Working(0, 0)) }
@@ -93,7 +104,7 @@ fun EnhanceScreen(item: MediaItem, onBack: () -> Unit, onSaved: (Long) -> Unit) 
         step = try {
             withContext(Dispatchers.Default) {
                 val started = System.currentTimeMillis()
-                val input = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, MediaStoreSource.uriOf(item))) { decoder, info, _ ->
+                val input = load?.invoke()?.let { fitInput(it) } ?: ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, MediaStoreSource.uriOf(item))) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                     val side = max(info.size.width, info.size.height)
@@ -230,4 +241,14 @@ private fun BeforeAfter(before: Bitmap, after: Bitmap) {
         Text("После", color = Color.White, fontSize = 13.sp,
             modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
     }
+}
+
+/** Вход «Улучшить» — ARGB_8888 не больше [Enhancer.MAX_INPUT] по длинной стороне. */
+private fun fitInput(b: Bitmap): Bitmap {
+    val side = max(b.width, b.height)
+    val scaled = if (side <= Enhancer.MAX_INPUT) b else {
+        val k = Enhancer.MAX_INPUT.toFloat() / side
+        Bitmap.createScaledBitmap(b, max(1, (b.width * k).toInt()), max(1, (b.height * k).toInt()), true).also { b.recycle() }
+    }
+    return if (scaled.config == Bitmap.Config.ARGB_8888) scaled else scaled.copy(Bitmap.Config.ARGB_8888, false).also { scaled.recycle() }
 }

@@ -11,6 +11,8 @@ import android.os.Build
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import io.personal.gallery.core.edit.Adjustments
 import io.personal.gallery.core.edit.Annotation
@@ -174,6 +177,64 @@ class AdjustTest {
         val done = state()
         assertTrue("Mask must be cleared after recoloring", done.maskStrokes.isEmpty())
         assertTrue("Correction must stay", done.annotations.any { it is Annotation.Adjust })
+    }
+
+    private fun meanLuma(b: Bitmap): Double {
+        var s = 0.0
+        var n = 0
+        for (y in 0 until b.height step 3) for (x in 0 until b.width step 3) { s += luma(b.getPixel(x, y)); n++ }
+        return s / n
+    }
+
+    private fun meanDiff(a: Bitmap, b: Bitmap): Double {
+        var s = 0.0
+        var n = 0
+        for (y in 0 until minOf(a.height, b.height) step 3) for (x in 0 until minOf(a.width, b.width) step 3) {
+            s += abs(luma(a.getPixel(x, y)) - luma(b.getPixel(x, y))); n++
+        }
+        return s / n
+    }
+
+    /** The visible editor frame itself changes: «Авто» on a real photo, then «Яркость» by slider. */
+    @Test fun autoAndBrightnessChangeTheVisiblePhoto() {
+        deleteFolder(FOLDER)
+        val bytes = InstrumentationRegistry.getInstrumentation().context.assets.open("photos/coffee.jpg").use { it.readBytes() }
+        val (item, _) = publishFixture(bytes, "adjust_photo_${System.nanoTime()}.jpg", "image/jpeg", FOLDER, 600, 400)
+        compose.setContent { EditorHost { PhotoEditorScreen(item) { } } }
+        fun waitShown(expected: PhotoEditState) = compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("editor_preview").fetchSemanticsNodes().any { it.config[PhotoRenderedStateKey].annotations == expected.annotations }
+        }
+        fun frame() = compose.onNodeWithTag("editor_preview").captureToImage().asAndroidBitmap()
+        waitShown(PhotoEditState())
+        compose.onNodeWithTag("tool_Коррекция").performScrollTo().performClick()
+        val before = frame()
+
+        compose.onNodeWithText("Авто").performScrollTo().performClick()
+        compose.waitUntil(10_000) { state().annotations.any { it is Annotation.Adjust } }
+        waitShown(state())
+        val auto = frame()
+        val autoDiff = meanDiff(before, auto)
+        Log.i("AdjustTest", "auto: ${state().annotations.filterIsInstance<Annotation.Adjust>().single().values}, visible change $autoDiff")
+        assertTrue("«Авто» did not visibly change the photo: $autoDiff", autoDiff > 3)
+        compose.onNodeWithTag("adjust_value").assertExists()
+
+        compose.onNodeWithTag("adjust_reset").performClick()
+        waitShown(state())
+        compose.onNodeWithText("Яркость").performScrollTo().performClick()
+        compose.onNodeWithTag("adjust_slider").performTouchInput {
+            down(Offset(width / 2f, height / 2f))
+            moveTo(Offset(width * .7f, height / 2f), delayMillis = 60)
+            moveTo(Offset(width * .85f, height / 2f), delayMillis = 60)
+            up()
+        }
+        waitShown(state())
+        val bright = frame()
+        Log.i("AdjustTest", "brightness ${state().annotations.filterIsInstance<Annotation.Adjust>().single().values.exposure}: " +
+            "mean ${meanLuma(before)} -> ${meanLuma(bright)}")
+        assertTrue("«Яркость» did not brighten the visible photo", meanLuma(bright) > meanLuma(before) + 15)
+        val sheet = Bitmap.createBitmap(before.width * 3, before.height, Bitmap.Config.ARGB_8888)
+        Canvas(sheet).apply { drawBitmap(before, 0f, 0f, null); drawBitmap(auto, before.width.toFloat(), 0f, null); drawBitmap(bright, before.width * 2f, 0f, null) }
+        logShot("adjust_visible", sheet, maxWidth = 600)
     }
 
     private fun correlation(a: List<Double>, b: List<Double>): Double {

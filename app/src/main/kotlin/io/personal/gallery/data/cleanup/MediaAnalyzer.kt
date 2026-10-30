@@ -102,6 +102,7 @@ class MediaAnalyzer(context: Context) {
         val needPhoto = photos.filter { record(it).photo == null }
         publish(true, 0, needPhoto.size, "Сравнение фото")
         needPhoto.forEachIndexed { k, item ->
+            io.personal.gallery.data.smart.HeavyWork.awaitIdle()
             if (!coroutineContext.isActive) return
             record(item).photo = runCatching { thumbnailGray(item, 96)?.let { (g, w, h) -> Similarity.fingerprint(g, w, h) } }.getOrNull()
             if (k % 25 == 0) publish(true, k, needPhoto.size, "Сравнение фото")

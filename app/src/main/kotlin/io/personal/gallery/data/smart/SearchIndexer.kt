@@ -31,6 +31,26 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 
+/**
+ * Тяжёлая работа на экране (редактор с ластиком, «Улучшить»): пока она идёт, фоновые анализы (индекс поиска,
+ * «Разобрать») ждут и не отнимают процессор.
+ */
+object HeavyWork {
+    private val count = java.util.concurrent.atomic.AtomicInteger()
+    val active: Boolean get() = count.get() > 0
+
+    /** Отмечает начало тяжёлой работы; вызвать возвращённую функцию по окончании (один раз). */
+    fun begin(): () -> Unit {
+        count.incrementAndGet()
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        return { if (done.compareAndSet(false, true)) count.decrementAndGet() }
+    }
+
+    suspend fun awaitIdle() {
+        while (active && coroutineContext.isActive) kotlinx.coroutines.delay(400)
+    }
+}
+
 data class SearchIndexState(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val indexed: Int = 0, val available: Boolean = true)
 
 /**
@@ -102,6 +122,7 @@ class SearchIndexer(context: Context) {
         try {
             var sinceSave = 0
             todo.forEachIndexed { k, item ->
+                HeavyWork.awaitIdle()
                 if (!coroutineContext.isActive) return
                 runCatching { index(item, clip) { ocr ?: OcrEngine(app).also { ocr = it } } }.getOrNull()?.let { entries[item.id] = it }
                 sinceSave++

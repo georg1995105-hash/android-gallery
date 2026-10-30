@@ -154,6 +154,8 @@ fun GalleryRoot(
             if (top != null) Box(
                 Modifier
                     .fillMaxSize()
+                    // Слой непрозрачен: экраны без своего фона («Поиск», «Крупные файлы») не просвечивают вкладку под ними.
+                    .background(GalleryColors.Background)
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
             ) {
                 when (top) {
@@ -169,7 +171,6 @@ fun GalleryRoot(
                                 closeTop()
                                 reveal.id = lastId
                             },
-                            onEnhance = { item -> overlays.add(Overlay.Enhance(item.id)) },
                         )
                     }
                     is Overlay.PhotoEditor, is Overlay.VideoEditor -> {
@@ -197,20 +198,6 @@ fun GalleryRoot(
                     Overlay.LargeFiles -> LargeFilesScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)
                     Overlay.Cleanup -> CleanupScreen(onBack = ::closeTop, onOpen = ::openViewer)
                     Overlay.Search -> io.personal.gallery.ui.tools.SearchScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)
-                    is Overlay.Enhance -> {
-                        val library by container.media.library.collectAsStateWithLifecycle()
-                        val item = library.byId[top.itemId]
-                        if (item == null) LaunchedEffect(top) { closeTop() }
-                        else io.personal.gallery.ui.tools.EnhanceScreen(item, onBack = ::closeTop, onSaved = { savedId ->
-                            closeTop()
-                            val viewerIndex = overlays.lastIndex
-                            val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
-                            if (viewer != null) {
-                                overlays[viewerIndex] = viewer.copy(focusId = savedId)
-                                container.media.requestRefresh()
-                            }
-                        })
-                    }
                 }
             }
 

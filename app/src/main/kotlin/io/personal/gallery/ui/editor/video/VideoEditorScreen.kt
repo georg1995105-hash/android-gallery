@@ -376,6 +376,11 @@ private enum class MosaicTool(val label: String) { RECT("Прямоугольн�
  */
 @Composable
 fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
+    // Экспорт видео тяжёлый: фоновые индекс поиска и «Разобрать» ждут, пока открыт редактор.
+    DisposableEffect(Unit) {
+        val done = io.personal.gallery.data.smart.HeavyWork.begin()
+        onDispose { done() }
+    }
     val context = LocalContext.current
     val ops = LocalMediaOps.current
     val scope = rememberCoroutineScope()

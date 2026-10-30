@@ -107,12 +107,29 @@ object PhotoExporter {
         patches: Map<String, Bitmap> = emptyMap(),
         format: PhotoExportFormat = if (source.mimeType == "image/png") PhotoExportFormat.PNG else PhotoExportFormat.JPEG,
     ): Long {
+        val png = format == PhotoExportFormat.PNG
+        val rendered = render(context, item, source, state, memoryScale, patches, png)
+        return encodeAndPublish(context, item, rendered, png)
+    }
+
+    /**
+     * Готовый кадр со всеми правками в масштабе [memoryScale] от исходника (1 — полное разрешение).
+     * Используется экспортом и «Улучшить» (которое получает фото уже с правками).
+     */
+    suspend fun render(
+        context: Context,
+        item: MediaItem,
+        source: EditorSource,
+        state: PhotoEditState,
+        memoryScale: Float,
+        patches: Map<String, Bitmap> = emptyMap(),
+        png: Boolean = false,
+    ): Bitmap {
         val resolver = context.contentResolver
         val uri = MediaStoreSource.uriOf(item)
         val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop, state.outputScale)
         val region = sourceRegion(source.srcWidth, source.srcHeight, geometry)
         val ds = memoryScale.coerceIn(0.05f, 1f)
-        val png = format == PhotoExportFormat.PNG
 
         // 0. Размытый фон холста — из того же уменьшенного кадра, что на экране: предпросмотр совпадает с файлом.
         val blur = if (state.canvas.isIdentity) null else synchronized(source) { PhotoRenderer.canvasBlur(source, state, patches) }
@@ -161,7 +178,11 @@ object PhotoExporter {
             if (output !== decoded) decoded.recycle()
             blur?.recycle()
         }
+        return rendered
+    }
 
+    private suspend fun encodeAndPublish(context: Context, item: MediaItem, rendered: Bitmap, png: Boolean): Long {
+        val uri = MediaStoreSource.uriOf(item)
         // 3. Кодирование во временный файл с проверкой свободного места.
         val tempDir = File(context.cacheDir, "export").apply { mkdirs() }
         val temp = File(tempDir, "edit_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")

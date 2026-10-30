@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Edit
@@ -93,7 +92,6 @@ fun ViewerScreen(
     focusId: Long?,
     onEdit: (MediaItem) -> Unit,
     onClose: (lastId: Long?) -> Unit,
-    onEnhance: (MediaItem) -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val ops = LocalMediaOps.current
@@ -124,8 +122,6 @@ fun ViewerScreen(
         }
     }
     val isTrash = source == MediaSource.Trash
-    val appContext = androidx.compose.ui.platform.LocalContext.current
-    val enhanceAvailable = remember { io.personal.gallery.data.smart.SmartAssets.enhanceAvailable(appContext) }
 
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     var interactions by remember { mutableIntStateOf(0) }
@@ -273,9 +269,6 @@ fun ViewerScreen(
                 } else {
                     ViewerAction(Icons.Outlined.Share, "Поделиться", "viewer_share") { ops.share(listOf(current)) }
                     ViewerAction(Icons.Outlined.Edit, "Изменить", "viewer_edit") { onEdit(current) }
-                    if (!current.isVideo && enhanceAvailable) {
-                        ViewerAction(Icons.Outlined.AutoAwesome, "Улучшить", "viewer_enhance") { onEnhance(current) }
-                    }
                     ViewerAction(Icons.Outlined.Delete, "В корзину", "viewer_trash") { ops.moveToTrash(listOf(current)) }
                 }
                 ViewerAction(Icons.Outlined.Info, "Сведения", "viewer_info") { infoFor = current }

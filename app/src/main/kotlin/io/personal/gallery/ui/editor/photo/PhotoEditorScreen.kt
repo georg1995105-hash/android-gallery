@@ -207,7 +207,7 @@ private class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap, val 
 }
 
 private enum class Tool(val label: String) {
-    CROP("Обрезка"), ADJUST("Коррекция"), CANVAS("Холст"), TEXT("Текст"), REDACT("Замазать"), REMOVE("Убрать"), DRAW("Наброски"), GRAIN("Зерно"),
+    CROP("Обрезка"), ADJUST("Коррекция"), ENHANCE("Улучшить"), CANVAS("Холст"), TEXT("Текст"), REDACT("Замазать"), REMOVE("Убрать"), DRAW("Наброски"), GRAIN("Зерно"),
 }
 
 private enum class DrawMode(val label: String, val kind: StrokeKind?) {
@@ -285,6 +285,10 @@ private class ToolSettings(autoAvailable: Boolean) {
     /** «Коррекция»: выбранный параметр, черновик значений во время ползунка, режим «Цвет» и его черновик. */
     var adjustParam by mutableStateOf(AdjustParam.EXPOSURE)
     var draftAdjust by mutableStateOf<Adjustments?>(null)
+    /** «Авто»: подобранные значения и сила (0..1). */
+    var autoValues by mutableStateOf<Adjustments?>(null)
+    var autoStrength by mutableFloatStateOf(1f)
+    var draftAutoStrength by mutableStateOf<Float?>(null)
     var recolor by mutableStateOf(false)
     var recolorColor by mutableIntStateOf(0xFF1E88E5.toInt())
     var recoloring by mutableStateOf(false)
@@ -341,6 +345,11 @@ private data class TextEditing(val index: Int?, val item: TextItem)
  */
 @Composable
 fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
+    // Пока открыт этот экран, фоновые индекс поиска и «Разобрать» ждут: ластик и модели получают весь процессор.
+    DisposableEffect(Unit) {
+        val done = io.personal.gallery.data.smart.HeavyWork.begin()
+        onDispose { done() }
+    }
     val context = LocalContext.current
     val ops = LocalMediaOps.current
     val scope = rememberCoroutineScope()
@@ -363,6 +372,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     var confirmExit by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<Job?>(null) }
     var saveState by remember { mutableStateOf<PhotoEditState?>(null) }
+    var enhancing by remember { mutableStateOf(false) }
     var exportFormat by remember(item.id) { mutableStateOf(if (item.mimeType == "image/png") PhotoExportFormat.PNG else PhotoExportFormat.JPEG) }
     var reducedPlan by remember { mutableStateOf<ExportPlan?>(null) }
     var reducedState by remember { mutableStateOf<PhotoEditState?>(null) }
@@ -721,7 +731,8 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             },
             panel = {
                 if (source != null) {
-                    PhotoPanel(tool, source, controller, settings, onRemove = ::removeObject, onRemoveElsewhere = ::removeElsewhere, onAddText = { startText(null) })
+                    PhotoPanel(tool, source, controller, settings, onRemove = ::removeObject, onRemoveElsewhere = ::removeElsewhere, onAddText = { startText(null) },
+                        onEnhance = { enhancing = true })
                 }
             },
             tools = {
@@ -733,6 +744,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                         when (it) {
                             Tool.CROP -> Icons.Outlined.Crop
                             Tool.ADJUST -> Icons.Outlined.Tune
+                            Tool.ENHANCE -> Icons.Outlined.AutoAwesome
                             Tool.CANVAS -> Icons.Outlined.AspectRatio
                             Tool.TEXT -> Icons.Outlined.TextFields
                             Tool.REDACT -> Icons.Outlined.BlurOn
@@ -757,6 +769,23 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         )
         textEditing?.let { edit ->
             TextEditOverlay(edit.item) { finishText(edit, it) }
+        }
+        val enhanceSource = source
+        if (enhancing && enhanceSource != null) {
+            // «Улучшить» — поверх редактора, с уже сделанными правками; копия сохраняется рядом с оригиналом.
+            val edited = controller.state
+            val hasEdits = edited.annotations.isNotEmpty() || edited.texts.isNotEmpty() || !edited.crop.isIdentity || !edited.canvas.isIdentity ||
+                edited.outputScale != 1f
+            io.personal.gallery.ui.tools.EnhanceScreen(
+                item,
+                onBack = { enhancing = false },
+                onSaved = { id -> enhancing = false; onClose(id) },
+                load = if (!hasEdits) null else ({
+                    val g = EditGeometry.of(enhanceSource.srcWidth, enhanceSource.srcHeight, edited.crop, edited.outputScale)
+                    val k = minOf(1f, io.personal.gallery.data.smart.Enhancer.MAX_INPUT.toFloat() / maxOf(g.outWidth, g.outHeight))
+                    PhotoExporter.render(context, item, enhanceSource, edited, k, controller.patches)
+                }),
+            )
         }
     }
 
@@ -896,12 +925,18 @@ private fun PhotoStage(
         settings.draftAdjust?.let { withAdjust(shown, it) } ?: shown
     }
     val request = remember(source, displayedAnnotations, displayCrop) { PreviewRequest(displayedAnnotations, displayCrop) }
-    val rendered by produceState<PhotoPreview?>(null, source, request) {
+    // Пока палец на ползунке «Коррекции» или «Зерна», кадр считается по копии вдвое меньше — ползунок плавный;
+    // после отпускания — полный кадр.
+    val dragging = settings.draftAdjust != null || settings.draftFilmGrain != null
+    val draftSource = remember(source) { DraftSource(source) }
+    DisposableEffect(draftSource) { onDispose { draftSource.release() } }
+    val rendered by produceState<PhotoPreview?>(null, source, request, dragging) {
         var pending: PhotoPreview? = null
         try {
             val ready = withContext(Dispatchers.Default) {
-                synchronized(source) {
-                    val bitmap = PhotoRenderer.renderPreview(source, PhotoEditState(crop = request.crop, annotations = request.annotations),
+                val target = if (dragging) draftSource.get() else source
+                synchronized(target) {
+                    val bitmap = PhotoRenderer.renderPreview(target, PhotoEditState(crop = request.crop, annotations = request.annotations),
                         patches = controller.patches)
                     PhotoPreview(request, bitmap, BlurBackground.base(bitmap)).also { pending = it }
                 }
@@ -1549,6 +1584,7 @@ private fun PhotoPanel(
     onRemove: () -> Unit,
     onRemoveElsewhere: () -> Unit,
     onAddText: () -> Unit,
+    onEnhance: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val state = controller.state
@@ -1588,6 +1624,17 @@ private fun PhotoPanel(
                 }
             }
             Tool.ADJUST -> AdjustPanel(source, controller, settings)
+            Tool.ENHANCE -> {
+                val available = remember { io.personal.gallery.data.smart.SmartAssets.enhanceAvailable(context) }
+                Text(if (available) "Чётче детали и вдвое больше пикселей — на телефоне, с текущими правками. Текст не искажается."
+                    else "«Улучшить» недоступно на этом устройстве", color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+                    Button(onClick = onEnhance, enabled = available,
+                        colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+                        modifier = Modifier.testTag("enhance_start")) { Text("Улучшить", maxLines = 1, softWrap = false) }
+                }
+            }
             Tool.GRAIN -> {
                 val committed = state.annotations.filterIsInstance<Annotation.FilmGrain>().lastOrNull()?.amount ?: 0f
                 val amount = settings.draftFilmGrain ?: committed
@@ -1723,22 +1770,54 @@ private fun AdjustPanel(source: EditorSource, controller: EditorController, sett
     val param = if (settings.recolor) AdjustParam.COLOR else settings.adjustParam
     ChipRow(AdjustParam.entries, param, { it.label }) { chosen ->
         when (chosen) {
-            AdjustParam.AUTO -> scope.launch {
-                val auto = withContext(Dispatchers.Default) {
-                    val small = Bitmap.createScaledBitmap(source.preview, 256, max(1, 256 * source.preview.height / source.preview.width), true)
-                    val px = IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) }
-                    if (small !== source.preview) small.recycle()
-                    AdjustMath.auto(px)
+            AdjustParam.AUTO -> {
+                settings.recolor = false
+                settings.adjustParam = AdjustParam.AUTO
+                if (settings.autoValues == null) scope.launch {
+                    val auto = withContext(Dispatchers.Default) {
+                        val small = Bitmap.createScaledBitmap(source.preview, 256, max(1, 256 * source.preview.height / source.preview.width), true)
+                        val px = IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) }
+                        if (small !== source.preview) small.recycle()
+                        AdjustMath.auto(px)
+                    }
+                    settings.autoValues = auto
+                    val now = controller.state
+                    controller.commit(now.copy(annotations = withAdjust(now.annotations, auto)))
                 }
-                val now = controller.state
-                val next = auto.copy(sharpness = (now.annotations.filterIsInstance<Annotation.Adjust>().lastOrNull()?.values ?: Adjustments()).sharpness)
-                controller.commit(now.copy(annotations = withAdjust(now.annotations, next)))
             }
             AdjustParam.COLOR -> settings.recolor = true
             else -> { settings.recolor = false; settings.adjustParam = chosen }
         }
     }
     if (!settings.recolor) {
+        val auto = settings.autoValues
+        if (settings.adjustParam == AdjustParam.AUTO && auto != null) {
+            // «Авто» — одна кнопка: сила от 0 до 100 % (100 % — подобранные значения), отдельные параметры — дальше.
+            val strength = settings.draftAutoStrength ?: settings.autoStrength
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Авто · ${(strength * 100).roundToInt()}%", color = GalleryColors.SecondaryText,
+                    fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.width(128.dp).testTag("adjust_value"))
+                EditorSlider(value = strength, valueRange = 0f..1f,
+                    onValueChange = { settings.draftAutoStrength = it; settings.draftAdjust = auto.scaled(it) },
+                    onValueChangeFinished = {
+                        val chosen = settings.draftAutoStrength ?: strength
+                        settings.autoStrength = chosen
+                        controller.commit(state.copy(annotations = withAdjust(state.annotations, auto.scaled(chosen))))
+                        settings.draftAutoStrength = null
+                        settings.draftAdjust = null
+                    },
+                    modifier = Modifier.weight(1f).height(36.dp).testTag("adjust_slider"))
+                IconButton(onClick = {
+                    settings.autoValues = null
+                    settings.autoStrength = 1f
+                    settings.adjustParam = AdjustParam.EXPOSURE
+                    controller.commit(state.copy(annotations = withAdjust(state.annotations, Adjustments())))
+                }, enabled = !committed.isIdentity, modifier = Modifier.testTag("adjust_reset")) {
+                    Icon(Icons.Outlined.RestartAlt, "Сбросить коррекцию", tint = GalleryColors.PrimaryText)
+                }
+            }
+            return
+        }
         val p = settings.adjustParam.takeIf { it != AdjustParam.AUTO && it != AdjustParam.COLOR } ?: AdjustParam.EXPOSURE
         val v = p.get(values)
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1751,8 +1830,10 @@ private fun AdjustPanel(source: EditorSource, controller: EditorController, sett
                     settings.draftAdjust = null
                 },
                 modifier = Modifier.weight(1f).height(36.dp).testTag("adjust_slider"))
-            IconButton(onClick = { controller.commit(state.copy(annotations = withAdjust(state.annotations, Adjustments()))) },
-                enabled = !committed.isIdentity, modifier = Modifier.testTag("adjust_reset")) {
+            IconButton(onClick = {
+                settings.autoValues = null
+                controller.commit(state.copy(annotations = withAdjust(state.annotations, Adjustments())))
+            }, enabled = !committed.isIdentity, modifier = Modifier.testTag("adjust_reset")) {
                 Icon(Icons.Outlined.RestartAlt, "Сбросить коррекцию", tint = GalleryColors.PrimaryText)
             }
         }
@@ -1987,3 +2068,26 @@ private enum class AdjustParam(val label: String, val signed: Boolean = true) {
 /** Правки с коррекцией [values] (тождественная — убирается); прежняя заменяется. */
 private fun withAdjust(annotations: List<Annotation>, values: Adjustments): List<Annotation> =
     annotations.filterNot { it is Annotation.Adjust } + if (values.isIdentity) emptyList() else listOf(Annotation.Adjust(values))
+
+/** Значения «Авто» с силой [k] (0 — без изменений, 1 — подобранные). */
+private fun Adjustments.scaled(k: Float) = Adjustments(exposure * k, contrast * k, highlights * k, shadows * k, saturation * k,
+    temperature * k, sharpness * k)
+
+/** Уменьшенная вдвое копия превью для черновой отрисовки во время движения ползунка (создаётся по первому запросу). */
+private class DraftSource(private val full: EditorSource) {
+    private var small: EditorSource? = null
+
+    @Synchronized fun get(): EditorSource = small ?: run {
+        val p = full.preview
+        if (max(p.width, p.height) <= 1024) return full
+        val k = 1024f / max(p.width, p.height)
+        val scaled = Bitmap.createScaledBitmap(p, max(1, (p.width * k).roundToInt()), max(1, (p.height * k).roundToInt()), true)
+        EditorSource(full.srcWidth, full.srcHeight, scaled, full.mimeType, full.hasGainmap, full.hdrTransfer).also { small = it }
+    }
+
+    @Synchronized fun release() {
+        // Отрисовка держит замок на источнике: картинка освобождается только после неё.
+        small?.let { synchronized(it) { it.preview.recycle() } }
+        small = null
+    }
+}
