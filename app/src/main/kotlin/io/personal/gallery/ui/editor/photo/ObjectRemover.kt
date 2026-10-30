@@ -419,7 +419,7 @@ object ObjectRemover {
         val model = outlines(InpaintMargin.grow(pixels, hole, size, blocked))
         // On screen only a narrow rim (twice the blend band): a letter outline or glow, never a neighbouring surface
         // whose colour merely differs from the ring median far away.
-        val side = ObjectMask.side(hole, size, size).coerceAtLeast(1)
+        val side = InpaintMargin.extent(hole, size).coerceAtLeast(1)
         val rim = 2 * InpaintMath.spreadPx(maxOf(region.width * srcW, region.height * srcH)) * size / maxOf(region.width * srcW, region.height * srcH)
         val halo = outlines(InpaintMargin.grow(pixels, hole, size, blocked, halo = minOf(InpaintMargin.HALO, rim / side), flatReach = 0f))
         return model to halo

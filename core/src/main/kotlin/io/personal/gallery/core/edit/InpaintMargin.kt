@@ -29,6 +29,15 @@ object InpaintMargin {
     const val FLAT = 3.0f
 
     /**
+     * Размер объекта, от которого считается запас: сторона рамки, но не больше четырёх полутолщин. У строки
+     * надписи сторона — её длина: 8–14 % длины (55–100 px) уходили в ровную ткань или пол рядом, и модель вместо
+     * буквы на брюках дорисовывала пятно на месте куска ноги (фото владельца 30.10.2026). Для компактного
+     * объекта (щит со свечением) ничего не меняется.
+     */
+    fun extent(hole: BooleanArray, size: Int): Int =
+        minOf(ObjectMask.side(hole, size, size), 4 * InpaintTiling.halfThickness(hole, size, size))
+
+    /**
      * [pixels] — ARGB сетки size×size, [hole] — дыра (уже с обычным запасом), [blocked] — куда расти нельзя (то, что
      * пользователь стёр из маски). Возвращает дыру с ростом.
      */
@@ -41,7 +50,7 @@ object InpaintMargin {
         flatReach: Float = FLAT_REACH,
         flat: Float = FLAT,
     ): BooleanArray {
-        val side = ObjectMask.side(hole, size, size)
+        val side = extent(hole, size)
         if (side == 0) return hole
         var out = hole
         if (halo > 0f) out = growHalo(pixels, out, size, side * halo, blocked)

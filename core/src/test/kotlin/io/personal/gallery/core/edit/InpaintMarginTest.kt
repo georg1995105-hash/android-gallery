@@ -67,4 +67,17 @@ class InpaintMarginTest {
         assertTrue(out[42 * size + 64])
         assertFalse(out[64 * size + 38])
     }
+
+    @Test
+    fun captionLineDoesNotEatNeighbouringFlatFabric() {
+        // Тонкая длинная дыра (строка надписи) над ровной тёмной тканью: запас — от толщины строки, не от длины.
+        val n = 256
+        val hole = BooleanArray(n * n) { val x = it % n; val y = it / n; x in 20..236 && y in 120..135 }
+        val px = IntArray(n * n) { val y = it / n; if (y > 135) gray(40) else gray(170) }
+        val out = InpaintMargin.grow(px, hole, n)
+        var deepest = 0
+        for (i in out.indices) if (out[i] && !hole[i]) deepest = maxOf(deepest, i / n - 135)
+        assertTrue("Margin went $deepest rows into the fabric", deepest <= 8)
+        assertEquals(32, InpaintMargin.extent(hole, n))
+    }
 }

@@ -107,4 +107,56 @@ class EraserOutlineTest {
         assertArrayEquals(bytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
         clean.recycle(); text.recycle(); decoded.recycle(); source.preview.recycle()
     }
+
+    /**
+     * Owner's report 30.10.2026 (second): a caption across a trouser leg left a light smear in the leg —
+     * the model hole grew by 8–14 % of the caption length into the flat dark fabric.
+     */
+    @Test fun captionAcrossDarkFabricKeepsTheFabric() {
+        val w = 900
+        val h = 600
+        val clean = texture(w, h)
+        Canvas(clean).drawRect(400f, 0f, 540f, h.toFloat(), Paint().apply { color = Color.rgb(32, 34, 48) })
+        val text = clean.copy(Bitmap.Config.ARGB_8888, true)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 56f; typeface = Typeface.DEFAULT_BOLD }
+        val caption = "особо не напрягайся"
+        val left = (w - paint.measureText(caption)) / 2
+        val baseline = 330f
+        Canvas(text).apply {
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 8f; paint.color = Color.rgb(60, 30, 30)
+            drawText(caption, left, baseline, paint)
+            paint.style = Paint.Style.FILL; paint.color = Color.rgb(225, 70, 75)
+            drawText(caption, left, baseline, paint)
+        }
+        val bytes = ByteArrayOutputStream().also { text.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+        val (item, uri) = publishFixture(bytes, "fabric_${System.nanoTime()}.jpg", "image/jpeg", folder, w, h)
+        val source = PhotoRenderer.loadPreview(testContext, uri, item.mimeType)
+        val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val stroke = MaskStroke(listOf(NPoint((left - 6) / w, (baseline - 20) / h), NPoint((w - left + 6) / w, (baseline - 20) / h)),
+            56f / w, false)
+        LamaInpainter(testContext).use { model ->
+            val result = ObjectRemover.remove(testContext, uri, source, emptyList(), emptyMap(), listOf(stroke), model)
+            val out = PhotoRenderer.composite(decoded.copy(Bitmap.Config.ARGB_8888, true), listOf(result.annotation.copy(grainAmount = 0f)),
+                w, h, scale = 1f, patches = mapOf(result.annotation.patchKey to result.patch))
+            fun meanGreen(x0: Int, x1: Int, y0: Int, y1: Int, b: Bitmap): Double {
+                var s = 0.0; var n = 0
+                for (y in y0 until y1) for (x in x0 until x1) { s += Color.green(b.getPixel(x, y)); n++ }
+                return s / n
+            }
+            // Inside the fabric where the caption was, and the texture right beside the fabric edge.
+            val fabric = meanGreen(415, 525, 290, 335, out) - meanGreen(415, 525, 290, 335, clean)
+            val floor = meanGreen(330, 390, 290, 335, out) - meanGreen(330, 390, 290, 335, clean)
+            Log.i("EraserOutlineTest", "fabric: mean error inside ${"%.1f".format(fabric)}, beside ${"%.1f".format(floor)}; " +
+                "model ${result.modelMs} ms, total ${result.totalMs} ms, region ${result.annotation.region}")
+            val sheet = Bitmap.createBitmap(w, h * 2, Bitmap.Config.ARGB_8888)
+            Canvas(sheet).apply { drawBitmap(decoded, 0f, 0f, null); drawBitmap(out, 0f, h.toFloat(), null) }
+            saveQualityEvidence("caption_fabric.png", sheet)
+            logShot("caption_fabric", sheet, maxWidth = 600)
+            assertTrue("The fabric under the caption turned into a light smear: $fabric", abs(fabric) <= 20)
+            assertTrue("The texture beside the fabric changed tone: $floor", abs(floor) <= 20)
+            result.patch.recycle(); out.recycle(); sheet.recycle()
+        }
+        assertArrayEquals(bytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+        clean.recycle(); text.recycle(); decoded.recycle(); source.preview.recycle()
+    }
 }
