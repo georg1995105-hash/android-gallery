@@ -29,18 +29,14 @@ jobs:
           mkdir -p models
           set +e
           get() { curl -fsSL --retry 3 -o "models/$1" "$2" && echo "ok $1" || { echo "missing $1"; rm -f "models/$1"; }; }
+          # Опорные: выбранная ранее тяжёлая RealPLKSR и быстрые RealESRGAN.
+          get 2xPublic_realplksr_dysample_layernorm_real.pth https://github.com/Phhofm/models/releases/download/2xPublic_realplksr_dysample_layernorm_real/2xPublic_realplksr_dysample_layernorm_real.pth
           get RealESRGAN_x2plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth
-          get RealESRGAN_x4plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth
           get realesr-general-x4v3.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
-          get SwinIR-M_real_x2_GAN.pth https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/003_realSR_BSRGAN_DFO_s64w8_SwinIR-M_x2_GAN.pth
-          get SwinIR-L_real_x4_GAN.pth https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/003_realSR_BSRGAN_DFOWMFC_s64w8_SwinIR-L_x4_GAN.pth
-          get BSRGANx2.pth https://github.com/cszn/KAIR/releases/download/v1.0/BSRGANx2.pth
-          get 4x-UltraSharp.pth https://huggingface.co/Kim2091/UltraSharp/resolve/main/4x-UltraSharp.pth
-          get Real_HAT_GAN_sharper.pth https://huggingface.co/Acly/hat/resolve/main/Real_HAT_GAN_sharper.pth
-          # Лёгкие 2×-модели сообщества (OpenModelDB, Phhofm): реальные деградации JPEG/шум.
+          # Быстрые 2×-модели для фото (OpenModelDB, Phhofm): SPAN и Compact (SRVGG), обучены на реальных деградациях.
           curl -fsSL "https://api.github.com/repos/Phhofm/models/releases?per_page=100" -H "Authorization: Bearer ${{ github.token }}" \
-            | python -c "import json,sys,re; [print(a['name'], a['browser_download_url']) for r in json.load(sys.stdin) for a in r.get('assets',[]) if re.match(r'^2x', a['name']) and a['name'].endswith(('.pth','.safetensors')) and any(k in a['name'].lower() for k in ('span','compact','esrgan','realplksr','dat'))]" \
-            | head -8 | while read n u; do get "$n" "$u"; done
+            | python -c "import json,sys,re; [print(a['name'], a['browser_download_url']) for r in json.load(sys.stdin) for a in r.get('assets',[]) if re.match(r'^2x', a['name']) and a['name'].endswith(('.pth','.safetensors')) and re.search(r'span|compact|SPAN|Compact', a['name'])]" \
+            | sort -u | head -14 | while read n u; do get "$n" "$u"; done
           ls -la models
       - name: Evaluate
         run: |
