@@ -26,25 +26,29 @@ jobs:
           pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch torchvision
           pip install --quiet open_clip_torch timm spandrel onnx onnxruntime huggingface_hub pycocotools scipy pyyaml scikit-image pillow numpy
           pip list 2>/dev/null | grep -iE 'open.clip|timm|spandrel|onnx|torch' || true
-      - name: Enhance model (RealPLKSR 2x real)
+      - name: Enhance model (tools/smart/enhance_model.txt)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p out src
-          curl -fsSL "https://api.github.com/repos/Phhofm/models/releases?per_page=100" -H "Authorization: Bearer $GH_TOKEN" \
-            | python -c "import json,sys; [print(r['tag_name'], a['browser_download_url']) for r in json.load(sys.stdin) for a in r.get('assets',[]) if a['name'] in ('2xPublic_realplksr_dysample_layernorm_real.pth','2xPublic_realplksr_dysample_layernorm_real.safetensors')]" \
-            | head -1 | tee out/enhance_source.txt
-          URL="$(cut -d' ' -f2 out/enhance_source.txt)"
-          test -n "$URL"
+          mkdir -p out/publish src
+          URL="$(tr -d ' \n' < tools/smart/enhance_model.txt)"
+          echo "$URL" | tee out/enhance_source.txt
           curl -fsSL --retry 3 -o "src/$(basename "$URL")" "$URL"
-          curl -fsSL "https://api.github.com/repos/Phhofm/models/license" -H "Authorization: Bearer $GH_TOKEN" \
-            | python -c "import json,sys; d=json.load(sys.stdin); print('license', (d.get('license') or {}).get('spdx_id'))" | tee -a out/enhance_source.txt || true
           python tools/smart/export_enhance.py "src/$(basename "$URL")" out
-      - name: Search models (CLIP candidates on COCO, OCR on Russian text)
+      - name: Search models (reused from tools/smart/reuse_search.txt, or chosen anew)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL --retry 3 -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
-          mkdir -p coco/img && unzip -q -j ann.zip annotations/instances_val2017.json -d coco
-          python tools/smart/smart_models.py coco/instances_val2017.json coco/img out
+          if [ -s tools/smart/reuse_search.txt ]; then
+            TAG="$(tr -d ' \n' < tools/smart/reuse_search.txt)"
+            for f in clip_image.onnx concepts.bin concepts.txt ocr_det.onnx ocr_rec.onnx ocr_dict.txt smart_meta.json; do
+              gh release download "$TAG" --pattern "$f" --dir out/publish
+            done
+          else
+            curl -fsSL --retry 3 -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
+            mkdir -p coco/img && unzip -q -j ann.zip annotations/instances_val2017.json -d coco
+            python tools/smart/smart_models.py coco/instances_val2017.json coco/img out
+          fi
           lscpu | grep -E 'Model name|^CPU\(s\)' > out/cpu.txt
           (cd out/publish && sha256sum * > ../SHA256SUMS && cat ../SHA256SUMS)
       - name: Publish models (service release, not an app release)
