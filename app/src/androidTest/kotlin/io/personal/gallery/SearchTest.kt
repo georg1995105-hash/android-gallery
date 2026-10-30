@@ -14,6 +14,9 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -118,6 +121,7 @@ class SearchTest {
         compose.onNodeWithTag("search_query").performTextInput("кошка")
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_${cat.id}").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("search_count").assertTextContains("Найдено", substring = true)
+        logShot("search_ui", compose.onRoot().captureToImage().asAndroidBitmap(), maxWidth = 540)
 
         // Incremental: a new photo is indexed alone, the rest comes from the cache.
         val again = System.currentTimeMillis()

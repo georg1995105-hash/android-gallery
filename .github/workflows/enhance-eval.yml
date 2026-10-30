@@ -1,7 +1,7 @@
 name: Enhance model evaluation
 
-# Исследование моделей «Улучшить» (2×): одинаковые снимки, визуальные панели фрагментов, LPIPS/PSNR, время.
-# Результаты — в отдельную ветку eval-enhance-results (не в main).
+# Исследование моделей «Улучшить» (2× или 4×, tools/enhance/scale.txt): одинаковые снимки, визуальные панели
+# фрагментов, LPIPS/PSNR, время. Результаты — в ветку eval-enhance-results (2×) или eval-enhance4-results (4×), не в main.
 on:
   workflow_dispatch:
   push:
@@ -27,30 +27,39 @@ jobs:
       - name: Download candidate models
         run: |
           mkdir -p models
+          S="$(tr -d ' \n' < tools/enhance/scale.txt)"
+          echo "SCALE=$S" >> "$GITHUB_ENV"
           set +e
           get() { curl -fsSL --retry 3 -o "models/$1" "$2" && echo "ok $1" || { echo "missing $1"; rm -f "models/$1"; }; }
-          # Опорные: выбранная ранее тяжёлая RealPLKSR и быстрые RealESRGAN.
-          get 2xPublic_realplksr_dysample_layernorm_real.pth https://github.com/Phhofm/models/releases/download/2xPublic_realplksr_dysample_layernorm_real/2xPublic_realplksr_dysample_layernorm_real.pth
-          get RealESRGAN_x2plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth
+          if [ "$S" = 2 ]; then
+            # Опорные: выбранная ранее тяжёлая RealPLKSR и быстрые RealESRGAN.
+            get 2xPublic_realplksr_dysample_layernorm_real.pth https://github.com/Phhofm/models/releases/download/2xPublic_realplksr_dysample_layernorm_real/2xPublic_realplksr_dysample_layernorm_real.pth
+            get RealESRGAN_x2plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth
+          else
+            # Опорные 4×: тяжёлая RealESRGAN x4plus (эталон качества) и быстрая general-x4v3.
+            get RealESRGAN_x4plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth
+          fi
           get realesr-general-x4v3.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
-          # Быстрые 2×-модели, обученные на фото (Nomos, BHI, FFHQ; OpenModelDB, Phhofm): SPAN, Compact, MoSR; без «pretrain».
+          # Быстрые модели, обученные на фото (Nomos, BHI, FFHQ; OpenModelDB, Phhofm): SPAN, Compact, MoSR; без «pretrain».
           for page in 1 2 3; do
             curl -fsSL "https://api.github.com/repos/Phhofm/models/releases?per_page=100&page=$page" -H "Authorization: Bearer ${{ github.token }}"
-          done | python tools/enhance/list_models.py \
+          done | python tools/enhance/list_models.py "${S}x" \
             | sort -u | tee candidates.txt | head -16 | while read n u; do get "$n" "$u"; done
           cat candidates.txt
           ls -la models
       - name: Evaluate
         run: |
-          python tools/enhance/eval.py models out
+          EVAL_SCALE="$SCALE" python tools/enhance/eval.py models out
           lscpu | grep -E 'Model name|^CPU\(s\)' > out/cpu.txt
+          cp candidates.txt out/ || true
       - name: Publish results to branch eval-enhance-results
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan eval-enhance-results
+          B=eval-enhance-results; [ "$SCALE" = 2 ] || B=eval-enhance${SCALE}-results
+          git checkout --orphan "$B"
           git rm -rq --cached . || true
           mkdir -p results && cp -r out/* results/
           git add results
-          git commit -qm "Enhance evaluation ${{ github.run_number }}"
-          git push -f origin eval-enhance-results
+          git commit -qm "Enhance evaluation ${SCALE}x ${{ github.run_number }}"
+          git push -f origin "$B"

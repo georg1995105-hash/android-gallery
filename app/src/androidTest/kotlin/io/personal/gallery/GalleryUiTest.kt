@@ -326,6 +326,34 @@ class GalleryUiTest {
         compose.onNodeWithTag("tab_photos").performClick()
     }
 
+    /**
+     * The phone's own Back key on «Поиск», «Разобрать», «Крупные файлы» returns to the Folders tab and never closes
+     * the app (the search keyboard may take the first press).
+     */
+    @Test
+    fun systemBackFromToolScreensReturnsToGallery() {
+        waitForGrid()
+        compose.onNodeWithTag("tab_folders").performClick()
+        for (tool in listOf("tool_search", "tool_large", "tool_cleanup")) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag(tool).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(tool).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("folders_grid").fetchSemanticsNodes().isEmpty() }
+            if (tool == "tool_search") compose.onNodeWithTag("search_query").assertExists()
+            var presses = 0
+            while (compose.onAllNodesWithTag("folders_grid").fetchSemanticsNodes().isEmpty() && presses < 2) {
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                presses++
+                compose.waitForIdle()
+                Thread.sleep(300)
+            }
+            var finishing = true
+            compose.activityRule.scenario.onActivity { finishing = it.isFinishing }
+            assertTrue("$tool: Back closed the app", !finishing)
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("folders_grid").fetchSemanticsNodes().isNotEmpty() }
+        }
+        compose.onNodeWithTag("tab_photos").performClick()
+    }
+
     companion object {
         private const val FIXTURES = 300
         private const val FOLDER = "Pictures/GalleryUiTest/"

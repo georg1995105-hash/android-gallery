@@ -1,9 +1,9 @@
 """
-Сравнение моделей «Улучшить» (повышение разрешения 2× с восстановлением) на одинаковых снимках.
+Сравнение моделей «Улучшить» (повышение разрешения 2× или 4× с восстановлением) на одинаковых снимках.
 
-Для каждого снимка эталоном служит исходник, вход — его копия, уменьшенная вдвое, слегка смазанная и
-пережатая JPEG (как старое или пересланное фото). Модель повышает разрешение вдвое (4×-модели — 4× и затем
-уменьшение до 2×). Сохраняются панели увеличенных фрагментов (лица, шерсть, текст, ночь) для визуального сравнения,
+Для каждого снимка эталоном служит исходник, вход — его копия, уменьшенная в S раз (EVAL_SCALE, 2 или 4), слегка
+смазанная и пережатая JPEG (как старое или пересланное фото). Модель повышает разрешение (модели другого масштаба
+приводятся к размеру эталона Lanczos). Сохраняются панели увеличенных фрагментов (лица, шерсть, текст, ночь) для визуального сравнения,
 PSNR/LPIPS к эталону, число параметров и время на процессоре.
 
 Запуск: python eval.py <каталог моделей> <выход>
@@ -19,6 +19,7 @@ import torch
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 torch.set_num_threads(4)
+SCALE = int(os.environ.get("EVAL_SCALE", "2"))
 
 
 def images():
@@ -56,13 +57,13 @@ def images():
 
 
 def degrade(img, kind):
-    """Вдвое меньше; ночь — с шумом, старое — сильнее пережато; лёгкий смаз у всех."""
+    """В SCALE раз меньше; ночь — с шумом, старое — сильнее пережато; лёгкий смаз у всех."""
     im = Image.fromarray(img)
     w, h = im.size
-    w, h = w // 2 * 2, h // 2 * 2
+    w, h = w // SCALE * SCALE, h // SCALE * SCALE
     im = im.crop((0, 0, w, h))
     gt = np.asarray(im)
-    small = im.filter(ImageFilter.GaussianBlur(0.6)).resize((w // 2, h // 2), Image.BICUBIC)
+    small = im.filter(ImageFilter.GaussianBlur(0.6)).resize((w // SCALE, h // SCALE), Image.BICUBIC)
     q = 30 if kind in ("oldbw", "page") else 55
     buf = io.BytesIO()
     small.save(buf, "JPEG", quality=q)
@@ -94,8 +95,8 @@ def run(desc, lr):
     with torch.no_grad():
         y = desc(x)
     out = (y[0].permute(1, 2, 0).clamp(0, 1).numpy() * 255).round().astype(np.uint8)
-    if desc.scale != 2:
-        h, w = lr.shape[0] * 2, lr.shape[1] * 2
+    if desc.scale != SCALE:
+        h, w = lr.shape[0] * SCALE, lr.shape[1] * SCALE
         out = np.asarray(Image.fromarray(out).resize((w, h), Image.LANCZOS))
     return out
 

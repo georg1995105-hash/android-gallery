@@ -79,14 +79,20 @@ object AdjustMath {
             val y = 0.2126f * gr + 0.7152f * gg + 0.0722f * gb
             val ty = curve[(y * 1023).roundToInt().coerceIn(0, 1023)]
             if (y > 1e-4f) {
+                // Светлота — по кривой; отличие канала от светлоты (цвет) растёт не больше чем в 1,25 раза.
+                // При пропорциональном умножении подъём почти чёрного (k ≈ 20–30) превращал шум JPEG в чёрной
+                // одежде в красные и фиолетовые пятна. При затемнении (k ≤ 1) — ровно пропорционально, как раньше.
                 val k = ty / y
-                gr *= k; gg *= k; gb *= k
+                val c = if (k <= 1f) k else min(k, 1.25f)
+                gr = ty + (gr - y) * c; gg = ty + (gg - y) * c; gb = ty + (gb - y) * c
             } else { gr = ty; gg = ty; gb = ty }
             if (sat != 0f) {
                 val m = 0.2126f * gr + 0.7152f * gg + 0.0722f * gb
                 val chroma = max(gr, max(gg, gb)) - min(gr, min(gg, gb))
-                // Насыщенные цвета усиливаются меньше (как «вибрация»): без кислотных оттенков.
-                val f = if (sat > 0) 1 + sat * 0.75f * (1 - chroma.coerceIn(0f, 1f)) else 1 + sat
+                // Насыщенные цвета усиливаются меньше (как «вибрация»): без кислотных оттенков. В глубоких тенях
+                // усиление гаснет — там «цвет» обычно шум.
+                val dark = ((m - 0.04f) / 0.12f).coerceIn(0f, 1f)
+                val f = if (sat > 0) 1 + sat * 0.75f * (1 - chroma.coerceIn(0f, 1f)) * dark else 1 + sat
                 gr = m + (gr - m) * f; gg = m + (gg - m) * f; gb = m + (gb - m) * f
             }
             pixels[i] = (p and -0x1000000) or (q(gr) shl 16) or (q(gg) shl 8) or q(gb)
@@ -97,32 +103,33 @@ object AdjustMath {
 
     private fun q(v: Float) = (v * 255f).roundToInt().coerceIn(0, 255)
 
-    /** Нерезкое маскирование: [pixels] [w]×[h], радиус 1 (3×3), сила [amount] 0..1; без ореолов на ровном. */
+    /**
+     * Нерезкое маскирование по яркости: [pixels] [w]×[h], радиус 1 (3×3), сила [amount] 0..1; без ореолов на ровном.
+     * Одна и та же добавка ко всем каналам — цветовой шум (JPEG в тенях) не усиливается.
+     */
     fun sharpen(pixels: IntArray, w: Int, h: Int, amount: Float) {
         if (amount <= 0f || w < 3 || h < 3) return
-        val src = pixels.copyOf()
+        val luma = IntArray(w * h) { i -> val p = pixels[i]; (((p shr 16) and 255) * 54 + ((p shr 8) and 255) * 183 + (p and 255) * 19) shr 8 }
         val k = amount * 1.2f
         for (y in 1 until h - 1) for (x in 1 until w - 1) {
             val i = y * w + x
-            val p = src[i]
-            var out = p and -0x1000000
-            for (c in 0..2) {
-                val shift = 16 - 8 * c
-                var s = 0
-                for (dy in -1..1) for (dx in -1..1) s += (src[i + dy * w + dx] shr shift) and 255
-                val v = (p shr shift) and 255
-                val detail = v - s / 9f
-                // Порог шума: мелкие колебания (зерно, JPEG) не усиливаются.
-                val d = if (abs(detail) < 2f) 0f else detail
-                out = out or (((v + k * d).roundToInt().coerceIn(0, 255)) shl shift)
-            }
-            pixels[i] = out
+            var s = 0
+            for (dy in -1..1) for (dx in -1..1) s += luma[i + dy * w + dx]
+            val detail = luma[i] - s / 9f
+            // Порог шума: мелкие колебания (зерно, JPEG) не усиливаются.
+            if (abs(detail) < 2f) continue
+            val add = k * detail
+            val p = pixels[i]
+            fun ch(shift: Int) = ((((p shr shift) and 255) + add).roundToInt().coerceIn(0, 255)) shl shift
+            pixels[i] = (p and -0x1000000) or ch(16) or ch(8) or ch(0)
         }
     }
 
     /**
-     * «Авто»: мягкие значения по гистограмме светлоты и средним каналам превью — середина тонов к 0,45, растяжка
-     * 1–99 %, подъём теней у тёмных и восстановление светов у пересвеченных снимков, нейтральный баланс белого.
+     * «Авто»: исправляет только то, что на снимке не так, по гистограмме светлоты и средним каналам превью.
+     * Тёмный снимок — светлее и с поднятыми тенями; пересвеченный — восстановление светов; блёклый (узкий диапазон) —
+     * растяжка; явный оттенок — к нейтральному. Чёрная одежда и ночь на нормальном снимке остаются чёрными. Всегда —
+     * лёгкие контраст, насыщенность и резкость, чтобы хорошее фото стало чуть ярче, а не другим.
      */
     fun auto(pixels: IntArray): Adjustments {
         if (pixels.isEmpty()) return Adjustments()
@@ -140,19 +147,23 @@ object AdjustMath {
         val mid = pct(0.5)
         val hiP = pct(0.99)
         val clippedHigh = hist.sliceArray(250..255).sum().toDouble() / pixels.size
-        val clippedLow = hist.sliceArray(0..5).sum().toDouble() / pixels.size
-        // Середина тонов к ~0,45 (экспозиция в ступенях, 80 % пути), растяжка диапазона и немного «объёма»:
-        // заметно, но естественно, как автоулучшение в галереях.
-        val exposure = ((ln2(0.45 * 255 / max(mid, 8)) / 1.5) * 0.8).toFloat().coerceIn(-0.5f, 0.6f)
+        // Экспозиция: только если середина тонов вне 105..145 (из 255), 70 % пути к ближайшей границе.
+        val exposure = when {
+            mid < 105 -> (ln2(105.0 / max(mid, 8)) / 1.5 * 0.7).toFloat().coerceAtMost(0.5f)
+            mid > 145 -> (ln2(145.0 / mid) / 1.5 * 0.7).toFloat().coerceAtLeast(-0.4f)
+            else -> 0f
+        }
+        // Контраст: блёклому снимку — растяжка, остальным — чуть-чуть «объёма».
         val range = (hiP - lo).coerceAtLeast(1)
-        val contrast = (0.1f + if (range < 220) (220 - range) / 220f * 0.7f else 0f).coerceIn(0f, 0.45f)
-        val highlights = if (clippedHigh > 0.005) (-min(0.7, 0.15 + clippedHigh * 8)).toFloat() else -0.1f
-        val shadows = if (clippedLow > 0.01 || mid < 100) min(0.6, 0.2 + clippedLow * 4).toFloat() else 0.1f
-        // Баланс белого — мягко: закат и тёплый свет остаются тёплыми, убирается только явный оттенок.
+        val contrast = (0.15f + if (range < 200) (200 - range) / 200f * 0.6f else 0f).coerceIn(0f, 0.45f)
+        val highlights = if (clippedHigh > 0.01) (-min(0.6, 0.15 + clippedHigh * 6)).toFloat() else 0f
+        // Тени поднимаются только у тёмного снимка: чёрное на нормальном фото должно оставаться чёрным.
+        val shadows = if (mid < 80) ((80 - mid) / 80f * 0.4f).coerceIn(0.1f, 0.35f) else 0f
+        // Баланс белого — только явный оттенок; закат и тёплый свет остаются тёплыми.
         val warm = (sr - sb) / max(1e-6, (sr + sb) / 2)
-        val temperature = (-warm * 0.35).toFloat().coerceIn(-0.15f, 0.15f)
+        val temperature = if (abs(warm) < 0.25) 0f else (-(warm - 0.25 * kotlin.math.sign(warm)) * 0.3).toFloat().coerceIn(-0.1f, 0.1f)
         return Adjustments(exposure = exposure, contrast = contrast, highlights = highlights, shadows = shadows,
-            saturation = 0.15f, temperature = temperature, sharpness = 0.25f)
+            saturation = 0.2f, temperature = temperature, sharpness = 0.2f)
     }
 
     private fun ln2(x: Double) = kotlin.math.ln(x) / kotlin.math.ln(2.0)

@@ -142,7 +142,7 @@ private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) 
                     item(key = "tools", span = { GridItemSpan(maxLineSpan) }) {
                         Column(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             // Поиск — здесь, а не на главной ленте: там по замыслу только фото по датам.
-                            ToolCard(Icons.Outlined.Search, "Поиск по фото", "Кот, море, чек, текст на фото", "tool_search",
+                            ToolCard(Icons.Outlined.Search, "Поиск по фото", "По содержимому и тексту на фото", "tool_search",
                                 Modifier.fillMaxWidth()) { onTool(Overlay.Search) }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ToolCard(Icons.Outlined.AutoAwesomeMosaic, "Разобрать", "Дубликаты и похожие", "tool_cleanup",

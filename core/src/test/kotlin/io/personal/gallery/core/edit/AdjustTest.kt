@@ -67,6 +67,31 @@ class AdjustTest {
         assertTrue(abs(n.exposure) < 0.15f && abs(n.temperature) < 0.05f)
     }
 
+    private fun chroma(p: Int): Int {
+        val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
+        return maxOf(r, g, b) - minOf(r, g, b)
+    }
+
+    /** Black clothes with JPEG noise on a normal photo, and a whole dark photo: no coloured blotches in the blacks. */
+    @Test fun autoNeverTurnsNoiseInBlacksIntoColour() {
+        val rnd = java.util.Random(7)
+        fun noisy(base: Int) = rgb((base + rnd.nextInt(7) - 3).coerceIn(0, 255), (base + rnd.nextInt(7) - 3).coerceIn(0, 255), (base + rnd.nextInt(7) - 3).coerceIn(0, 255))
+        // Normal photo: half beige wall, a black jacket with noise.
+        val normal = IntArray(100 * 100) { i -> if (i % 100 < 40) noisy(4) else rgb(205, 180, 150) }
+        // Dark photo: everything dim, deep shadows with noise.
+        val dark = IntArray(100 * 100) { i -> if (i % 100 < 40) noisy(3) else rgb(60, 50, 40) }
+        for ((name, px) in listOf("normal" to normal, "dark" to dark)) {
+            val a = AdjustMath.auto(px)
+            val out = px.copyOf()
+            AdjustMath.apply(out, a)
+            AdjustMath.sharpen(out, 100, 100, a.sharpness)
+            var worst = 0
+            for (i in px.indices) if (i % 100 in 2 until 38 && i / 100 in 2 until 98) worst = maxOf(worst, chroma(out[i]) - chroma(px[i]))
+            assertTrue("$name: $a made the blacks coloured: chroma +$worst", worst <= 8)
+            if (name == "normal") assertTrue("$name: blacks lifted: $a", out.indices.filter { it % 100 in 2 until 38 }.maxOf { luma(out[it]) } < 20)
+        }
+    }
+
     @Test fun recolorKeepsShadingAndChangesHue() {
         // A red object with shading: dark fold, mid tone, highlight.
         val px = intArrayOf(rgb(90, 15, 15), rgb(180, 30, 30), rgb(240, 120, 120))

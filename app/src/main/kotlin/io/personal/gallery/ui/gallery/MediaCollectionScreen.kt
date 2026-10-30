@@ -74,6 +74,8 @@ fun MediaCollectionScreen(
     reveal: RevealState,
     empty: @Composable () -> Unit,
     header: @Composable () -> Unit = {},
+    /** Своя верхняя строка вместо заголовка (например, строка поиска). */
+    topBar: (@Composable () -> Unit)? = null,
     /** Меню «Сначала большие / маленькие / По дате». */
     sortable: Boolean = source != MediaSource.Trash && source !is MediaSource.Large,
 ) {
@@ -141,6 +143,8 @@ fun MediaCollectionScreen(
                     listOf(MenuAction("Выбрать все", "action_select_all") { selection.selectAll(items.map { it.id }) }),
                 )
             }
+        } else if (topBar != null) {
+            topBar()
         } else {
             TitleBar(title = title, icon = titleIcon, onBack = onBack, menu = sortMenu)
         }
