@@ -1,0 +1,1130 @@
+{
+ "jixin0101/ObjectClear": {
+  "api": {
+   "named_endpoints": {
+    "/upload_and_reset": {
+     "parameters": [
+      {
+       "label": "Input",
+       "parameter_name": "image_input",
+       "parameter_has_default": false,
+       "parameter_default": null,
+       "type": {
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object",
+        "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "python_type": {
+        "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+        "description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "component": "Image",
+       "example_input": {
+        "path": "https://raw.githubusercontent.com/gradio-app/gradio/main/test/test_files/bus.png",
+        "meta": {
+         "_type": "gradio.FileData"
+        },
+        "orig_name": "bus.png",
+        "url": "https://raw.githubusercontent.com/gradio-app/gradio/main/test/test_files/bus.png"
+       }
+      }
+     ],
+     "returns": [
+      {
+       "label": "Image Info",
+       "type": {
+        "type": "string"
+       },
+       "python_type": {
+        "type": "str",
+        "description": ""
+       },
+       "component": "Textbox"
+      },
+      {
+       "label": "Input",
+       "type": {
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object",
+        "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "python_type": {
+        "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+        "description": ""
+       },
+       "component": "Image"
+      },
+      {
+       "label": "Mask Selection",
+       "type": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": []
+        }
+       },
+       "python_type": {
+        "type": "list[Literal[]]",
+        "description": ""
+       },
+       "component": "Dropdown"
+      }
+     ]
+    },
+    "/sam_refine": {
+     "parameters": [
+      {
+       "label": "Point Prompt",
+       "parameter_name": "point_prompt",
+       "parameter_has_default": true,
+       "parameter_default": "Positive",
+       "type": {
+        "enum": [
+         "Positive",
+         "Negative"
+        ],
+        "title": "Radio",
+        "type": "string"
+       },
+       "python_type": {
+        "type": "Literal['Positive', 'Negative']",
+        "description": ""
+       },
+       "component": "Radio",
+       "example_input": "Positive"
+      }
+     ],
+     "returns": [
+      {
+       "label": "Input",
+       "type": {
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object",
+        "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "python_type": {
+        "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+        "description": ""
+       },
+       "component": "Image"
+      }
+     ]
+    },
+    "/add_multi_mask": {
+     "parameters": [
+      {
+       "label": "Mask Selection",
+       "parameter_name": "mask_dropdown",
+       "parameter_has_default": true,
+       "parameter_default": [],
+       "type": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": []
+        }
+       },
+       "python_type": {
+        "type": "list[Literal[]]",
+        "description": ""
+       },
+       "component": "Dropdown",
+       "example_input": []
+      }
+     ],
+     "returns": [
+      {
+       "label": "Mask Selection",
+       "type": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": []
+        }
+       },
+       "python_type": {
+        "type": "list[Literal[]]",
+        "description": ""
+       },
+       "component": "Dropdown"
+      },
+      {
+       "label": "Input",
+       "type": {
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object",
+        "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "python_type": {
+        "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+        "description": ""
+       },
+       "component": "Image"
+      }
+     ]
+    },
+    "/remove_multi_mask": {
+     "parameters": [],
+     "returns": [
+      {
+       "label": "Mask Selection",
+       "type": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": []
+        }
+       },
+       "python_type": {
+        "type": "list[Literal[]]",
+        "description": ""
+       },
+       "component": "Dropdown"
+      },
+      {
+       "label": "Input",
+       "type": {
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object",
+        "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "python_type": {
+        "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+        "description": ""
+       },
+       "component": "Image"
+      }
+     ]
+    },
+    "/clear_click": {
+     "parameters": [],
+     "returns": [
+      {
+       "label": "Input",
+       "type": {
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object",
+        "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "python_type": {
+        "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+        "description": ""
+       },
+       "component": "Image"
+      }
+     ]
+    },
+    "/process": {
+     "parameters": [
+      {
+       "label": "Mask Selection",
+       "parameter_name": "mask_dropdown",
+       "parameter_has_default": true,
+       "parameter_default": [],
+       "type": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": []
+        }
+       },
+       "python_type": {
+        "type": "list[Literal[]]",
+        "description": ""
+       },
+       "component": "Dropdown",
+       "example_input": []
+      },
+      {
+       "label": "Guidance Scale",
+       "parameter_name": "guidance_scale",
+       "parameter_has_default": true,
+       "parameter_default": 2.5,
+       "type": {
+        "type": "number",
+        "description": "numeric value between 1 and 10"
+       },
+       "python_type": {
+        "type": "float",
+        "description": ""
+       },
+       "component": "Slider",
+       "example_input": 1
+      },
+      {
+       "label": "Seed Value",
+       "parameter_name": "seed",
+       "parameter_has_default": true,
+       "parameter_default": 300000,
+       "type": {
+        "type": "number",
+        "description": "numeric value between 0 and 1000000"
+       },
+       "python_type": {
+        "type": "float",
+        "description": ""
+       },
+       "component": "Slider",
+       "example_input": 0
+      },
+      {
+       "label": "Num Inference Steps",
+       "parameter_name": "num_inference_steps",
+       "parameter_has_default": true,
+       "parameter_default": 20,
+       "type": {
+        "type": "number",
+        "description": "numeric value between 1 and 40"
+       },
+       "python_type": {
+        "type": "float",
+        "description": ""
+       },
+       "component": "Slider",
+       "example_input": 1
+      }
+     ],
+     "returns": [
+      {
+       "label": "Output",
+       "type": {
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object",
+        "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "python_type": {
+        "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+        "description": ""
+       },
+       "component": "Image"
+      },
+      {
+       "label": "Comparison",
+       "type": {
+        "$defs": {
+         "ImageData": {
+          "description": "For input, either path or url must be provided. For output, path is always provided.",
+          "properties": {
+           "path": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null,
+            "description": "Path to a local file",
+            "title": "Path"
+           },
+           "url": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null,
+            "description": "Publicly available url or base64 encoded image",
+            "title": "Url"
+           },
+           "size": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null,
+            "description": "Size of image in bytes",
+            "title": "Size"
+           },
+           "orig_name": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null,
+            "description": "Original filename",
+            "title": "Orig Name"
+           },
+           "mime_type": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null,
+            "description": "mime type of image",
+            "title": "Mime Type"
+           },
+           "is_stream": {
+            "default": false,
+            "description": "Can always be set to False",
+            "title": "Is Stream",
+            "type": "boolean"
+           },
+           "meta": {
+            "additionalProperties": true,
+            "default": {
+             "_type": "gradio.FileData"
+            },
+            "title": "Meta",
+            "type": "object"
+           }
+          },
+          "title": "ImageData",
+          "type": "object"
+         }
+        },
+        "anyOf": [
+         {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+           {
+            "anyOf": [
+             {
+              "$ref": "#/$defs/ImageData"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           {
+            "anyOf": [
+             {
+              "$ref": "#/$defs/ImageData"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          ],
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "SliderData",
+        "additional_description": null
+       },
+       "python_type": {
+        "type": "tuple[dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any)) | None, dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any)) | None] | None",
+        "description": ""
+       },
+       "component": "Imageslider"
+      }
+     ]
+    },
+    "/pre_update_input_image": {
+     "parameters": [],
+     "returns": [
+      {
+       "label": "Input",
+       "type": {
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object",
+        "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+       },
+       "python_type": {
+        "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+        "description": ""
+       },
+       "component": "Image"
+      }
+     ]
+    }
+   },
+   "unnamed_endpoints": {}
+  },
+  "runs": [
+   {
+    "case": "coffee_spoon",
+    "s": 4.5
+   },
+   {
+    "case": "coffee_cup",
+    "s": 4.7
+   },
+   {
+    "case": "astronaut_shuttle",
+    "s": 4.8
+   },
+   {
+    "case": "rocket_mast",
+    "error": "AppError: You have exceeded your ZeroGPU quota (60s requested vs. 0s left). Try again in 0:00:00. Authenticate with a Hugging Face token for more quota - https://huggingface.co/settings/tokens"
+   },
+   {
+    "case": "astronaut_helmet",
+    "error": "AppError: You have exceeded your ZeroGPU quota (60s requested vs. 0s left). Try again in 0:00:00. Authenticate with a Hugging Face token for more quota - https://huggingface.co/settings/tokens"
+   }
+  ]
+ },
+ "theSure/Omnieraser": {
+  "error": "ValueError: The current space is in the invalid state: RUNTIME_ERROR. Please contact the owner to fix this."
+ }
+}
