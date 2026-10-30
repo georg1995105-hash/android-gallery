@@ -13,6 +13,7 @@ import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.ObjectMask
+import io.personal.gallery.core.edit.PoissonBlend
 import io.personal.gallery.data.inpaint.RemoteEraser
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
@@ -103,7 +104,10 @@ object ObjectRemover {
                     InpaintMath.dilationPx(side), plan, box, inpainter, started, isCancelled)
             }
             coverMask = PhotoRenderer.maskBitmap(margin + strokes, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, spread)
-            inpainter.inpaint(input!!, mask!!, isCancelled, surfaceHole = coverMask)
+            val size = LamaInpainter.SIZE
+            val before = IntArray(size * size).also { input!!.getPixels(it, 0, size, 0, 0, size, size) }
+            val out = inpainter.inpaint(input!!, mask!!, isCancelled, surfaceHole = coverMask)
+            if (inpainter.lastSurfaceComplete) out else blended(out, before, cells(mask!!, size, size))
         } finally {
             input?.recycle()
             mask?.recycle()
@@ -119,8 +123,8 @@ object ObjectRemover {
 
     /**
      * Облачное удаление ([CloudEraser]): фрагмент вокруг дыры с контекстом в половину её размера (до [CLOUD_SIDE]),
-     * та же дыра (маска с запасом), что у LaMa. Облако может слегка сдвинуть цвета всего кадра — сдвиг измеряется
-     * в кольце вокруг дыры и вычитается, чтобы на краю наложения не было ступеньки.
+     * та же дыра (маска с запасом), что у LaMa. Облако может слегка сдвинуть цвета — результат согласуется
+     * с окружением ([PoissonBlend]), чтобы на краю наложения не было ступеньки.
      */
     private fun removeCloud(
         context: Context,
@@ -188,7 +192,7 @@ object ObjectRemover {
                 else Bitmap.createScaledBitmap(raw, cw, ch, true).also { raw.recycle() }
             val before = IntArray(cw * ch).also { input.getPixels(it, 0, cw, 0, 0, cw, ch) }
             val after = IntArray(cw * ch).also { result.getPixels(it, 0, cw, 0, 0, cw, ch) }
-            matchRing(before, after, hole, cw, ch)
+            PoissonBlend.correct(before, after, cw, ch, hole)
             result.setPixels(after, 0, cw, 0, 0, cw, ch)
             val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
                 margin = margin, spread = spread)
@@ -203,49 +207,16 @@ object ObjectRemover {
     }
 
     /**
-     * Сдвиг цвета результата облака: среднее отличие от исходника по каналам в кольце 3–16 клеток вокруг дыры
-     * вычитается из всего результата. Без кольца (дыра на весь кадр) — ничего не меняется.
+     * Заливка LaMa, согласованная с окружением ([PoissonBlend]): на крупной дыре модель уводит тон середины,
+     * и при увеличении место удаления видно пятном.
      */
-    private fun matchRing(before: IntArray, after: IntArray, hole: BooleanArray, w: Int, h: Int) {
-        val dist = IntArray(w * h) { if (hole[it]) 0 else Int.MAX_VALUE }
-        val queue = IntArray(w * h)
-        var head = 0
-        var tail = 0
-        for (i in hole.indices) if (hole[i]) queue[tail++] = i
-        while (head < tail) {
-            val i = queue[head++]
-            val d = dist[i] + 1
-            if (d > 16) continue
-            val x = i % w
-            val y = i / w
-            if (x > 0 && dist[i - 1] > d) { dist[i - 1] = d; queue[tail++] = i - 1 }
-            if (x < w - 1 && dist[i + 1] > d) { dist[i + 1] = d; queue[tail++] = i + 1 }
-            if (y > 0 && dist[i - w] > d) { dist[i - w] = d; queue[tail++] = i - w }
-            if (y < h - 1 && dist[i + w] > d) { dist[i + w] = d; queue[tail++] = i + w }
-        }
-        val sum = LongArray(3)
-        var count = 0
-        for (i in hole.indices) {
-            if (dist[i] !in 3..16) continue
-            val a = before[i]
-            val b = after[i]
-            sum[0] += ((b shr 16) and 255) - ((a shr 16) and 255)
-            sum[1] += ((b shr 8) and 255) - ((a shr 8) and 255)
-            sum[2] += (b and 255) - (a and 255)
-            count++
-        }
-        if (count < 32) return
-        val dr = (sum[0] / count).toInt()
-        val dg = (sum[1] / count).toInt()
-        val db = (sum[2] / count).toInt()
-        if (dr == 0 && dg == 0 && db == 0) return
-        for (i in after.indices) {
-            val p = after[i]
-            val r = (((p shr 16) and 255) - dr).coerceIn(0, 255)
-            val g = (((p shr 8) and 255) - dg).coerceIn(0, 255)
-            val b = ((p and 255) - db).coerceIn(0, 255)
-            after[i] = (p and -0x1000000) or (r shl 16) or (g shl 8) or b
-        }
+    private fun blended(out: Bitmap, original: IntArray, hole: BooleanArray): Bitmap {
+        val w = out.width
+        val h = out.height
+        val px = IntArray(w * h).also { out.getPixels(it, 0, w, 0, 0, w, h) }
+        if (!PoissonBlend.correct(original, px, w, h, hole)) return out
+        out.recycle()
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     private fun cells(m: Bitmap, w: Int, h: Int): BooleanArray {
@@ -338,6 +309,7 @@ object ObjectRemover {
             val todo = hole.copyOf()
             val pixels = IntArray(cw * ch)
             canvas.getPixels(pixels, 0, cw, 0, 0, cw, ch)
+            val original = pixels.copyOf()
             var modelMs = 0L
             var surface = true
             val maskBytes = ByteBuffer.allocate(win * win)
@@ -378,6 +350,7 @@ object ObjectRemover {
                     todo[i] = false
                 }
             }
+            if (!surface) PoissonBlend.correct(original, pixels, cw, ch, hole)
             canvas.setPixels(pixels, 0, cw, 0, 0, cw, ch)
             val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
                 feather = !surface, margin = margin, spread = spread)
