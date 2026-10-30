@@ -143,7 +143,11 @@ class FlatEraserTest {
                     600, 400, scale = 1f, patches = mapOf(result.annotation.patchKey to result.patch))
                 var maximum = 0
                 for (y in 0 until 400) for (x in 0 until 600) {
-                    if (x < 24 || x > 571 || y < top-1 || y > bottom+1 || (x-300)*(x-300)+(y-225)*(y-225) < 36) {
+                    // The selected object's own halo (antialiased letter edge) may be replaced with it; nothing else.
+                    val halo = result.annotation.margin.any { m ->
+                        (-1..1).any { dy -> (-1..1).any { dx -> ObjectMask.contains(m.points, NPoint((x + dx + .5f) / 600f, (y + dy + .5f) / 400f)) } }
+                    }
+                    if (!halo && (x < 24 || x > 571 || y < top-1 || y > bottom+1 || (x-300)*(x-300)+(y-225)*(y-225) < 36)) {
                         assertEquals("$name changed unselected $x,$y", original.getPixel(x,y), out.getPixel(x,y))
                     }
                     val inset = if (name == "tight_bar") 1 else 10

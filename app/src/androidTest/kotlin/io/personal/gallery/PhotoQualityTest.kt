@@ -202,7 +202,8 @@ class PhotoQualityTest {
             val px = x + .5f
             val py = y + .5f
             val side = maxOf(a.region.width * full.width, a.region.height * full.height)
-            return a.strokes.filter { !it.erase }.any { stroke ->
+            // The object margin (halo, letter outline) is replaced with the selection; it is part of the model hole.
+            return (a.strokes + a.margin).filter { !it.erase }.any { stroke ->
                 // Adaptive margins are filled contours, not dots. Independently check their interiors
                 // and segment distances; retain the two-pixel guard for rasterization at the boundary.
                 if (stroke.fill && ObjectMask.contains(stroke.points, NPoint(px / full.width, py / full.height))) return@any true
