@@ -276,6 +276,7 @@ object PhotoRenderer {
                     val cv = Canvas(it)
                     drawMaskStrokes(cv, a.margin, srcW, srcH, local, scale, 0f, 0f, antiAlias = false)
                     drawMaskStrokes(cv, a.strokes, srcW, srcH, local, scale, a.spread, 0f, antiAlias = false)
+                    drawMaskStrokes(cv, a.guard, srcW, srcH, local, scale, 0f, 0f, antiAlias = false)
                 }
                 val offset = IntArray(2)
                 mask = replaced.extractAlpha(Paint().apply {

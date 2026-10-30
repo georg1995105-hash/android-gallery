@@ -208,7 +208,12 @@ class FlatEraserTest {
             for (y in 0 until h) for (x in 0 until w) {
                 val rowAbove = y in 190..214 && x in 100..(110 + p.measureText(rows[target - 1]).toInt() + 4)
                 val rowBelow = y in 251..275 && x in 100..(110 + p.measureText(rows[target + 1]).toInt() + 4)
-                if ((rowAbove || rowBelow) && decoded.getPixel(x, y) != out.getPixel(x, y)) neighbour++
+                // The blend band may retouch the card between rows by JPEG-noise levels; letters must stay.
+                if ((rowAbove || rowBelow)) {
+                    val o = decoded.getPixel(x, y); val r = out.getPixel(x, y)
+                    if (maxOf(abs(((o shr 16) and 255) - ((r shr 16) and 255)), abs(((o shr 8) and 255) - ((r shr 8) and 255)),
+                            abs((o and 255) - (r and 255))) > 12) neighbour++
+                }
                 if (x in 112..(110 + textW.toInt()) && y in 222..244) {
                     val c = out.getPixel(x, y)
                     maximum = maxOf(maximum, abs(((c shr 16) and 255) - 244), abs(((c shr 8) and 255) - 240), abs((c and 255) - 232))

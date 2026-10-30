@@ -88,26 +88,28 @@ object ObjectRemover {
         val spread = minOf(InpaintMath.spreadPx(side), maxOf(1.5f, half * 0.35f))
         val grow = minOf(InpaintMath.dilationPx(side), maxOf(3f, half * 0.75f))
         var margin = emptyList<MaskStroke>()
+        var guard = emptyList<MaskStroke>()
         val patch = try {
             checkCancellation()
             // Larger model-only hole suppresses halo/letter hallucinations. The margin is also replaced on screen:
             // otherwise a letter outline just outside the selection stays where the text was erased.
-            val margins = margin(input!!, strokes, region, srcW, srcH, grow)
-            margin = margins.second
-            val used = margins.first + strokes
+            val margins = margin(input!!, strokes, region, srcW, srcH, grow, spread)
+            margin = margins.halo
+            guard = margins.guard
+            val used = margins.model + strokes + guard
             mask = PhotoRenderer.maskBitmap(used, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, grow)
             if (cloud != null) {
                 input?.recycle(); input = null
-                return removeCloud(context, uri, source, previous, patches, strokes, margin, spread,
+                return removeCloud(context, uri, source, previous, patches, strokes, margin, guard, spread,
                     grow, cloud, started, isCancelled)
             }
             tiledPlan(mask!!, px, srcW, srcH)?.let { (plan, box) ->
                 input?.recycle(); input = null
                 mask?.recycle(); mask = null
-                return removeTiled(context, uri, source, previous, patches, strokes, margins.first, margin, spread,
+                return removeTiled(context, uri, source, previous, patches, strokes, margins.model, margin, guard, spread,
                     grow, plan, box, inpainter, started, isCancelled)
             }
-            coverMask = PhotoRenderer.maskBitmap(margin + strokes, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, spread)
+            coverMask = PhotoRenderer.maskBitmap(margin + strokes + guard, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, spread)
             val size = LamaInpainter.SIZE
             val before = IntArray(size * size).also { input!!.getPixels(it, 0, size, 0, 0, size, size) }
             val out = inpainter.inpaint(input!!, mask!!, isCancelled, surfaceHole = coverMask)
@@ -118,7 +120,7 @@ object ObjectRemover {
             coverMask?.recycle()
         }
         val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
-            feather = !inpainter.lastSurfaceComplete, margin = margin, spread = spread)
+            feather = !inpainter.lastSurfaceComplete, margin = margin, spread = spread, guard = guard)
         return Result(annotation, patch, inpainter.lastRunMs, (System.nanoTime() - started) / 1_000_000)
     }
 
@@ -138,6 +140,7 @@ object ObjectRemover {
         patches: Map<String, Bitmap>,
         strokes: List<MaskStroke>,
         margin: List<MaskStroke>,
+        guard: List<MaskStroke>,
         spread: Float,
         grow: Float,
         cloud: RemoteEraser,
@@ -184,7 +187,7 @@ object ObjectRemover {
         var result: Bitmap? = null
         var done = false
         try {
-            val holeBitmap = PhotoRenderer.maskBitmap(margin + strokes, region, srcW, srcH, cw, ch, grow)
+            val holeBitmap = PhotoRenderer.maskBitmap(margin + strokes + guard, region, srcW, srcH, cw, ch, grow)
             val hole = try { cells(holeBitmap, cw, ch) } finally { holeBitmap.recycle() }
             val maskPixels = IntArray(cw * ch) { if (hole[it]) -1 else -0x1000000 }
             val mask = Bitmap.createBitmap(maskPixels, cw, ch, Bitmap.Config.ARGB_8888)
@@ -199,7 +202,7 @@ object ObjectRemover {
             PoissonBlend.correct(before, after, cw, ch, hole)
             result.setPixels(after, 0, cw, 0, 0, cw, ch)
             val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
-                margin = margin, spread = spread)
+                margin = margin, spread = spread, guard = guard)
             done = true
             return Result(annotation, result, modelMs, (System.nanoTime() - started) / 1_000_000)
         } catch (e: OutOfMemoryError) {
@@ -228,7 +231,8 @@ object ObjectRemover {
         val size = LamaInpainter.SIZE
         val m = PhotoRenderer.maskBitmap(strokes.map { it.copy(exact = true) }, region, srcW, srcH, size, size, 0f)
         val hole = try { cells(m, size, size) } finally { m.recycle() }
-        val cell = maxOf(region.width * srcW, region.height * srcH) / size
+        // Область не квадратная: клетки по осям разные; меньшая — без завышения толщины тонкой строки.
+        val cell = minOf(region.width * srcW, region.height * srcH) / size
         return InpaintTiling.halfThickness(hole, size, size) * cell
     }
 
@@ -266,6 +270,7 @@ object ObjectRemover {
         strokes: List<MaskStroke>,
         modelMargin: List<MaskStroke>,
         margin: List<MaskStroke>,
+        guard: List<MaskStroke>,
         spread: Float,
         grow: Float,
         plan: InpaintTiling.Plan,
@@ -317,7 +322,7 @@ object ObjectRemover {
         }
         var done = false
         try {
-            val holeBitmap = PhotoRenderer.maskBitmap(modelMargin + strokes, region, srcW, srcH, cw, ch, grow)
+            val holeBitmap = PhotoRenderer.maskBitmap(modelMargin + strokes + guard, region, srcW, srcH, cw, ch, grow)
             val hole = try { cells(holeBitmap, cw, ch) } finally { holeBitmap.recycle() }
             val todo = hole.copyOf()
             val pixels = IntArray(cw * ch)
@@ -366,7 +371,7 @@ object ObjectRemover {
             if (!surface) PoissonBlend.correct(original, pixels, cw, ch, hole)
             canvas.setPixels(pixels, 0, cw, 0, 0, cw, ch)
             val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
-                feather = !surface, margin = margin, spread = spread)
+                feather = !surface, margin = margin, spread = spread, guard = guard)
             done = true
             return Result(annotation, canvas, modelMs, (System.nanoTime() - started) / 1_000_000)
         } catch (e: OutOfMemoryError) {
@@ -382,33 +387,131 @@ object ObjectRemover {
      * закрашенные контуры в долях исходника: весь запас для модели и только кайму (обводка букв, ореол) для
      * наложения — ровную поверхность вокруг заменять на экране незачем.
      */
-    private fun margin(input: Bitmap, strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, grow: Float): Pair<List<MaskStroke>, List<MaskStroke>> {
+    private class Margins(val model: List<MaskStroke>, val halo: List<MaskStroke>, val guard: List<MaskStroke>)
+
+    /**
+     * Запас вокруг маски [strokes] на сетке модели: свечение, тень, мягкий край объекта и ровная поверхность рядом
+     * ([InpaintMargin.grow]) — без него LaMa продолжает ореол внутрь дыры («призрак» объекта). Возвращает точные
+     * закрашенные контуры в долях исходника: весь запас для модели, только кайму (обводка букв, ореол) для
+     * наложения и «защиту» — чужие детали рядом (соседние строки списка, буквы, предметы), не касающиеся
+     * выделения: они не входят ни в дыру модели (остаются ей контекстом), ни в наложение.
+     */
+    private fun margin(input: Bitmap, strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, grow: Float, spread: Float): Margins {
         val size = LamaInpainter.SIZE
         val holeMask = PhotoRenderer.maskBitmap(strokes, region, srcW, srcH, size, size, grow)
-        val hole = try { cells(holeMask, size, size) } finally { holeMask.recycle() }
-        if (hole.none { it }) return emptyList<MaskStroke>() to emptyList()
+        val grownHole = try { cells(holeMask, size, size) } finally { holeMask.recycle() }
+        if (grownHole.none { it }) return Margins(emptyList(), emptyList(), emptyList())
+        val selMask = PhotoRenderer.maskBitmap(strokes.map { it.copy(exact = true) }, region, srcW, srcH, size, size, 0f)
+        val selection = try { cells(selMask, size, size) } finally { selMask.recycle() }
         val erased = strokes.filter { it.erase }
-        val blocked = if (erased.isEmpty()) null else {
-            val m = PhotoRenderer.modelMask(erased.map { it.copy(erase = false, exact = true) }, region, srcW, srcH, size)
-            try { cells(m, size, size) } finally { m.recycle() }
-        }
         val pixels = IntArray(size * size)
         input.getPixels(pixels, 0, size, 0, 0, size, size)
+        val foreign = foreignDetails(pixels, selection, grownHole, size)
+        val blocked = BooleanArray(size * size) { foreign[it] }
+        if (erased.isNotEmpty()) {
+            val m = PhotoRenderer.modelMask(erased.map { it.copy(erase = false, exact = true) }, region, srcW, srcH, size)
+            val e = try { cells(m, size, size) } finally { m.recycle() }
+            for (i in e.indices) if (e[i]) blocked[i] = true
+        }
+        val hole = BooleanArray(size * size) { grownHole[it] && !foreign[it] }
         // Ширина обводки — пиксель сетки модели в долях длинной стороны исходника.
         val width = region.width * srcW / size / maxOf(srcW, srcH)
-        fun outlines(grown: BooleanArray): List<MaskStroke> =
-            if (grown.contentEquals(hole)) emptyList()
-            else ObjectMask.outlines(grown, size, size).filter { it.size >= 3 }.map { outline ->
+        fun polygons(mask: BooleanArray, erase: Boolean): List<MaskStroke> =
+            ObjectMask.outlines(mask, size, size).filter { it.size >= 3 }.map { outline ->
                 MaskStroke(outline.map { NPoint(region.left + it.x * region.width, region.top + it.y * region.height) },
-                    width, erase = false, fill = true, exact = true)
+                    width, erase = erase, fill = true, exact = true)
             }
+        fun outlines(grown: BooleanArray): List<MaskStroke> = if (grown.contentEquals(hole)) emptyList() else polygons(grown, false)
         val model = outlines(InpaintMargin.grow(pixels, hole, size, blocked))
         // On screen only a narrow rim (twice the blend band): a letter outline or glow, never a neighbouring surface
         // whose colour merely differs from the ring median far away.
         val side = InpaintMargin.extent(hole, size).coerceAtLeast(1)
         val regionSide = maxOf(region.width * srcW, region.height * srcH)
-        val rim = 2 * minOf(InpaintMath.spreadPx(regionSide), maxOf(1.5f, selectionHalfThickness(strokes, region, srcW, srcH) * 0.35f)) * size / regionSide
+        val rim = 2 * spread * size / regionSide
         val halo = outlines(InpaintMargin.grow(pixels, hole, size, blocked, halo = minOf(InpaintMargin.HALO, rim / side), flatReach = 0f))
-        return model to halo
+        val guard = if (foreign.none { it }) emptyList() else polygons(foreign, true)
+        return Margins(model, halo, guard)
+    }
+
+    /**
+     * Детали (заметно отличаются от фона вокруг выделения), которые попали в зону запаса [near], но не касаются
+     * самого выделения [selection]: соседние буквы и предметы. Свои обводка и ореол выделения его касаются.
+     * Захватывается и сглаженный край деталей (1 клетка).
+     */
+    private fun foreignDetails(pixels: IntArray, selection: BooleanArray, near: BooleanArray, size: Int): BooleanArray {
+        val n = size * size
+        val out = BooleanArray(n)
+        // Фон — медиана кольца 2..8 клеток вокруг выделения.
+        val dist = IntArray(n) { if (selection[it]) 0 else Int.MAX_VALUE }
+        val queue = IntArray(n)
+        var head = 0
+        var tail = 0
+        for (i in 0 until n) if (selection[i]) queue[tail++] = i
+        while (head < tail) {
+            val i = queue[head++]
+            val d = dist[i] + 1
+            if (d > 8) continue
+            val x = i % size
+            val y = i / size
+            if (x > 0 && dist[i - 1] > d) { dist[i - 1] = d; queue[tail++] = i - 1 }
+            if (x < size - 1 && dist[i + 1] > d) { dist[i + 1] = d; queue[tail++] = i + 1 }
+            if (y > 0 && dist[i - size] > d) { dist[i - size] = d; queue[tail++] = i - size }
+            if (y < size - 1 && dist[i + size] > d) { dist[i + size] = d; queue[tail++] = i + size }
+        }
+        val hist = Array(3) { IntArray(256) }
+        var count = 0
+        for (i in 0 until n) if (dist[i] in 2..8) {
+            val p = pixels[i]; hist[0][(p shr 16) and 255]++; hist[1][(p shr 8) and 255]++; hist[2][p and 255]++; count++
+        }
+        if (count < 32) return out
+        val med = IntArray(3) { ch -> var acc = 0; var v = 0; while (v < 255 && acc + hist[ch][v] <= count / 2) { acc += hist[ch][v]; v++ }; v }
+        val detail = BooleanArray(n) { i ->
+            !selection[i] && pixels[i].let { p ->
+                maxOf(kotlin.math.abs(((p shr 16) and 255) - med[0]), kotlin.math.abs(((p shr 8) and 255) - med[1]), kotlin.math.abs((p and 255) - med[2])) > 40
+            }
+        }
+        // Компоненты деталей (8 соседей); касается выделения — своя, иначе чужая (если заходит в зону [near]).
+        val label = IntArray(n)
+        var current = 0
+        val members = IntArray(n)
+        for (start in 0 until n) {
+            if (!detail[start] || label[start] != 0) continue
+            current++
+            var top = 0
+            var m = 0
+            queue[top++] = start
+            label[start] = current
+            var touches = false
+            var inNear = false
+            while (top > 0) {
+                val i = queue[--top]
+                members[m++] = i
+                if (near[i]) inNear = true
+                val x = i % size
+                val y = i / size
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue
+                    val j = ny * size + nx
+                    if (selection[j]) touches = true
+                    if (detail[j] && label[j] == 0) { label[j] = current; queue[top++] = j }
+                }
+            }
+            if (touches || !inNear) continue
+            for (k in 0 until m) {
+                val i = members[k]
+                val x = i % size
+                val y = i / size
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue
+                    val j = ny * size + nx
+                    if (!selection[j]) out[j] = true
+                }
+            }
+        }
+        return out
     }
 }
