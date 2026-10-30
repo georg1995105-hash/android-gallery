@@ -132,4 +132,17 @@ class FlatSurfaceInpaintTest {
         val output = IntArray(source.size) { rgb(77) }
         assertEquals(0, FlatSurfaceInpaint.restore(source, hole, n, output))
     }
+
+    @Test fun rowCrossingTheWholeWindowFillsFromAboveAndBelow() {
+        // A high-resolution window in the middle of a long list row: the hole touches the left and right borders.
+        val card = 236
+        val hole = BooleanArray(n * n) { i -> i / n in 70..84 }
+        val source = IntArray(n * n) { i -> if (hole[i]) (if (i % 6 < 3) rgb(30) else rgb(card)) else rgb(card) }
+        for (row in listOf(50..60, 94..104)) for (x in 0 until n) for (y in row) if (x % 5 < 3 && (y + x / 5) % 3 != 0) source[y * n + x] = rgb(25)
+        val output = source.copyOf()
+        assertEquals(FlatSurfaceInpaint.lastReject ?: "", hole.count { it }, FlatSurfaceInpaint.restore(source, hole, n, output))
+        // A two-tone boundary along the row (dark above, light below) is not a flat card.
+        val split = IntArray(n * n) { i -> rgb(if (i / n < 77) 40 else 236) }
+        assertEquals(0, FlatSurfaceInpaint.restore(split, hole, n, split.copyOf()))
+    }
 }

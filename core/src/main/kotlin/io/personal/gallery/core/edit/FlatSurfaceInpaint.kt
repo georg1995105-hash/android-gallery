@@ -118,7 +118,12 @@ object FlatSurfaceInpaint {
             sides[side]++
             if ((0..2).all { abs(channel(i, it) - prediction(i, it)) <= 6 }) good[side]++
         }
-        if (sides.count { it >= 8 } < 3 || (0..3).any { sides[it] >= 8 && good[it] < sides[it] * .65 }) { lastReject = "sides"; return null }
+        // A hole cut by the window border (a list row crossing a high-resolution window) has no ring on that side;
+        // the remaining sides must still agree. Fewer than two sides is never enough.
+        val open = listOf(minX > 0, maxX < size - 1, minY > 0, maxY < size - 1).count { it }
+        if (open < 2 || sides.count { it >= 8 } < min(3, open) || (0..3).any { sides[it] >= 8 && good[it] < sides[it] * .65 }) {
+            lastReject = "sides ${sides.toList()} good ${good.toList()}"; return null
+        }
         return Array(3) { fit[it]!! }
     }
 

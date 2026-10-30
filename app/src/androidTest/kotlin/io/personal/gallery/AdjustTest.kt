@@ -122,8 +122,8 @@ class AdjustTest {
             val w = warmer.getPixel(300, 40)
             assertTrue("Temperature did not warm: ${Integer.toHexString(w)}", Color.red(w) > Color.blue(w) + 8)
             // Sharpening raises the edge contrast but leaves flat areas exactly as they were.
-            val edgeBefore = abs(luma(image.getPixel(238, 300)) - luma(image.getPixel(242, 300)))
-            val edgeAfter = abs(luma(sharper.getPixel(238, 300)) - luma(sharper.getPixel(242, 300)))
+            val edgeBefore = abs(luma(image.getPixel(239, 300)) - luma(image.getPixel(241, 300)))
+            val edgeAfter = abs(luma(sharper.getPixel(239, 300)) - luma(sharper.getPixel(241, 300)))
             assertTrue("Sharpness did not act on the edge: $edgeBefore -> $edgeAfter", edgeAfter > edgeBefore)
             assertEquals(image.getPixel(300, 40), sharper.getPixel(300, 40))
             logShot("adjust_exposure", brighter)
@@ -162,8 +162,10 @@ class AdjustTest {
         compose.onNodeWithText("Цвет").performScrollTo().performClick()
         if (compose.onAllNodesWithTag("recolor_manual").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithTag("recolor_manual").performClick()
         compose.onNodeWithTag("editor_canvas").performTouchInput {
-            down(Offset(width * .3f, height * .5f))
-            moveTo(Offset(width * .3f, height * .55f), delayMillis = 40)
+            // The square photo fits the shorter side; the shirt is left of the centre on any screen shape.
+            val side = minOf(width, height).toFloat()
+            down(center + Offset(-side * .2f, 0f))
+            moveTo(center + Offset(-side * .2f, side * .05f), delayMillis = 40)
             up()
         }
         compose.waitUntil(10_000) { state().maskStrokes.isNotEmpty() }
