@@ -55,8 +55,7 @@ class GalleryPerfTest {
 
     private fun waitGrid() {
         try {
-            compose.waitUntil(60_000) { compose.onAllNodes(hasTestTag("media_grid")).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasTestTag("media_${ids.first()}")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(60_000) { compose.onAllNodes(hasTestTag("media_grid")).fetchSemanticsNodes().isNotEmpty() && visibleFixture() != null }
         } catch (e: Throwable) {
             val library = (testContext.applicationContext as GalleryApp).container.media.library.value
             val tags = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("any tag") { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.TestTag) })
@@ -65,6 +64,14 @@ class GalleryPerfTest {
                 "first fixture in library ${ids.first() in library.byId}, tags $tags")
             throw e
         }
+    }
+
+    /** Первая видимая в сетке фикстура (порядок сетки — по дате добавления в MediaStore). */
+    private fun visibleFixture(): Long? {
+        val wanted = ids.toHashSet()
+        return compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("fixture") { node ->
+            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.removePrefix("media_")?.toLongOrNull() in wanted
+        }).fetchSemanticsNodes().firstOrNull()?.config?.get(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.removePrefix("media_")?.toLong()
     }
 
     @Test fun startScrollOpenAddDeleteAndMemory() {
@@ -94,7 +101,7 @@ class GalleryPerfTest {
         val opens = ArrayList<Long>()
         repeat(10) {
             val o = System.nanoTime()
-            compose.onAllNodesWithTag("media_${ids.first()}").onFirst().performClick()
+            compose.onAllNodesWithTag("media_${visibleFixture()}").onFirst().performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("viewer_pager")).fetchSemanticsNodes().isNotEmpty() }
             opens += (System.nanoTime() - o) / 1_000_000
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
