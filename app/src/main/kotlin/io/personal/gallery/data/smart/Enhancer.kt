@@ -119,20 +119,20 @@ class Enhancer(context: Context, val scale: Int = 2) : Closeable {
     private fun protectText(input: Bitmap, out: Bitmap, text: List<RectF>) {
         val feather = 8
         for (box in text) {
-            val s = scale
-            val inner = Rect(floor(box.left * s - 2 * s).toInt(), floor(box.top * s - 2 * s).toInt(), ceil(box.right * s + 2 * s).toInt(), ceil(box.bottom * s + 2 * s).toInt())
+            val k = scale
+            val inner = Rect(floor(box.left * k - 2 * k).toInt(), floor(box.top * k - 2 * k).toInt(), ceil(box.right * k + 2 * k).toInt(), ceil(box.bottom * k + 2 * k).toInt())
             val area = Rect(inner.left - feather, inner.top - feather, inner.right + feather, inner.bottom + feather)
             if (!area.intersect(0, 0, out.width, out.height)) continue
             val aw = area.width()
             val ah = area.height()
             val safe = Bitmap.createBitmap(aw, ah, Bitmap.Config.ARGB_8888)
             // Источник — целые пиксели входа, накрывающие область; лишнее по краям уходит за пределы холста.
-            val sl = area.left / s
-            val st = area.top / s
-            val sr = (area.right + s - 1) / s
-            val sb = (area.bottom + s - 1) / s
+            val sl = area.left / k
+            val st = area.top / k
+            val sr = (area.right + k - 1) / k
+            val sb = (area.bottom + k - 1) / k
             Canvas(safe).drawBitmap(input, Rect(sl, st, sr, sb),
-                RectF((sl * s - area.left).toFloat(), (st * s - area.top).toFloat(), (sr * s - area.left).toFloat(), (sb * s - area.top).toFloat()),
+                RectF((sl * k - area.left).toFloat(), (st * k - area.top).toFloat(), (sr * k - area.left).toFloat(), (sb * k - area.top).toFloat()),
                 Paint(Paint.FILTER_BITMAP_FLAG))
             val s = IntArray(aw * ah).also { safe.getPixels(it, 0, aw, 0, 0, aw, ah) }
             safe.recycle()
