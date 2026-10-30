@@ -44,6 +44,7 @@ SHA-256 в `smart.sha256`, скачиваются при сборке `fetch_sma
 | `concepts.bin`, `concepts.txt` | Векторы 188 понятий словаря `tools/smart/concepts.tsv` (8 шаблонов подсказок) | — | 0,2 МБ |
 | `ocr_det.onnx` | PP-OCRv5 mobile det (PaddlePaddle) | Apache-2.0 | 4,8 МБ |
 | `ocr_rec.onnx`, `ocr_dict.txt` | eslav PP-OCRv5 mobile rec: русский, украинский, белорусский, английский | Apache-2.0 | 7,9 МБ |
+| `enhance_x4.onnx` | 4xNomosUni_span_multijpg (Phhofm, SPAN, обучена на фото с JPEG), окно 512 → 2048, веса float16 | CC-BY-4.0 (автор Philip Hofmann) | ~0,8 МБ |
 | `enhance_x2.onnx` | 2xNomosUni_span_multijpg_ldl (Phhofm, SPAN, обучена на фото с JPEG), окно 512 → 1024, веса float16 | CC-BY-4.0 (автор Philip Hofmann) | 0,8 МБ |
 
 Почему эти модели (30.10.2026):
@@ -56,5 +57,9 @@ SHA-256 в `smart.sha256`, скачиваются при сборке `fetch_sma
   RealPLKSR 8126 мс (лицо 0,114, кот 0,188); RealESRGAN x2plus 3588 мс; NomosUni Compact 677 мс (лицо 0,097,
   кот 0,213); **NomosUni SPAN ldl 496 мс** (лицо 0,105, кот 0,188, скриншот 0,099); аниме-модели HFA2k — мазки,
   отклонены. Выбрана SPAN: в 16 раз быстрее при том же качестве шерсти и лучшем лице, без выдуманных букв.
+  4× (выпуск `models-smart-3`, `EVAL_SCALE=4`, вход в 4 раза меньше, смазан и пережат JPEG 55; LPIPS / мс на 128×128):
+  RealESRGAN x4plus 0,242 / 2523 мс (резче, но искажает лицо, в 30 раз медленнее); realesr-general-x4v3 0,343 / 143 мс
+  («замыливает»); **4xNomosUni_span_multijpg 0,351 / 80 мс** (естественные лицо и глаз кота, JPEG-блоки убраны);
+  4xNomos2_hq_mosr 0,452 — полосы. Выбрана SPAN.
   Ранее (13 моделей, `tools/enhance`): HAT и SwinIR-L немного лучше по LPIPS, но в 7–15 раз медленнее RealPLKSR. Все GAN-модели придумывают буквы в нечитаемом тексте, поэтому строки
   текста (детектор OCR) берутся из точного увеличения.

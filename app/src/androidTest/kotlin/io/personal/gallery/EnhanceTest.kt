@@ -16,6 +16,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -138,6 +139,46 @@ class EnhanceTest {
         }
     }
 
+    /** 4×: a quarter-size forwarded photo gets real detail back, without invented texture; full size in time. */
+    @Test fun fourTimesOnSmallPhotos() {
+        assumeTrue(SmartAssets.enhance4Available(testContext))
+        Enhancer(testContext, 4).use { enhancer ->
+            for (name in listOf("chelsea.jpg", "astronaut.jpg")) {
+                val original = asset(name)
+                val input = half(half(original))
+                val started = System.currentTimeMillis()
+                val out = enhancer.enhance(input, emptyList(), { _, _ -> }, { false })
+                val ms = System.currentTimeMillis() - started
+                val plain = Bitmap.createScaledBitmap(input, input.width * 4, input.height * 4, true)
+                val w = minOf(original.width, out.width)
+                val h = minOf(original.height, out.height)
+                val pModel = psnr(original, out, Rect(0, 0, w, h))
+                val pPlain = psnr(original, plain, Rect(0, 0, w, h))
+                Log.i("EnhanceTest", "x4 $name ${input.width}x${input.height} -> ${out.width}x${out.height}: $ms ms, PSNR model $pModel vs plain $pPlain, " +
+                    "detail ${detail(out)} vs plain ${detail(plain)} vs original ${detail(original)}")
+                val sheet = Bitmap.createBitmap(w * 2, h, Bitmap.Config.ARGB_8888)
+                Canvas(sheet).apply { drawBitmap(plain, 0f, 0f, null); drawBitmap(out, w.toFloat(), 0f, null) }
+                logShot("enhance4_${name.substringBefore('.')}", sheet, maxWidth = 900)
+                assertEquals(input.width * 4, out.width)
+                assertTrue("$name: no more detail than plain upscaling", detail(out) > detail(plain) * 1.5)
+                assertTrue("$name: further from the original than plain upscaling: $pModel < $pPlain", pModel > pPlain - 2.5)
+                assertTrue("$name: invented texture ${detail(out)} vs original ${detail(original)}", detail(out) < detail(original) * 1.3)
+                sheet.recycle(); plain.recycle(); out.recycle(); input.recycle(); original.recycle()
+            }
+            val src = asset("astronaut.jpg")
+            val input = Bitmap.createScaledBitmap(src, Enhancer.MAX_INPUT_X4, Enhancer.MAX_INPUT_X4 * 3 / 4, true)
+            src.recycle()
+            var tiles = 0
+            val started = System.currentTimeMillis()
+            val out = enhancer.enhance(input, emptyList(), { _, total -> tiles = total }, { false })
+            val ms = System.currentTimeMillis() - started
+            Log.i("EnhanceTest", "x4 full ${input.width}x${input.height} -> ${out.width}x${out.height}: $tiles tiles, $ms ms")
+            assertEquals(4 * input.width, out.width)
+            assertTrue("Too slow: $ms ms", ms < 45_000)
+            out.recycle(); input.recycle()
+        }
+    }
+
     /** A full phone photo (long side MAX_INPUT) must finish within half a minute, like other galleries. */
     @Test fun fullSizePhotoWithinHalfAMinute() {
         assumeTrue(SmartAssets.enhanceAvailable(testContext))
@@ -194,6 +235,9 @@ class EnhanceTest {
         compose.setContent { EditorHost { PhotoEditorScreen(item) { saved = it } } }
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("tool_Улучшить").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tool_Улучшить").performScrollTo().performClick()
+        // A small photo (451×300) gets 4× by default; the chip shows the resulting size.
+        val x4 = SmartAssets.enhance4Available(testContext)
+        if (x4) compose.onNodeWithTag("enhance_x4").assertTextContains("1804×1200", substring = true)
         val started = System.currentTimeMillis()
         compose.onNodeWithTag("enhance_start").performClick()
         compose.waitUntil(120_000) { compose.onAllNodesWithTag("enhance_compare").fetchSemanticsNodes().isNotEmpty() }
@@ -203,8 +247,8 @@ class EnhanceTest {
         val copy = testContext.contentResolver.openInputStream(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, saved!!))!!.use {
             BitmapFactory.decodeStream(it)
         }
-        assertEquals(902, copy.width)
-        assertEquals(600, copy.height)
+        assertEquals(if (x4) 1804 else 902, copy.width)
+        assertEquals(if (x4) 1200 else 600, copy.height)
         copy.recycle()
         assertArrayEquals(bytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
     }

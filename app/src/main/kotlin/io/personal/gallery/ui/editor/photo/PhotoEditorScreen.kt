@@ -72,6 +72,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -372,7 +376,8 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     var confirmExit by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<Job?>(null) }
     var saveState by remember { mutableStateOf<PhotoEditState?>(null) }
-    var enhancing by remember { mutableStateOf(false) }
+    /** Масштаб открытого «Улучшить» (2 или 4), 0 — закрыто. */
+    var enhancing by remember { mutableStateOf(0) }
     var exportFormat by remember(item.id) { mutableStateOf(if (item.mimeType == "image/png") PhotoExportFormat.PNG else PhotoExportFormat.JPEG) }
     var reducedPlan by remember { mutableStateOf<ExportPlan?>(null) }
     var reducedState by remember { mutableStateOf<PhotoEditState?>(null) }
@@ -732,7 +737,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             panel = {
                 if (source != null) {
                     PhotoPanel(tool, source, controller, settings, onRemove = ::removeObject, onRemoveElsewhere = ::removeElsewhere, onAddText = { startText(null) },
-                        onEnhance = { enhancing = true })
+                        onEnhance = { enhancing = it })
                 }
             },
             tools = {
@@ -771,20 +776,21 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             TextEditOverlay(edit.item) { finishText(edit, it) }
         }
         val enhanceSource = source
-        if (enhancing && enhanceSource != null) {
+        if (enhancing > 0 && enhanceSource != null) {
             // «Улучшить» — поверх редактора, с уже сделанными правками; копия сохраняется рядом с оригиналом.
             val edited = controller.state
             val hasEdits = edited.annotations.isNotEmpty() || edited.texts.isNotEmpty() || !edited.crop.isIdentity || !edited.canvas.isIdentity ||
                 edited.outputScale != 1f
             io.personal.gallery.ui.tools.EnhanceScreen(
                 item,
-                onBack = { enhancing = false },
-                onSaved = { id -> enhancing = false; onClose(id) },
+                onBack = { enhancing = 0 },
+                onSaved = { id -> enhancing = 0; onClose(id) },
                 load = if (!hasEdits) null else ({
                     val g = EditGeometry.of(enhanceSource.srcWidth, enhanceSource.srcHeight, edited.crop, edited.outputScale)
-                    val k = minOf(1f, io.personal.gallery.data.smart.Enhancer.MAX_INPUT.toFloat() / maxOf(g.outWidth, g.outHeight))
+                    val k = minOf(1f, io.personal.gallery.data.smart.Enhancer.maxInput(enhancing).toFloat() / maxOf(g.outWidth, g.outHeight))
                     PhotoExporter.render(context, item, enhanceSource, edited, k, controller.patches)
                 }),
+                scale = enhancing,
             )
         }
     }
@@ -1584,7 +1590,7 @@ private fun PhotoPanel(
     onRemove: () -> Unit,
     onRemoveElsewhere: () -> Unit,
     onAddText: () -> Unit,
-    onEnhance: () -> Unit = {},
+    onEnhance: (scale: Int) -> Unit = {},
 ) {
     val context = LocalContext.current
     val state = controller.state
@@ -1626,11 +1632,39 @@ private fun PhotoPanel(
             Tool.ADJUST -> AdjustPanel(source, controller, settings)
             Tool.ENHANCE -> {
                 val available = remember { io.personal.gallery.data.smart.SmartAssets.enhanceAvailable(context) }
-                Text(if (available) "Чётче детали и вдвое больше пикселей — на телефоне, с текущими правками. Текст не искажается."
-                    else "«Улучшить» недоступно на этом устройстве", color = GalleryColors.SecondaryText, fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
-                    Button(onClick = onEnhance, enabled = available,
+                val available4 = remember { io.personal.gallery.data.smart.SmartAssets.enhance4Available(context) }
+                val g = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop, state.outputScale)
+                val long = maxOf(g.outWidth, g.outHeight)
+                // Итоговый размер: вход уменьшается до предела масштаба, затем ×2 или ×4.
+                fun result(scale: Int): String {
+                    val k = minOf(1f, io.personal.gallery.data.smart.Enhancer.maxInput(scale).toFloat() / long)
+                    return "${(g.outWidth * k).roundToInt() * scale}×${(g.outHeight * k).roundToInt() * scale}"
+                }
+                // Маленькому фото (скриншот кадра, пересланное) — 4×, большому — 2×: 4× большого фото сначала уменьшает его.
+                var scale by remember(available4) { mutableStateOf(if (available4 && long <= 1100) 4 else 2) }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(2, 4).filter { it == 2 || available4 }.forEach { k ->
+                        FilterChip(
+                            selected = scale == k,
+                            onClick = { scale = k },
+                            enabled = available,
+                            label = { Text("${k}× · ${result(k)}", maxLines = 1, softWrap = false) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GalleryColors.Accent,
+                                selectedLabelColor = GalleryColors.Background,
+                            ),
+                            modifier = Modifier.testTag("enhance_x$k"),
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(when {
+                        !available -> "«Улучшить» недоступно на этом устройстве"
+                        scale == 4 -> "Для маленьких и сжатых фото. На телефоне, с текущими правками"
+                        else -> "Чётче детали. На телефоне, с текущими правками"
+                    }, color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(start = 4.dp, end = 8.dp))
+                    Button(onClick = { onEnhance(scale) }, enabled = available,
                         colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
                         modifier = Modifier.testTag("enhance_start")) { Text("Улучшить", maxLines = 1, softWrap = false) }
                 }
