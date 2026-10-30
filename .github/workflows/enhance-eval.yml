@@ -4,6 +4,9 @@ name: Enhance model evaluation
 # Результаты — в отдельную ветку eval-enhance-results (не в main).
 on:
   workflow_dispatch:
+  push:
+    branches: [ccr-f82662a3-xosod5]
+    paths: ['tools/enhance/**', '.github/workflows/enhance-eval.yml']
 
 permissions:
   contents: write
