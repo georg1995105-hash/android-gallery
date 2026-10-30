@@ -65,6 +65,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tools/models/fetch_sam.sh
 
+      - name: Fetch smart search and Enhance models (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/models/fetch_smart.sh
+
       - name: Build test APKs
         run: ./gradlew --no-daemon -PgallerySigning=test :app:assembleDebug :app:assembleDebugAndroidTest
 

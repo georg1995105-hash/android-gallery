@@ -46,6 +46,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tools/models/fetch_sam.sh
 
+      - name: Fetch smart search and Enhance models (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/models/fetch_smart.sh
+
       - name: Signing policy guards (no owner key)
         run: python3 -m unittest discover -s tools/signing -p 'test_*.py'
 

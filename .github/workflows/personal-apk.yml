@@ -51,6 +51,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tools/models/fetch_sam.sh
 
+      - name: Fetch smart search and Enhance models (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/models/fetch_smart.sh
+
       - name: Build with the personal key (no fallback)
         env:
           GALLERY_STORE_PASSWORD: ${{ secrets.GALLERY_STORE_PASSWORD }}

@@ -46,6 +46,8 @@ sealed interface Overlay : Parcelable {
     @Parcelize data object LargeFiles : Overlay
     @Parcelize data object Cleanup : Overlay
     @Parcelize data object Diagnostics : Overlay
+    @Parcelize data class Enhance(val itemId: Long) : Overlay
+    @Parcelize data object Search : Overlay
 }
 
 fun itemsFor(source: MediaSource, library: Library, favorites: Set<Long>): List<MediaItem> = when (source) {

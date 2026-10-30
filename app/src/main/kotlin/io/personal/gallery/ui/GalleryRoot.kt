@@ -103,6 +103,15 @@ fun GalleryRoot(
 
         val menu = listOf(MenuAction("Настройки", "menu_settings") { overlays.add(Overlay.Settings) })
 
+        // Индекс поиска дополняется новыми снимками, только если поиском уже пользовались, и не сразу после запуска.
+        val libraryNow by container.media.library.collectAsStateWithLifecycle()
+        LaunchedEffect(libraryNow.loaded, libraryNow.items) {
+            if (!libraryNow.loaded) return@LaunchedEffect
+            kotlinx.coroutines.delay(15_000)
+            val index = container.searchIndex
+            if (index.enabled) index.start(libraryNow.items)
+        }
+
         Box(Modifier.fillMaxSize().background(GalleryColors.Background)) {
             val covered = overlays.isNotEmpty()
             Column(
@@ -160,6 +169,7 @@ fun GalleryRoot(
                                 closeTop()
                                 reveal.id = lastId
                             },
+                            onEnhance = { item -> overlays.add(Overlay.Enhance(item.id)) },
                         )
                     }
                     is Overlay.PhotoEditor, is Overlay.VideoEditor -> {
@@ -186,6 +196,21 @@ fun GalleryRoot(
                     Overlay.Diagnostics -> DiagnosticsScreen(onBack = ::closeTop)
                     Overlay.LargeFiles -> LargeFilesScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)
                     Overlay.Cleanup -> CleanupScreen(onBack = ::closeTop, onOpen = ::openViewer)
+                    Overlay.Search -> io.personal.gallery.ui.tools.SearchScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)
+                    is Overlay.Enhance -> {
+                        val library by container.media.library.collectAsStateWithLifecycle()
+                        val item = library.byId[top.itemId]
+                        if (item == null) LaunchedEffect(top) { closeTop() }
+                        else io.personal.gallery.ui.tools.EnhanceScreen(item, onBack = ::closeTop, onSaved = { savedId ->
+                            closeTop()
+                            val viewerIndex = overlays.lastIndex
+                            val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
+                            if (viewer != null) {
+                                overlays[viewerIndex] = viewer.copy(focusId = savedId)
+                                container.media.requestRefresh()
+                            }
+                        })
+                    }
                 }
             }
 
@@ -220,6 +245,7 @@ private fun TabContent(
             onOpen = onOpen,
             reveal = reveal,
             header = { if (access == MediaAccess.PARTIAL) PartialAccessBanner(onRequestAccess) },
+
             empty = {
                 EmptyState(
                     Icons.Outlined.PhotoLibrary,

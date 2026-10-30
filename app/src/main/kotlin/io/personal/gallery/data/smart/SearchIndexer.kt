@@ -1,0 +1,180 @@
+package io.personal.gallery.data.smart
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.os.Process
+import android.util.Size
+import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.search.ConceptScores
+import io.personal.gallery.core.search.ConceptVocabulary
+import io.personal.gallery.core.search.SearchEntry
+import io.personal.gallery.core.search.SearchIndexFormat
+import io.personal.gallery.core.search.SmartQuery
+import io.personal.gallery.data.media.MediaStoreSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import kotlin.coroutines.coroutineContext
+import kotlin.math.max
+
+data class SearchIndexState(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val indexed: Int = 0, val available: Boolean = true)
+
+/**
+ * Индекс умного поиска. Для каждого фото: вектор CLIP по системной миниатюре и лучшие понятия словаря; текст
+ * распознаётся только у снимков, похожих на документ, скриншот, вывеску и т. п. (остальным OCR не нужен).
+ * Один поток низкого приоритета, запуск — с экрана поиска и потом при изменениях медиатеки (если поиском
+ * уже пользовались). Результаты кэшируются по (id, дата изменения, размер): считаются только новые и изменённые
+ * файлы, удалённые забываются. Ничего не уходит в сеть.
+ */
+class SearchIndexer(context: Context) {
+    private val app = context.applicationContext
+    private val resolver = app.contentResolver
+    private val file = File(app.filesDir, "search_index_v1.bin")
+    private val dispatcher = Executors.newSingleThreadExecutor { r ->
+        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "search-indexer")
+    }.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val mutex = Mutex()
+    private val _state = MutableStateFlow(SearchIndexState(available = SmartAssets.searchAvailable(app)))
+    val state: StateFlow<SearchIndexState> = _state
+    private val entries = ConcurrentHashMap<Long, SearchEntry>()
+    @Volatile private var loaded = false
+    private var job: Job? = null
+    private var lastItems: List<MediaItem>? = null
+
+    /** Поиском уже пользовались: индекс поддерживается при изменениях медиатеки. */
+    val enabled: Boolean get() = file.exists() || loaded
+
+    private val meta by lazy { SmartAssets.clipMeta(app) }
+    val vocabulary: ConceptVocabulary by lazy { SmartAssets.vocabulary(app) }
+    private val bank by lazy { SmartAssets.conceptBank(app) }
+
+    /** Понятия, при которых на снимке ищется текст. */
+    private val textual by lazy {
+        val names = setOf("document", "passport", "id card", "receipt", "invoice", "contract", "book", "notebook", "handwriting",
+            "text", "screenshot", "chat screenshot", "table", "chart", "map", "whiteboard", "sign", "meme", "license plate",
+            "logo", "money", "bank card", "medicine", "drawing")
+        vocabulary.labels.indices.filter { vocabulary.labels[it] in names }.toSet()
+    }
+
+    fun start(items: List<MediaItem>) {
+        if (!_state.value.available) return
+        if (job?.isActive == true && lastItems === items) return
+        job?.cancel()
+        lastItems = items
+        job = scope.launch { mutex.withLock { run(items) } }
+    }
+
+    fun isIndexed(id: Long) = entries.containsKey(id)
+
+    suspend fun search(query: String): List<SmartQuery.Hit> = withContext(kotlinx.coroutines.Dispatchers.Default) {
+        ensureLoaded()
+        SmartQuery.search(query, entries.values, vocabulary, meta.topK, meta.minProb)
+    }
+
+    private suspend fun run(items: List<MediaItem>) {
+        ensureLoaded()
+        val photos = items.filter { !it.isVideo }
+        val todo = photos.filter { p -> entries[p.id].let { it == null || it.dateModified != p.dateModifiedSec || it.size != p.sizeBytes } }
+        val alive = photos.map { it.id }.toHashSet()
+        entries.keys.retainAll(alive)
+        publish(todo.isNotEmpty(), 0, todo.size)
+        if (todo.isEmpty()) return
+        val clip = ClipEncoder(app, meta)
+        var ocr: OcrEngine? = null
+        try {
+            var sinceSave = 0
+            todo.forEachIndexed { k, item ->
+                if (!coroutineContext.isActive) return
+                runCatching { index(item, clip) { ocr ?: OcrEngine(app).also { ocr = it } } }.getOrNull()?.let { entries[item.id] = it }
+                sinceSave++
+                if (k % 10 == 0) publish(true, k, todo.size)
+                // Прогресс не теряется при выходе: индекс сохраняется по ходу.
+                if (sinceSave >= 200) { save(); sinceSave = 0 }
+            }
+        } finally {
+            clip.close()
+            ocr?.close()
+        }
+        save()
+        publish(false, todo.size, todo.size)
+    }
+
+    private fun index(item: MediaItem, clip: ClipEncoder, ocr: () -> OcrEngine): SearchEntry {
+        val uri = MediaStoreSource.uriOf(item)
+        val thumb = resolver.loadThumbnail(uri, Size(384, 384), null)
+        val vector = try { clip.embed(thumb) } finally { thumb.recycle() }
+        val top = ConceptScores.top(vector, bank, meta.dim, meta.logitScale, 5)
+        val screenshot = item.relativePath.orEmpty().contains("Screenshot", ignoreCase = true)
+        val wantsText = screenshot || top.take(3).any { (c, p) -> c in textual && p >= 0.05f }
+        val text = if (wantsText) readText(item, ocr()) else ""
+        val (q, scale) = SearchEntry.quantize(vector)
+        return SearchEntry(item.id, item.dateModifiedSec, item.sizeBytes, q, scale,
+            IntArray(top.size) { top[it].first }, FloatArray(top.size) { top[it].second }, text)
+    }
+
+    private fun readText(item: MediaItem, ocr: OcrEngine): String {
+        val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, MediaStoreSource.uriOf(item))) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val side = max(info.size.width, info.size.height)
+            if (side > 1600) {
+                val k = 1600f / side
+                decoder.setTargetSize(max(1, (info.size.width * k).toInt()), max(1, (info.size.height * k).toInt()))
+            }
+        }
+        val argb = if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false).also { bmp.recycle() }
+        try {
+            val boxes = ocr.detect(argb)
+            return ocr.read(argb, boxes).joinToString("\n").take(4000)
+        } finally {
+            argb.recycle()
+        }
+    }
+
+    private fun publish(running: Boolean, done: Int, total: Int) {
+        _state.value = _state.value.copy(running = running, done = done, total = total, indexed = entries.size)
+    }
+
+    // Поиск во время индексации не ждёт её: читает уже готовые записи.
+    @Synchronized private fun ensureLoaded() {
+        if (!loaded) { load(); loaded = true }
+    }
+
+    private fun load() {
+        if (!file.exists()) return
+        val read = runCatching { DataInputStream(file.inputStream().buffered()).use { SearchIndexFormat.read(it) } }.getOrNull() ?: return
+        val (key, list) = read
+        // Другой словарь или модель: тексты и векторы годятся, понятия пересчитываются из векторов (без снимков).
+        val rescore = key != meta.key
+        for (e in list) {
+            entries[e.id] = if (!rescore) e else {
+                val top = ConceptScores.top(e.vector(), bank, meta.dim, meta.logitScale, 5)
+                SearchEntry(e.id, e.dateModified, e.size, e.embedding, e.scale, IntArray(top.size) { top[it].first },
+                    FloatArray(top.size) { top[it].second }, e.text)
+            }
+        }
+        _state.value = _state.value.copy(indexed = entries.size)
+    }
+
+    private fun save() {
+        val tmp = File(file.path + ".tmp")
+        runCatching {
+            DataOutputStream(tmp.outputStream().buffered()).use { SearchIndexFormat.write(it, meta.key, entries.values.toList()) }
+            tmp.renameTo(file)
+        }
+    }
+}

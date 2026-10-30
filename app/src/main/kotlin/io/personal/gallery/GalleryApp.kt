@@ -17,6 +17,8 @@ class AppContainer(app: Application) {
     val media = MediaRepository(app, favorites)
     /** «Разобрать»: создаётся при первом открытии, не влияет на запуск галереи. */
     val analyzer by lazy { io.personal.gallery.data.cleanup.MediaAnalyzer(app) }
+    /** Умный поиск: создаётся при первом открытии поиска (или позже, если поиском уже пользовались). */
+    val searchIndex by lazy { io.personal.gallery.data.smart.SearchIndexer(app) }
 }
 
 class GalleryApp : Application(), SingletonImageLoader.Factory {

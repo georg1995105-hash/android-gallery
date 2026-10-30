@@ -3,6 +3,7 @@ package io.personal.gallery.ui.folders
 import io.personal.gallery.ui.nav.Overlay
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.layout.width
@@ -139,11 +140,16 @@ private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) 
                 ) {
                     // Инструменты места на устройстве — одна строка над папками, без новых вкладок и кнопок на панелях.
                     item(key = "tools", span = { GridItemSpan(maxLineSpan) }) {
-                        Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ToolCard(Icons.Outlined.AutoAwesomeMosaic, "Разобрать", "Дубликаты и похожие", "tool_cleanup",
-                                Modifier.weight(1f)) { onTool(Overlay.Cleanup) }
-                            ToolCard(Icons.Outlined.Inventory2, "Крупные файлы", "От самых больших", "tool_large",
-                                Modifier.weight(1f)) { onTool(Overlay.LargeFiles) }
+                        Column(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Поиск — здесь, а не на главной ленте: там по замыслу только фото по датам.
+                            ToolCard(Icons.Outlined.Search, "Поиск по фото", "Кот, море, чек, текст на фото", "tool_search",
+                                Modifier.fillMaxWidth()) { onTool(Overlay.Search) }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ToolCard(Icons.Outlined.AutoAwesomeMosaic, "Разобрать", "Дубликаты и похожие", "tool_cleanup",
+                                    Modifier.weight(1f)) { onTool(Overlay.Cleanup) }
+                                ToolCard(Icons.Outlined.Inventory2, "Крупные файлы", "От самых больших", "tool_large",
+                                    Modifier.weight(1f)) { onTool(Overlay.LargeFiles) }
+                            }
                         }
                     }
                     items(cards, key = { it.source.toString() }) { card ->

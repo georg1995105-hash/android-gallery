@@ -204,18 +204,41 @@ object PhotoExporter {
         return if (path.startsWith("DCIM/") || path.startsWith("Pictures/")) path else "Pictures/Галерея/"
     }
 
-    private fun copyName(item: MediaItem, png: Boolean): String {
+    private fun copyName(item: MediaItem, png: Boolean, suffix: String): String {
         val base = item.displayName.substringBeforeLast('.', item.displayName).ifBlank { "IMG" }
         val stamp = System.currentTimeMillis() % 1_000_000
-        return "${base}_edit_$stamp.${if (png) "png" else "jpg"}"
+        return "${base}_${suffix}_$stamp.${if (png) "png" else "jpg"}"
     }
 
-    private suspend fun publish(context: Context, item: MediaItem, file: File, png: Boolean): Long {
+    /** Готовый [bitmap] (например, «Улучшить») — копией рядом с оригиналом, с его EXIF; оригинал не меняется. */
+    suspend fun saveCopy(context: Context, item: MediaItem, bitmap: Bitmap, png: Boolean, suffix: String): Long {
+        val tempDir = File(context.cacheDir, "export").apply { mkdirs() }
+        val temp = File(tempDir, "${suffix}_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")
+        try {
+            ensureSpace(tempDir, bitmap.width.toLong() * bitmap.height * (if (png) 4 else 1))
+            FileOutputStream(temp).use { out ->
+                if (!bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 97, out)) {
+                    throw ExportException("Кодировщик изображения вернул ошибку")
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            copyExif(context, MediaStoreSource.uriOf(item), temp, bitmap.width, bitmap.height, item.sortTimeMs)
+            val check = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(temp.absolutePath, check)
+            if (check.outWidth != bitmap.width || check.outHeight != bitmap.height) throw ExportException("Проверка сохранённого файла не прошла")
+            ensureSpace(Environment.getExternalStorageDirectory(), temp.length())
+            return publish(context, item, temp, png, suffix)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private suspend fun publish(context: Context, item: MediaItem, file: File, png: Boolean, suffix: String = "edit"): Long {
         val operation = currentCoroutineContext()
         operation.ensureActive()
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, copyName(item, png))
+            put(MediaStore.MediaColumns.DISPLAY_NAME, copyName(item, png, suffix))
             put(MediaStore.MediaColumns.MIME_TYPE, if (png) "image/png" else "image/jpeg")
             put(MediaStore.MediaColumns.RELATIVE_PATH, targetFolder(item))
             put(MediaStore.MediaColumns.IS_PENDING, 1)
