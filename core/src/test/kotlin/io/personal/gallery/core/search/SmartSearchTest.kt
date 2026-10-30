@@ -70,6 +70,10 @@ class SmartSearchTest {
         )
         assertEquals(listOf(1L, 2L), SmartQuery.search("кошка", entries, vocabulary, topK = 2, minProb = 0.05f).map { it.id })
         assertEquals(listOf(1L), SmartQuery.search("кошка", entries, vocabulary, topK = 1, minProb = 0.05f).map { it.id })
+        // Nothing passes the strict rule: the relaxed one finds a weak but present concept.
+        val weak = listOf(entry(9, intArrayOf(2, 1, 0), floatArrayOf(0.15f, 0.12f, 0.1f)))
+        assertEquals(listOf(9L), SmartQuery.search("кошка", weak, vocabulary, topK = 2, minProb = 0.2f).map { it.id })
+        assertEquals(emptyList<Long>(), SmartQuery.search("скриншот", weak, vocabulary, topK = 2, minProb = 0.2f).map { it.id })
         val text = SmartQuery.search("паспорта", entries, vocabulary, topK = 2, minProb = 0.05f)
         assertEquals(listOf(3L), text.map { it.id })
         assertTrue(text.single().byText)

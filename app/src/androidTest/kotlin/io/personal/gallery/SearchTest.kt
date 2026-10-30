@@ -112,6 +112,7 @@ class SearchTest {
         assertTrue(coffee.id in found("кофе"))
         assertTrue(doc.id in found("договор аренды"))
         assertTrue(doc.id in found("Махачкала"))
+        assertTrue("person not found by the relaxed rule", astronaut.id in found("человек"))
 
         // UI: the query shows results from the index.
         compose.onNodeWithTag("search_query").performTextInput("кошка")

@@ -260,10 +260,21 @@ object SearchIndexFormat {
 object SmartQuery {
     data class Hit(val id: Long, val score: Float, val byText: Boolean)
 
+    /**
+     * Сначала строгое правило ([topK], [minProb]); если по содержимому и тексту ничего не нашлось — мягкое
+     * (среди трёх лучших понятий, вероятность от 0,08): лучше показать похожие снимки, чем пустой экран.
+     */
     fun search(query: String, entries: Collection<SearchEntry>, vocabulary: ConceptVocabulary, topK: Int, minProb: Float): List<Hit> {
+        val strict = search(query, entries, vocabulary, topK, minProb, relaxed = false)
+        return strict.ifEmpty { search(query, entries, vocabulary, max(topK, 3), min(minProb, 0.08f), relaxed = true) }
+    }
+
+    private fun search(query: String, entries: Collection<SearchEntry>, vocabulary: ConceptVocabulary, topK: Int, minProb: Float,
+                       relaxed: Boolean): List<Hit> {
         val words = SearchText.tokens(query)
         if (words.isEmpty()) return emptyList()
         val wanted = vocabulary.find(query).toSet()
+        if (relaxed && wanted.isEmpty()) return emptyList()
         val hits = ArrayList<Hit>()
         for (e in entries) {
             var concept = 0f
