@@ -1,0 +1,188 @@
+package io.personal.gallery
+
+import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.os.Build
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.rule.GrantPermissionRule
+import io.personal.gallery.core.edit.Adjustments
+import io.personal.gallery.core.edit.Annotation
+import io.personal.gallery.core.edit.MaskStroke
+import io.personal.gallery.core.edit.NPoint
+import io.personal.gallery.core.edit.PhotoEditState
+import io.personal.gallery.core.edit.Recolor
+import io.personal.gallery.ui.editor.photo.PhotoEditorScreen
+import io.personal.gallery.ui.editor.photo.PhotoEditorStateKey
+import io.personal.gallery.ui.editor.photo.PhotoRenderedStateKey
+import io.personal.gallery.ui.editor.photo.PhotoRenderer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/** «Коррекция»: ползунок — одна правка, тон без пересвета, резкость без шума; «Цвет» — только объект, светотень сохраняется. */
+@RunWith(AndroidJUnit4::class)
+class AdjustTest {
+    @get:Rule(order = 0)
+    val permissions: GrantPermissionRule = if (Build.VERSION.SDK_INT >= 33) {
+        GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+    } else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
+
+    @get:Rule(order = 1)
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @After fun cleanup() {
+        compose.activityRule.scenario.close()
+        deleteFolder(FOLDER)
+    }
+
+    /** Серый фон, красная «рубашка» со складкой (тёмная полоса и блик) слева и такой же красный круг справа. */
+    private fun scene(): Bitmap {
+        val bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(Color.rgb(140, 140, 140))
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = LinearGradient(40f, 0f, 240f, 0f,
+            intArrayOf(Color.rgb(200, 40, 40), Color.rgb(90, 15, 15), Color.rgb(230, 90, 90), Color.rgb(170, 30, 30)),
+            floatArrayOf(0f, .35f, .6f, 1f), Shader.TileMode.CLAMP)
+        c.drawRect(40f, 80f, 240f, 440f, p)
+        p.shader = null
+        p.color = Color.rgb(200, 40, 40)
+        c.drawCircle(390f, 260f, 70f, p)
+        return bmp
+    }
+
+    private fun luma(p: Int) = 0.299 * Color.red(p) + 0.587 * Color.green(p) + 0.114 * Color.blue(p)
+
+    @Test fun recolorChangesOnlyTheObjectAndKeepsItsShading() {
+        val image = scene()
+        val shirt = MaskStroke(listOf(NPoint(40f / SIZE, 80f / SIZE), NPoint(240f / SIZE, 80f / SIZE), NPoint(240f / SIZE, 440f / SIZE),
+            NPoint(40f / SIZE, 440f / SIZE)), width = 0.002f, erase = false, fill = true, exact = true)
+        val px = IntArray(SIZE * SIZE).also { image.getPixels(it, 0, SIZE, 0, 0, SIZE, SIZE) }
+        val (meanL, meanC) = Recolor.stats(px) { i -> val x = i % SIZE; val y = i / SIZE; x in 40 until 240 && y in 80 until 440 }
+        val blue = Color.rgb(30, 100, 220)
+        val out = PhotoRenderer.composite(image, listOf(Annotation.Recolor(listOf(shirt), blue, meanL, meanC)), SIZE, SIZE, scale = 1f)
+        try {
+            var blueish = 0
+            var n = 0
+            val a = ArrayList<Double>()
+            val b = ArrayList<Double>()
+            for (y in 100 until 420 step 4) for (x in 50 until 230 step 2) {
+                val o = out.getPixel(x, y)
+                if (Color.blue(o) > Color.red(o) + 30) blueish++
+                n++
+                a += luma(image.getPixel(x, y)); b += luma(o)
+            }
+            val corr = correlation(a, b)
+            Log.i("AdjustTest", "recolor blue ${blueish * 100 / n}% shading corr $corr")
+            assertTrue("Object not recolored: ${blueish * 100 / n}%", blueish > n * 0.97)
+            assertTrue("Folds/highlights lost: correlation $corr", corr > 0.95)
+            // The fold stays darker than the highlight.
+            assertTrue(luma(out.getPixel(110, 260)) + 25 < luma(out.getPixel(160, 260)))
+            // Same red outside the mask and the background stay untouched.
+            for ((x, y) in listOf(390 to 260, 350 to 230, 300 to 40, 470 to 470, 30 to 260, 250 to 260)) {
+                assertEquals("Pixel $x,$y outside the mask changed", image.getPixel(x, y), out.getPixel(x, y))
+            }
+            logShot("recolor", out)
+        } finally { out.recycle(); image.recycle() }
+    }
+
+    @Test fun toneAndSharpnessStayNatural() {
+        val image = scene()
+        val brighter = PhotoRenderer.composite(image, listOf(Annotation.Adjust(Adjustments(exposure = 1f))), SIZE, SIZE, scale = 1f)
+        val warmer = PhotoRenderer.composite(image, listOf(Annotation.Adjust(Adjustments(temperature = 1f))), SIZE, SIZE, scale = 1f)
+        val sharper = PhotoRenderer.composite(image, listOf(Annotation.Adjust(Adjustments(sharpness = 1f))), SIZE, SIZE, scale = 1f)
+        try {
+            val bg = luma(image.getPixel(300, 40))
+            val bgBright = luma(brighter.getPixel(300, 40))
+            assertTrue("Exposure did not brighten: $bg -> $bgBright", bgBright > bg + 40)
+            var clipped = 0
+            for (y in 0 until SIZE step 4) for (x in 0 until SIZE step 4) if (luma(brighter.getPixel(x, y)) >= 254.5) clipped++
+            assertTrue("Exposure clipped ${clipped} samples", clipped < (SIZE / 4) * (SIZE / 4) / 50)
+            val w = warmer.getPixel(300, 40)
+            assertTrue("Temperature did not warm: ${Integer.toHexString(w)}", Color.red(w) > Color.blue(w) + 8)
+            // Sharpening raises the edge contrast but leaves flat areas exactly as they were.
+            val edgeBefore = abs(luma(image.getPixel(238, 300)) - luma(image.getPixel(242, 300)))
+            val edgeAfter = abs(luma(sharper.getPixel(238, 300)) - luma(sharper.getPixel(242, 300)))
+            assertTrue("Sharpness did not act on the edge: $edgeBefore -> $edgeAfter", edgeAfter > edgeBefore)
+            assertEquals(image.getPixel(300, 40), sharper.getPixel(300, 40))
+            logShot("adjust_exposure", brighter)
+        } finally { brighter.recycle(); warmer.recycle(); sharper.recycle(); image.recycle() }
+    }
+
+    private fun state(): PhotoEditState = compose.onNodeWithTag("photo_editor").fetchSemanticsNode().config[PhotoEditorStateKey]
+
+    @Test fun sliderMakesOneUndoStepAndColorModeRecolorsMask() {
+        deleteFolder(FOLDER)
+        val image = scene()
+        val bytes = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        image.recycle()
+        val (item, _) = publishFixture(bytes, "adjust_${System.nanoTime()}.png", "image/png", FOLDER, SIZE, SIZE)
+        compose.setContent { EditorHost { PhotoEditorScreen(item) { } } }
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag("editor_preview").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag("tool_Коррекция").performScrollTo().performClick()
+        compose.onNodeWithTag("adjust_slider").performTouchInput {
+            down(Offset(width / 2f, height / 2f))
+            moveTo(Offset(width * .7f, height / 2f), delayMillis = 60)
+            moveTo(Offset(width * .9f, height / 2f), delayMillis = 60)
+            up()
+        }
+        val adjusted = state()
+        val adjust = adjusted.annotations.filterIsInstance<Annotation.Adjust>()
+        assertEquals("One correction expected: ${adjusted.annotations}", 1, adjust.size)
+        assertTrue("Brightness did not rise: ${adjust.single().values}", adjust.single().values.exposure > .5f)
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("editor_preview").fetchSemanticsNodes().any { it.config[PhotoRenderedStateKey].annotations == adjusted.annotations }
+        }
+        compose.onNodeWithTag("editor_undo").performClick()
+        assertEquals("Dragging made several Undo steps", PhotoEditState(), state())
+        compose.onNodeWithTag("editor_redo").performClick()
+
+        compose.onNodeWithText("Цвет").performScrollTo().performClick()
+        if (compose.onAllNodesWithTag("recolor_manual").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithTag("recolor_manual").performClick()
+        compose.onNodeWithTag("editor_canvas").performTouchInput {
+            down(Offset(width * .3f, height * .5f))
+            moveTo(Offset(width * .3f, height * .55f), delayMillis = 40)
+            up()
+        }
+        compose.waitUntil(10_000) { state().maskStrokes.isNotEmpty() }
+        compose.onNodeWithTag("recolor_apply").performClick()
+        compose.waitUntil(30_000) { state().annotations.any { it is Annotation.Recolor } }
+        val done = state()
+        assertTrue("Mask must be cleared after recoloring", done.maskStrokes.isEmpty())
+        assertTrue("Correction must stay", done.annotations.any { it is Annotation.Adjust })
+    }
+
+    private fun correlation(a: List<Double>, b: List<Double>): Double {
+        val ma = a.average(); val mb = b.average()
+        var sab = 0.0; var saa = 0.0; var sbb = 0.0
+        for (i in a.indices) { val da = a[i] - ma; val db = b[i] - mb; sab += da * db; saa += da * da; sbb += db * db }
+        return sab / sqrt(saa * sbb)
+    }
+
+    private companion object {
+        const val SIZE = 512
+        const val FOLDER = "Pictures/AdjustTest/"
+    }
+}

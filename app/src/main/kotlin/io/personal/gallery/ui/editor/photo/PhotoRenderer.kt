@@ -114,6 +114,10 @@ object PhotoRenderer {
             patches[a.patchKey]?.let { applyInpaint(out, canvas, a, it, srcW, srcH, srcToBmp, scale) }
         }
 
+        // 0а. Замена цвета областей и коррекция всего фото — до замазывания, текста и набросков.
+        annotations.filterIsInstance<Annotation.Recolor>().forEach { applyRecolor(out, canvas, it, srcW, srcH, srcToBmp, scale) }
+        annotations.filterIsInstance<Annotation.Adjust>().lastOrNull()?.let { applyAdjust(out, it.values) }
+
         // 1. Замазывание — по реальным пикселям, в порядке нанесения; результат непрозрачен и сводится в один слой.
         annotations.forEach { a ->
             when (a) {
@@ -334,6 +338,77 @@ object PhotoRenderer {
                 layer?.recycle()
                 coverage?.recycle()
             }
+        }
+    }
+
+    /** Коррекция полосами строк (без второго полноразмерного буфера); резкость — вторым проходом с перекрытием. */
+    private fun applyAdjust(out: Bitmap, values: io.personal.gallery.core.edit.Adjustments) {
+        if (values.isIdentity) return
+        val w = out.width
+        val rows = maxOf(1, (1 shl 20) / maxOf(1, w))
+        val curve = io.personal.gallery.core.edit.AdjustMath.toneCurve(values)
+        val tone = values.copy(sharpness = 0f)
+        if (!tone.isIdentity) {
+            val px = IntArray(w * rows)
+            var y = 0
+            while (y < out.height) {
+                val h = minOf(rows, out.height - y)
+                val band = if (h == rows) px else IntArray(w * h)
+                out.getPixels(band, 0, w, 0, y, w, h)
+                io.personal.gallery.core.edit.AdjustMath.apply(band, tone, curve)
+                out.setPixels(band, 0, w, 0, y, w, h)
+                y += h
+            }
+        }
+        if (values.sharpness > 0f) {
+            var y = 0
+            var prev: IntArray? = null // строка над полосой — исходная, до резкости
+            while (y < out.height) {
+                val h = minOf(rows, out.height - y)
+                val top = if (y > 0) 1 else 0
+                val bottom = if (y + h < out.height) 1 else 0
+                val band = IntArray(w * (h + top + bottom))
+                if (top == 1) System.arraycopy(prev!!, 0, band, 0, w)
+                out.getPixels(band, top * w, w, 0, y, w, h + bottom)
+                prev = band.copyOfRange((h + top - 1) * w, (h + top) * w)
+                io.personal.gallery.core.edit.AdjustMath.sharpen(band, w, h + top + bottom, values.sharpness)
+                out.setPixels(band, top * w, w, 0, y, w, h)
+                y += h
+            }
+        }
+    }
+
+    /** Замена цвета: маска мазков с мягким краем (1 px), только в рамке маски. */
+    private fun applyRecolor(out: Bitmap, canvas: Canvas, a: Annotation.Recolor, srcW: Int, srcH: Int, srcToBmp: Matrix, scale: Float) {
+        val drawn = a.strokes.filter { !it.erase && it.points.isNotEmpty() }
+        if (drawn.isEmpty()) return
+        val maxSide = max(srcW, srcH).toFloat()
+        val bounds = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+        for (s in drawn) {
+            val r = s.width * maxSide / 2 + 2
+            for (p in s.points) {
+                bounds.left = minOf(bounds.left, p.x * srcW - r); bounds.top = minOf(bounds.top, p.y * srcH - r)
+                bounds.right = maxOf(bounds.right, p.x * srcW + r); bounds.bottom = maxOf(bounds.bottom, p.y * srcH + r)
+            }
+        }
+        srcToBmp.mapRect(bounds)
+        val area = Rect(floor(bounds.left).toInt(), floor(bounds.top).toInt(), ceil(bounds.right).toInt(), ceil(bounds.bottom).toInt())
+        if (!area.intersect(0, 0, out.width, out.height)) return
+        val mask = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ALPHA_8)
+        try {
+            val local = Matrix(srcToBmp).apply { postTranslate(-area.left.toFloat(), -area.top.toFloat()) }
+            drawMaskStrokes(Canvas(mask), a.strokes, srcW, srcH, local, scale, 0f, max(0.6f, scale))
+            val bytes = ByteBuffer.allocate(mask.rowBytes * mask.height).also { mask.copyPixelsToBuffer(it) }
+            val px = IntArray(area.width() * area.height())
+            out.getPixels(px, 0, area.width(), area.left, area.top, area.width(), area.height())
+            val target = io.personal.gallery.core.edit.Recolor.toOklab(a.color)
+            for (i in px.indices) {
+                val wgt = (bytes.get((i / area.width()) * mask.rowBytes + i % area.width()).toInt() and 255) / 255f
+                if (wgt > 0f) px[i] = io.personal.gallery.core.edit.Recolor.pixel(px[i], target, a.meanL, a.meanC, wgt)
+            }
+            out.setPixels(px, 0, area.width(), area.left, area.top, area.width(), area.height())
+        } finally {
+            mask.recycle()
         }
     }
 

@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.FormatColorReset
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -116,6 +117,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.personal.gallery.MainActivity
 import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.edit.AdjustMath
+import io.personal.gallery.core.edit.Adjustments
 import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.AspectPreset
 import io.personal.gallery.core.edit.CanvasAspect
@@ -132,6 +135,7 @@ import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.PhotoEditState
 import io.personal.gallery.core.edit.PhotoViewport
+import io.personal.gallery.core.edit.Recolor
 import io.personal.gallery.core.edit.RedactMode
 import io.personal.gallery.core.edit.StrokeKind
 import io.personal.gallery.core.edit.TextItem
@@ -203,7 +207,7 @@ private class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap, val 
 }
 
 private enum class Tool(val label: String) {
-    CROP("Обрезка"), CANVAS("Холст"), TEXT("Текст"), REDACT("Замазать"), REMOVE("Убрать"), DRAW("Наброски"), GRAIN("Зерно"),
+    CROP("Обрезка"), ADJUST("Коррекция"), CANVAS("Холст"), TEXT("Текст"), REDACT("Замазать"), REMOVE("Убрать"), DRAW("Наброски"), GRAIN("Зерно"),
 }
 
 private enum class DrawMode(val label: String, val kind: StrokeKind?) {
@@ -278,7 +282,13 @@ private class ToolSettings(autoAvailable: Boolean) {
      * разрешении — мелкая надпись на целом кадре 1024 px занимает несколько пикселей, и модель брала соседний крупный объект.
      */
     var detectRegion by mutableStateOf<NRect?>(null)
-    /** Режим ластика «Облако» (FLUX Erase) вместо LaMa на телефоне. */
+    /** «Коррекция»: выбранный параметр, черновик значений во время ползунка, режим «Цвет» и его черновик. */
+    var adjustParam by mutableStateOf(AdjustParam.EXPOSURE)
+    var draftAdjust by mutableStateOf<Adjustments?>(null)
+    var recolor by mutableStateOf(false)
+    var recolorColor by mutableIntStateOf(0xFF1E88E5.toInt())
+    var recoloring by mutableStateOf(false)
+    /** Режим «Убрать» с ластиком»: Облако (FLUX Erase) вместо LaMa на телефоне. */
     var cloud by mutableStateOf(false)
     var cloudKeyDialog by mutableStateOf(false)
 }
@@ -512,11 +522,11 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     // занимало только декодер (доли секунды), а не ещё и разбор кадра (секунды). Во время удаления не считается:
     // LaMa и SAM не делят процессор.
     val shownInpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
-    LaunchedEffect(source, tool, settings.autoDetect, shownInpaints, removing == null, settings.detectRegion) {
+    LaunchedEffect(source, tool, settings.recolor, settings.autoDetect, shownInpaints, removing == null, settings.detectRegion) {
         preparing?.cancel()
         preparing = null
         val src = source ?: return@LaunchedEffect
-        if (tool != Tool.REMOVE || !settings.autoDetect || removing != null || !ObjectSegmenter.isAvailable(context)) return@LaunchedEffect
+        if (!masking(tool, settings) || !settings.autoDetect || removing != null || !ObjectSegmenter.isAvailable(context)) return@LaunchedEffect
         preparing = scope.launch(Dispatchers.Default) {
             val operation = currentCoroutineContext()
             try {
@@ -722,6 +732,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     icon = {
                         when (it) {
                             Tool.CROP -> Icons.Outlined.Crop
+                            Tool.ADJUST -> Icons.Outlined.Tune
                             Tool.CANVAS -> Icons.Outlined.AspectRatio
                             Tool.TEXT -> Icons.Outlined.TextFields
                             Tool.REDACT -> Icons.Outlined.BlurOn
@@ -880,8 +891,9 @@ private fun PhotoStage(
     LaunchedEffect(state.canvas) { settings.draftCanvas = null }
 
     // Один запрос → один готовый кадр; подпись semantics всегда описывает показанный кадр.
-    val displayedAnnotations = remember(state.annotations, settings.draftFilmGrain) {
-        settings.draftFilmGrain?.let { withFilmGrain(state.annotations, it) } ?: state.annotations
+    val displayedAnnotations = remember(state.annotations, settings.draftFilmGrain, settings.draftAdjust) {
+        val shown = settings.draftFilmGrain?.let { withFilmGrain(state.annotations, it) } ?: state.annotations
+        settings.draftAdjust?.let { withAdjust(shown, it) } ?: shown
     }
     val request = remember(source, displayedAnnotations, displayCrop) { PreviewRequest(displayedAnnotations, displayCrop) }
     val rendered by produceState<PhotoPreview?>(null, source, request) {
@@ -903,7 +915,7 @@ private fun PhotoStage(
         onDispose { shown?.recycle() }
     }
     var viewport by remember(source, state.crop) { mutableStateOf(PhotoViewport()) }
-    val activeViewport = if (tool == Tool.REMOVE) viewport else PhotoViewport()
+    val activeViewport = if (masking(tool, settings)) viewport else PhotoViewport()
     val composition = tool == null || tool == Tool.CANVAS || tool == Tool.TEXT
     // Prepare the unedited pixels in the displayed crop before a press. Comparison changes only
     // annotations: the crop, fit, zoom and pan are shared with the edited image.
@@ -947,8 +959,8 @@ private fun PhotoStage(
         val boxW = with(density) { maxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
         // Автовыделение при увеличении ищет объект на видимой части (с полями), когда масштаб ненадолго замер.
-        LaunchedEffect(tool, activeViewport, boxW, boxH, displayCrop) {
-            if (tool != Tool.REMOVE) { settings.detectRegion = null; return@LaunchedEffect }
+        LaunchedEffect(tool, settings.recolor, activeViewport, boxW, boxH, displayCrop) {
+            if (!masking(tool, settings)) { settings.detectRegion = null; return@LaunchedEffect }
             delay(200)
             settings.detectRegion = PhotoDetailPreview.visibleRect(source, PhotoEditState(crop = displayCrop), activeViewport, boxW, boxH,
                 margin = .15f)?.let { r ->
@@ -994,7 +1006,7 @@ private fun PhotoStage(
             DetailRequest(shown.request, activeViewport, boxW, boxH, comparing)
         }
         val detail by produceState<PhotoDetail?>(null, source, detailRequest, tool) {
-            if (tool != Tool.REMOVE) return@produceState
+            if (!masking(tool, settings)) return@produceState
             // Кадры щипка объединяются: фрагмент оригинала читается, когда масштаб ненадолго замер.
             delay(90)
             var pending: PhotoDetailPreview? = null
@@ -1016,7 +1028,7 @@ private fun PhotoStage(
             val b = detail?.image?.bitmap
             onDispose { b?.recycle() }
         }
-        detail?.takeIf { tool == Tool.REMOVE && it.request == detailRequest }?.let { high ->
+        detail?.takeIf { masking(tool, settings) && it.request == detailRequest }?.let { high ->
             Canvas(Modifier.fillMaxSize().testTag("editor_detail")) {
                 drawIntoCanvas {
                     high.image.draw(it.nativeCanvas, source,
@@ -1287,7 +1299,7 @@ private fun ToolOverlay(
         }
         // A completed background selection changes state while the next stroke can still be held down.
         // Keep that gesture alive; its final commit already reads controller.state and the latest mapping.
-        Tool.REMOVE -> Modifier.pointerInput(source, maskErase, maskWidth) {
+        Tool.REMOVE, Tool.ADJUST -> if (!masking(tool, settings)) Modifier else Modifier.pointerInput(source, maskErase, maskWidth) {
             // Один детектор владеет жестом целиком: второй палец отменяет черновой мазок.
             // После мультитача рисование возобновляется только после отпускания всех пальцев.
             awaitEachGesture {
@@ -1401,7 +1413,7 @@ private fun ToolOverlay(
         else -> Modifier
     }
 
-    if (tool == Tool.REMOVE || (tool == Tool.REDACT && settings.redactShape == RedactShape.BRUSH)) {
+    if (masking(tool, settings) || (tool == Tool.REDACT && settings.redactShape == RedactShape.BRUSH)) {
         // Маска — непрозрачная во внеэкранном слое, слой полупрозрачен: перекрытия не темнеют,
         // стирание вырезает маску (BlendMode.Clear).
         Canvas(
@@ -1413,7 +1425,7 @@ private fun ToolOverlay(
                 },
         ) {
             val k = mapping.screenPerSource
-            val color = if (tool == Tool.REMOVE) Color(0xFFFF3B30) else GalleryColors.Accent
+            val color = if (tool == Tool.REMOVE) Color(0xFFFF3B30) else if (masking(tool, settings)) Color(0xFF2EC4FF) else GalleryColors.Accent
             fun draw(points: List<NPoint>, width: Float, erase: Boolean, fill: Boolean = false) {
                 if (points.isEmpty()) return
                 val pts = points.map { mapping.normToScreen(it) }
@@ -1442,7 +1454,7 @@ private fun ToolOverlay(
                     )
                 }
             }
-            if (tool == Tool.REMOVE) {
+            if (masking(tool, settings)) {
                 state.maskStrokes.forEach { draw(it.points, it.width, it.erase, it.fill) }
                 draw(livePoints, maskWidth, maskErase)
             } else {
@@ -1575,6 +1587,7 @@ private fun PhotoPanel(
                     Text("Новая надпись", maxLines = 1, softWrap = false)
                 }
             }
+            Tool.ADJUST -> AdjustPanel(source, controller, settings)
             Tool.GRAIN -> {
                 val committed = state.annotations.filterIsInstance<Annotation.FilmGrain>().lastOrNull()?.amount ?: 0f
                 val amount = settings.draftFilmGrain ?: committed
@@ -1696,6 +1709,131 @@ private fun PhotoPanel(
         }
     }
 }
+
+/**
+ * «Коррекция»: параметры всего фото (один ползунок на выбранный параметр, одна правка на жест), «Авто» и «Цвет» —
+ * замена цвета объекта по маске (автовыделение касанием, кисть/ластик маски), с сохранением светотени и фактуры.
+ */
+@Composable
+private fun AdjustPanel(source: EditorSource, controller: EditorController, settings: ToolSettings) {
+    val state = controller.state
+    val scope = rememberCoroutineScope()
+    val committed = state.annotations.filterIsInstance<Annotation.Adjust>().lastOrNull()?.values ?: Adjustments()
+    val values = settings.draftAdjust ?: committed
+    val param = if (settings.recolor) AdjustParam.COLOR else settings.adjustParam
+    ChipRow(AdjustParam.entries, param, { it.label }) { chosen ->
+        when (chosen) {
+            AdjustParam.AUTO -> scope.launch {
+                val auto = withContext(Dispatchers.Default) {
+                    val small = Bitmap.createScaledBitmap(source.preview, 256, max(1, 256 * source.preview.height / source.preview.width), true)
+                    val px = IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) }
+                    if (small !== source.preview) small.recycle()
+                    AdjustMath.auto(px)
+                }
+                val now = controller.state
+                val next = auto.copy(sharpness = (now.annotations.filterIsInstance<Annotation.Adjust>().lastOrNull()?.values ?: Adjustments()).sharpness)
+                controller.commit(now.copy(annotations = withAdjust(now.annotations, next)))
+            }
+            AdjustParam.COLOR -> settings.recolor = true
+            else -> { settings.recolor = false; settings.adjustParam = chosen }
+        }
+    }
+    if (!settings.recolor) {
+        val p = settings.adjustParam.takeIf { it != AdjustParam.AUTO && it != AdjustParam.COLOR } ?: AdjustParam.EXPOSURE
+        val v = p.get(values)
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${p.label} · ${if (v > 0.005f && p.signed) "+" else ""}${(v * 100).roundToInt()}", color = GalleryColors.SecondaryText,
+                fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.width(128.dp).testTag("adjust_value"))
+            EditorSlider(value = v, valueRange = if (p.signed) -1f..1f else 0f..1f,
+                onValueChange = { settings.draftAdjust = p.set(settings.draftAdjust ?: committed, it) },
+                onValueChangeFinished = {
+                    settings.draftAdjust?.let { if (it != committed) controller.commit(state.copy(annotations = withAdjust(state.annotations, it))) }
+                    settings.draftAdjust = null
+                },
+                modifier = Modifier.weight(1f).height(36.dp).testTag("adjust_slider"))
+            IconButton(onClick = { controller.commit(state.copy(annotations = withAdjust(state.annotations, Adjustments()))) },
+                enabled = !committed.isIdentity, modifier = Modifier.testTag("adjust_reset")) {
+                Icon(Icons.Outlined.RestartAlt, "Сбросить коррекцию", tint = GalleryColors.PrimaryText)
+            }
+        }
+        return
+    }
+    val lastRecolor = state.annotations.lastOrNull() as? Annotation.Recolor
+    ColorSwatches(settings.recolorColor, { color ->
+        settings.recolorColor = color
+        // Сразу после замены цвет можно перебрать: последняя замена перекрашивается без новой маски.
+        if (state.maskStrokes.isEmpty() && lastRecolor != null && lastRecolor.color != color) {
+            controller.commit(state.copy(annotations = state.annotations.dropLast(1) + lastRecolor.copy(color = color)))
+        }
+    }, RecolorPalette)
+    val context = LocalContext.current
+    val autoAvailable = remember { ObjectSegmenter.isAvailable(context) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (autoAvailable) {
+            TextButton(onClick = { settings.autoDetect = true; settings.maskErase = false },
+                modifier = Modifier.testTag("recolor_auto").semantics { selected = settings.autoDetect }) {
+                Text(if (settings.detecting) "Поиск…" else "ИИ: объект", fontSize = 12.sp,
+                    color = if (settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
+            }
+            TextButton(onClick = { settings.autoDetect = false; settings.maskErase = false },
+                modifier = Modifier.testTag("recolor_manual").semantics { selected = !settings.autoDetect }) {
+                Text("Кисть", fontSize = 12.sp, color = if (!settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
+            }
+        }
+        Text(if (settings.autoDetect && autoAvailable) "Коснитесь объекта; лишнее — ластиком" else "Закрасьте объект",
+            color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(start = 4.dp))
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconToggle(listOf(false, true), settings.maskErase,
+            { if (it) Icons.Outlined.FormatColorReset else Icons.Outlined.Brush },
+            { if (it) "Ластик" else "Кисть" }) { settings.maskErase = it }
+        Box(Modifier.weight(1f)) {
+            EditorSlider(value = settings.maskWidth, onValueChange = { settings.maskWidth = it }, valueRange = 0.005f..0.12f,
+                modifier = Modifier.padding(horizontal = 12.dp).testTag("recolor_width"))
+        }
+        Button(
+            onClick = {
+                val strokes = state.maskStrokes
+                settings.recoloring = true
+                scope.launch {
+                    val (meanL, meanC) = withContext(Dispatchers.Default) { maskStats(source, strokes) }
+                    val now = controller.state
+                    if (now.maskStrokes == strokes && meanL >= 0f) {
+                        controller.commit(now.copy(annotations = now.annotations + Annotation.Recolor(strokes, settings.recolorColor, meanL, meanC),
+                            maskStrokes = emptyList()))
+                    }
+                    settings.recoloring = false
+                }
+            },
+            enabled = !settings.detecting && !settings.recoloring && state.maskStrokes.any { !it.erase },
+            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+            modifier = Modifier.testTag("recolor_apply"),
+        ) { Text("Перекрасить", maxLines = 1, softWrap = false) }
+    }
+}
+
+/** Светлота и насыщенность объекта под маской (по превью исходника); −1, если маска пуста. */
+private fun maskStats(source: EditorSource, strokes: List<MaskStroke>): Pair<Float, Float> {
+    val preview = source.preview
+    val mask = PhotoRenderer.maskBitmap(strokes, NRect(0f, 0f, 1f, 1f), source.srcWidth, source.srcHeight, preview.width, preview.height, 0f)
+    try {
+        val bytes = java.nio.ByteBuffer.allocate(mask.rowBytes * mask.height).also { mask.copyPixelsToBuffer(it) }
+        val px = IntArray(preview.width * preview.height).also { preview.getPixels(it, 0, preview.width, 0, 0, preview.width, preview.height) }
+        val w = preview.width
+        var any = false
+        val stats = Recolor.stats(px) { i -> ((bytes.get((i / w) * mask.rowBytes + i % w).toInt() and 255) > 127).also { if (it) any = true } }
+        return if (any) stats else -1f to 0f
+    } finally {
+        mask.recycle()
+    }
+}
+
+/** Цвета для замены: насыщенные и нейтральные, без чисто чёрного и белого (у них нет оттенка для светотени). */
+private val RecolorPalette = listOf(
+    0xFFE53935.toInt(), 0xFFFB8C00.toInt(), 0xFFFDD835.toInt(), 0xFF43A047.toInt(), 0xFF00897B.toInt(),
+    0xFF1E88E5.toInt(), 0xFF3949AB.toInt(), 0xFF8E24AA.toInt(), 0xFFD81B60.toInt(), 0xFF6D4C41.toInt(),
+    0xFF757575.toInt(), 0xFF212121.toInt(), 0xFFF5F5F5.toInt(),
+)
 
 @Composable
 private fun CropPanel(source: EditorSource, controller: EditorController, settings: ToolSettings) {
@@ -1826,3 +1964,26 @@ private fun CloudKeyDialog(onDismiss: () -> Unit, onSave: (String) -> Unit, onFo
         containerColor = GalleryColors.SurfaceElevated,
     )
 }
+
+/** Инструмент рисует маску объекта: «Убрать» и «Коррекция → Цвет» (то же автовыделение, кисть и ластик маски). */
+private fun masking(tool: Tool?, settings: ToolSettings) = tool == Tool.REMOVE || (tool == Tool.ADJUST && settings.recolor)
+
+private enum class AdjustParam(val label: String, val signed: Boolean = true) {
+    AUTO("Авто"), EXPOSURE("Яркость"), CONTRAST("Контраст"), HIGHLIGHTS("Света"), SHADOWS("Тени"),
+    SATURATION("Насыщенность"), TEMPERATURE("Температура"), SHARPNESS("Резкость", signed = false), COLOR("Цвет");
+
+    fun get(a: Adjustments): Float = when (this) {
+        EXPOSURE -> a.exposure; CONTRAST -> a.contrast; HIGHLIGHTS -> a.highlights; SHADOWS -> a.shadows
+        SATURATION -> a.saturation; TEMPERATURE -> a.temperature; SHARPNESS -> a.sharpness; else -> 0f
+    }
+
+    fun set(a: Adjustments, v: Float): Adjustments = when (this) {
+        EXPOSURE -> a.copy(exposure = v); CONTRAST -> a.copy(contrast = v); HIGHLIGHTS -> a.copy(highlights = v)
+        SHADOWS -> a.copy(shadows = v); SATURATION -> a.copy(saturation = v); TEMPERATURE -> a.copy(temperature = v)
+        SHARPNESS -> a.copy(sharpness = v); else -> a
+    }
+}
+
+/** Правки с коррекцией [values] (тождественная — убирается); прежняя заменяется. */
+private fun withAdjust(annotations: List<Annotation>, values: Adjustments): List<Annotation> =
+    annotations.filterNot { it is Annotation.Adjust } + if (values.isIdentity) emptyList() else listOf(Annotation.Adjust(values))

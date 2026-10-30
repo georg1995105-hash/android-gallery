@@ -87,6 +87,15 @@ sealed interface Annotation {
      * объектов и замазывания, до набросков и текста. В правке — не больше одного.
      */
     data class FilmGrain(val amount: Float) : Annotation
+
+    /** «Коррекция» всего фото ([AdjustMath]); в правке — не больше одной. После удаления объектов и замены цвета. */
+    data class Adjust(val values: Adjustments) : Annotation
+
+    /**
+     * Замена цвета области по маске [strokes] на [color] ([io.personal.gallery.core.edit.Recolor]): светлота и фактура
+     * сохраняются. [meanL]/[meanC] — средние области на момент создания (превью и копия совпадают).
+     */
+    data class Recolor(val strokes: List<MaskStroke>, val color: Int, val meanL: Float, val meanC: Float) : Annotation
 }
 
 /**
