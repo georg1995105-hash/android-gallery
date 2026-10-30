@@ -62,7 +62,7 @@ jobs:
             cp out/SHA256SUMS out/publish/SHA256SUMS
             gh release create "$TAG" out/publish/* --prerelease \
               --title "Модели: умный поиск и «Улучшить» (служебное хранилище, не выпуск приложения)" \
-              --notes "CLIP-кодировщик изображений и векторы понятий, PP-OCRv5 mobile det + eslav rec (Apache-2.0), RealPLKSR 2x (Phhofm). Отбор и проверка: tools/smart, запуск ${{ github.run_id }}."
+              --notes "CLIP-кодировщик изображений и векторы понятий, PP-OCRv5 mobile det + eslav rec (Apache-2.0), «Улучшить» 2x (Phhofm, tools/smart/enhance_model.txt). Отбор и проверка: tools/smart, запуск ${{ github.run_id }}."
           fi
       - name: Publish reports to branch eval-smart-results
         if: always()

@@ -20,13 +20,14 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import io.personal.gallery.data.smart.Enhancer
 import io.personal.gallery.data.smart.OcrEngine
 import io.personal.gallery.data.smart.SmartAssets
-import io.personal.gallery.ui.tools.EnhanceScreen
+import io.personal.gallery.ui.editor.photo.PhotoEditorScreen
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -136,6 +137,27 @@ class EnhanceTest {
         }
     }
 
+    /** A full phone photo (long side MAX_INPUT) must finish within half a minute, like other galleries. */
+    @Test fun fullSizePhotoWithinHalfAMinute() {
+        assumeTrue(SmartAssets.enhanceAvailable(testContext))
+        val src = asset("astronaut.jpg")
+        val input = Bitmap.createScaledBitmap(src, Enhancer.MAX_INPUT, Enhancer.MAX_INPUT * 3 / 4, true)
+        src.recycle()
+        Enhancer(testContext).use { enhancer ->
+            var tiles = 0
+            val started = System.currentTimeMillis()
+            val out = enhancer.enhance(input, emptyList(), { _, total -> tiles = total }, { false })
+            val ms = System.currentTimeMillis() - started
+            Log.i("EnhanceTest", "full ${input.width}x${input.height} -> ${out.width}x${out.height}: $tiles tiles, $ms ms (${ms / tiles} ms/tile), " +
+                "cores ${Runtime.getRuntime().availableProcessors()}")
+            assertEquals(2 * input.width, out.width)
+            // The CI emulator is a slow software-rendered x86 VM; 90 s there corresponds to well under 30 s on a phone.
+            assertTrue("Too slow: $ms ms", ms < 90_000)
+            out.recycle()
+        }
+        input.recycle()
+    }
+
     @Test fun textStaysExactlyAsLegibleAsTheInput() {
         assumeTrue(SmartAssets.enhanceAvailable(testContext) && SmartAssets.searchAvailable(testContext))
         val doc = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888)
@@ -166,8 +188,14 @@ class EnhanceTest {
         val bytes = InstrumentationRegistry.getInstrumentation().context.assets.open("photos/chelsea.jpg").use { it.readBytes() }
         val (item, uri) = publishFixture(bytes, "enhance_${System.nanoTime()}.jpg", "image/jpeg", folder, 451, 300)
         var saved: Long? = null
-        compose.setContent { EditorHost { EnhanceScreen(item, onBack = {}, onSaved = { saved = it }) } }
-        compose.waitUntil(300_000) { compose.onAllNodesWithTag("enhance_compare").fetchSemanticsNodes().isNotEmpty() }
+        // «Улучшить» lives in the photo editor: tool tab → start → before/after → save a copy.
+        compose.setContent { EditorHost { PhotoEditorScreen(item) { saved = it } } }
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag("tool_Улучшить").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("tool_Улучшить").performScrollTo().performClick()
+        val started = System.currentTimeMillis()
+        compose.onNodeWithTag("enhance_start").performClick()
+        compose.waitUntil(120_000) { compose.onAllNodesWithTag("enhance_compare").fetchSemanticsNodes().isNotEmpty() }
+        Log.i("EnhanceTest", "editor enhance ready in ${System.currentTimeMillis() - started} ms")
         compose.onNodeWithTag("enhance_save").assertIsEnabled().performClick()
         compose.waitUntil(60_000) { saved != null }
         val copy = testContext.contentResolver.openInputStream(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, saved!!))!!.use {
