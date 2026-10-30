@@ -61,7 +61,8 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK" | grep -E "Verified using|certificate (DN|SHA-256)" || true
           "$APKSIGNER" verify "$APK"
           "$AAPT2" dump permissions "$APK" | tee permissions.txt
-          if grep -q "android.permission.INTERNET" permissions.txt; then echo "INTERNET permission must not be present"; exit 1; fi
+          # INTERNET — только для облачного ластика (разрешено владельцем 30.10.2026); прочие сетевые — нет.
+          if grep -q "android.permission.ACCESS_NETWORK_STATE" permissions.txt; then echo "ACCESS_NETWORK_STATE must not be present"; exit 1; fi
           # Модель ластика должна быть в APK и храниться без сжатия (отображение в память).
           unzip -v "$APK" assets/models/lama_fp16.onnx | tee model.txt
           grep -q "Stored.*assets/models/lama_fp16.onnx" model.txt

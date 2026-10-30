@@ -14,8 +14,9 @@
     <!-- Координаты съёмки в «Сведениях» -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
 
-    <!-- Приложение автономно: сетевые разрешения из библиотек принудительно удаляются. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- Сеть — только облачный ластик (режим «Облако» с ключом владельца, разрешено владельцем 30.10.2026).
+         Остальные сетевые разрешения из библиотек принудительно удаляются. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <application

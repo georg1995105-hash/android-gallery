@@ -13,6 +13,7 @@ import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.NRect
 import io.personal.gallery.core.edit.ObjectMask
+import io.personal.gallery.data.inpaint.RemoteEraser
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.data.inpaint.RegionReader
@@ -39,6 +40,7 @@ object ObjectRemover {
         patches: Map<String, Bitmap>,
         strokes: List<MaskStroke>,
         inpainter: LamaInpainter,
+        cloud: RemoteEraser? = null,
         isCancelled: () -> Boolean = { false },
     ): Result {
         fun checkCancellation() { if (isCancelled()) throw InpaintException("Отменено") }
@@ -89,6 +91,11 @@ object ObjectRemover {
             margin = margins.second
             val used = margins.first + strokes
             mask = PhotoRenderer.modelMask(used, region, srcW, srcH, LamaInpainter.SIZE)
+            if (cloud != null) {
+                input?.recycle(); input = null
+                return removeCloud(context, uri, source, previous, patches, strokes, margin, spread,
+                    InpaintMath.dilationPx(side), cloud, started, isCancelled)
+            }
             tiledPlan(mask!!, px, srcW, srcH)?.let { (plan, box) ->
                 input?.recycle(); input = null
                 mask?.recycle(); mask = null
@@ -105,6 +112,140 @@ object ObjectRemover {
         val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
             feather = !inpainter.lastSurfaceComplete, margin = margin, spread = spread)
         return Result(annotation, patch, inpainter.lastRunMs, (System.nanoTime() - started) / 1_000_000)
+    }
+
+    /** Наибольшая сторона фрагмента для облака: детали лучше 512 у LaMa, запрос остаётся небольшим. */
+    private const val CLOUD_SIDE = 1536
+
+    /**
+     * Облачное удаление ([CloudEraser]): фрагмент вокруг дыры с контекстом в половину её размера (до [CLOUD_SIDE]),
+     * та же дыра (маска с запасом), что у LaMa. Облако может слегка сдвинуть цвета всего кадра — сдвиг измеряется
+     * в кольце вокруг дыры и вычитается, чтобы на краю наложения не было ступеньки.
+     */
+    private fun removeCloud(
+        context: Context,
+        uri: Uri,
+        source: EditorSource,
+        previous: List<Annotation>,
+        patches: Map<String, Bitmap>,
+        strokes: List<MaskStroke>,
+        margin: List<MaskStroke>,
+        spread: Float,
+        grow: Float,
+        cloud: RemoteEraser,
+        started: Long,
+        isCancelled: () -> Boolean,
+    ): Result {
+        fun checkCancellation() { if (isCancelled()) throw InpaintException("Отменено") }
+        val srcW = source.srcWidth
+        val srcH = source.srcHeight
+        val bounds = InpaintMath.region(margin + strokes, srcW, srcH, context = 0f, minSidePx = 1)
+            ?: throw InpaintException("Сначала закрасьте объект кистью")
+        val bw = bounds.width * srcW
+        val bh = bounds.height * srcH
+        val pad = maxOf(maxOf(bw, bh) * 0.5f, 96f)
+        val x0 = floor((bounds.left * srcW - pad).coerceAtLeast(0f)).toInt()
+        val y0 = floor((bounds.top * srcH - pad).coerceAtLeast(0f)).toInt()
+        val x1 = ceil((bounds.right * srcW + pad).coerceAtMost(srcW.toFloat())).toInt()
+        val y1 = ceil((bounds.bottom * srcH + pad).coerceAtMost(srcH.toFloat())).toInt()
+        val rect = Rect(x0, y0, maxOf(x1, x0 + 1), maxOf(y1, y0 + 1))
+        val region = NRect(rect.left.toFloat() / srcW, rect.top.toFloat() / srcH, rect.right.toFloat() / srcW, rect.bottom.toFloat() / srcH)
+        val k = minOf(1f, CLOUD_SIDE.toFloat() / maxOf(rect.width(), rect.height()))
+        // Стороны кратны 16 — так их принимают модели FLUX без собственного масштабирования.
+        val cw = (((rect.width() * k) / 16).roundToInt() * 16).coerceAtLeast(64)
+        val ch = (((rect.height() * k) / 16).roundToInt() * 16).coerceAtLeast(64)
+
+        checkCancellation()
+        val fragment = RegionReader.read(context, uri, rect, srcW, srcH, maxOf(cw, ch))
+        val input = try {
+            val earlier = previous.filterIsInstance<Annotation.Inpaint>()
+            if (earlier.isNotEmpty()) {
+                PhotoRenderer.composite(
+                    fragment, earlier, srcW, srcH,
+                    regionLeft = rect.left.toFloat(), regionTop = rect.top.toFloat(),
+                    scale = fragment.width.toFloat() / rect.width(), inPlace = true, patches = patches,
+                )
+            }
+            if (fragment.width == cw && fragment.height == ch) fragment.copy(Bitmap.Config.ARGB_8888, true)
+            else Bitmap.createScaledBitmap(fragment, cw, ch, true)
+        } catch (e: OutOfMemoryError) {
+            throw InpaintException("Недостаточно памяти для подготовки фрагмента")
+        } finally {
+            fragment.recycle()
+        }
+        var result: Bitmap? = null
+        var done = false
+        try {
+            val holeBitmap = PhotoRenderer.maskBitmap(margin + strokes, region, srcW, srcH, cw, ch, grow)
+            val hole = try { cells(holeBitmap, cw, ch) } finally { holeBitmap.recycle() }
+            val maskPixels = IntArray(cw * ch) { if (hole[it]) -1 else -0x1000000 }
+            val mask = Bitmap.createBitmap(maskPixels, cw, ch, Bitmap.Config.ARGB_8888)
+            val cloudStarted = System.nanoTime()
+            val raw = try { cloud.erase(input, mask, isCancelled) } finally { mask.recycle() }
+            val modelMs = (System.nanoTime() - cloudStarted) / 1_000_000
+            checkCancellation()
+            result = if (raw.width == cw && raw.height == ch) raw
+                else Bitmap.createScaledBitmap(raw, cw, ch, true).also { raw.recycle() }
+            val before = IntArray(cw * ch).also { input.getPixels(it, 0, cw, 0, 0, cw, ch) }
+            val after = IntArray(cw * ch).also { result.getPixels(it, 0, cw, 0, 0, cw, ch) }
+            matchRing(before, after, hole, cw, ch)
+            result.setPixels(after, 0, cw, 0, 0, cw, ch)
+            val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
+                margin = margin, spread = spread)
+            done = true
+            return Result(annotation, result, modelMs, (System.nanoTime() - started) / 1_000_000)
+        } catch (e: OutOfMemoryError) {
+            throw InpaintException("Недостаточно памяти для обработки")
+        } finally {
+            input.recycle()
+            if (!done) result?.recycle()
+        }
+    }
+
+    /**
+     * Сдвиг цвета результата облака: среднее отличие от исходника по каналам в кольце 3–16 клеток вокруг дыры
+     * вычитается из всего результата. Без кольца (дыра на весь кадр) — ничего не меняется.
+     */
+    private fun matchRing(before: IntArray, after: IntArray, hole: BooleanArray, w: Int, h: Int) {
+        val dist = IntArray(w * h) { if (hole[it]) 0 else Int.MAX_VALUE }
+        val queue = IntArray(w * h)
+        var head = 0
+        var tail = 0
+        for (i in hole.indices) if (hole[i]) queue[tail++] = i
+        while (head < tail) {
+            val i = queue[head++]
+            val d = dist[i] + 1
+            if (d > 16) continue
+            val x = i % w
+            val y = i / w
+            if (x > 0 && dist[i - 1] > d) { dist[i - 1] = d; queue[tail++] = i - 1 }
+            if (x < w - 1 && dist[i + 1] > d) { dist[i + 1] = d; queue[tail++] = i + 1 }
+            if (y > 0 && dist[i - w] > d) { dist[i - w] = d; queue[tail++] = i - w }
+            if (y < h - 1 && dist[i + w] > d) { dist[i + w] = d; queue[tail++] = i + w }
+        }
+        val sum = LongArray(3)
+        var count = 0
+        for (i in hole.indices) {
+            if (dist[i] !in 3..16) continue
+            val a = before[i]
+            val b = after[i]
+            sum[0] += ((b shr 16) and 255) - ((a shr 16) and 255)
+            sum[1] += ((b shr 8) and 255) - ((a shr 8) and 255)
+            sum[2] += (b and 255) - (a and 255)
+            count++
+        }
+        if (count < 32) return
+        val dr = (sum[0] / count).toInt()
+        val dg = (sum[1] / count).toInt()
+        val db = (sum[2] / count).toInt()
+        if (dr == 0 && dg == 0 && db == 0) return
+        for (i in after.indices) {
+            val p = after[i]
+            val r = (((p shr 16) and 255) - dr).coerceIn(0, 255)
+            val g = (((p shr 8) and 255) - dg).coerceIn(0, 255)
+            val b = ((p and 255) - db).coerceIn(0, 255)
+            after[i] = (p and -0x1000000) or (r shl 16) or (g shl 8) or b
+        }
     }
 
     private fun cells(m: Bitmap, w: Int, h: Int): BooleanArray {

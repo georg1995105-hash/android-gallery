@@ -23,8 +23,9 @@ def verify(apk, env):
         raise ValueError("APK signer does not match the owner certificate (no test-key fallback)")
     permissions = subprocess.run([str(build_tools / "aapt2"), "dump", "permissions", str(apk)],
                                  capture_output=True, text=True, check=True).stdout
-    if "android.permission.INTERNET" in permissions:
-        raise ValueError("APK must not request INTERNET")
+    # INTERNET is allowed only for the owner-approved cloud eraser (30.10.2026); nothing else network-related.
+    if "android.permission.ACCESS_NETWORK_STATE" in permissions:
+        raise ValueError("APK must not request ACCESS_NETWORK_STATE")
     badging = subprocess.run([str(build_tools / "aapt2"), "dump", "badging", str(apk)],
                             capture_output=True, text=True, check=True).stdout
     if "package: name='io.personal.gallery'" not in badging or "application-debuggable" in badging:

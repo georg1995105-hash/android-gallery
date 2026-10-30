@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Grain
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Brush
@@ -108,6 +109,7 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -133,6 +135,8 @@ import io.personal.gallery.core.edit.PhotoViewport
 import io.personal.gallery.core.edit.RedactMode
 import io.personal.gallery.core.edit.StrokeKind
 import io.personal.gallery.core.edit.TextItem
+import io.personal.gallery.data.inpaint.CloudEraser
+import io.personal.gallery.data.inpaint.CloudKeyStore
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.data.inpaint.ObjectSegmenter
@@ -269,6 +273,9 @@ private class ToolSettings(autoAvailable: Boolean) {
     /** Черновик холста во время жеста или ползунка. */
     var draftCanvas by mutableStateOf<CanvasState?>(null)
     var showResize by mutableStateOf(false)
+    /** Режим ластика «Облако» (FLUX Erase) вместо LaMa на телефоне. */
+    var cloud by mutableStateOf(false)
+    var cloudKeyDialog by mutableStateOf(false)
 }
 
 /** Отображение: пиксели экрана ↔ пиксели исходника для показанного кадра. */
@@ -335,7 +342,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         } finally { pending?.preview?.recycle() }
     }
     val controller = remember(item.id) { EditorController() }
-    val settings = remember(item.id) { ToolSettings(ObjectSegmenter.isAvailable(context)) }
+    val settings = remember(item.id) { ToolSettings(ObjectSegmenter.isAvailable(context)).apply { cloud = CloudKeyStore.enabled(context) } }
     var tool by remember { mutableStateOf<Tool?>(null) }
     var textEditing by remember { mutableStateOf<TextEditing?>(null) }
     var confirmExit by remember { mutableStateOf(false) }
@@ -528,6 +535,10 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         val before = controller.state
         val grainAmount = before.annotations.filterIsInstance<Annotation.Inpaint>().lastOrNull()?.grainAmount
             ?: settings.inpaintGrain
+        val cloud = if (!settings.cloud) null else CloudKeyStore.load(context)?.let { CloudEraser(it) } ?: run {
+            settings.cloudKeyDialog = true
+            return
+        }
         removing = scope.launch {
             var uncommitted: ObjectRemover.Result? = null
             try {
@@ -536,7 +547,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 if (strokes.none { !it.erase }) return@launch
                 val result = withContext(Dispatchers.Default) {
                     val operation = currentCoroutineContext()
-                    ObjectRemover.remove(context, uri, src, before.annotations, controller.patches, strokes, inpainter) {
+                    ObjectRemover.remove(context, uri, src, before.annotations, controller.patches, strokes, inpainter, cloud) {
                         !operation.isActive
                     }.also { uncommitted = it }
                 }
@@ -713,6 +724,23 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         }
     }
 
+    if (settings.cloudKeyDialog) {
+        CloudKeyDialog(
+            onDismiss = { settings.cloudKeyDialog = false },
+            onSave = { key ->
+                CloudKeyStore.save(context, key)
+                CloudKeyStore.setEnabled(context, true)
+                settings.cloud = true
+                settings.cloudKeyDialog = false
+            },
+            onForget = {
+                CloudKeyStore.clear(context)
+                settings.cloud = false
+                settings.cloudKeyDialog = false
+            },
+            hasKey = CloudKeyStore.hasKey(context),
+        )
+    }
     if (saving != null) {
         AlertDialog(
             onDismissRequest = {},
@@ -1583,15 +1611,36 @@ private fun PhotoPanel(
                                     color = if (!settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
                             }
                         }
+                        // Облако — отдельный явный выбор: только с ключом владельца фрагмент фото уходит в BFL.
+                        TextButton(onClick = {
+                            when {
+                                settings.cloud -> { settings.cloud = false; CloudKeyStore.setEnabled(context, false) }
+                                CloudKeyStore.hasKey(context) -> { settings.cloud = true; CloudKeyStore.setEnabled(context, true) }
+                                else -> settings.cloudKeyDialog = true
+                            }
+                        }, modifier = Modifier.testTag("remove_cloud").semantics { selected = settings.cloud }) {
+                            Text("Облако", fontSize = 12.sp,
+                                color = if (settings.cloud) GalleryColors.Accent else GalleryColors.PrimaryText)
+                        }
                         Box(Modifier.weight(1f))
                         // Сторонний ластик (Google Фото, галерея телефона) — для людей и крупных объектов.
                         IconButton(onClick = onRemoveElsewhere, modifier = Modifier.testTag("remove_elsewhere")) {
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Убрать в другом приложении", tint = GalleryColors.PrimaryText)
                         }
                     }
-                    Text(if (settings.autoDetect) "Коснитесь объекта или проведите по нему" else "Закрасьте только то, что нужно убрать",
-                        color = GalleryColors.SecondaryText, fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp).testTag("remove_mode_hint"))
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(when {
+                            settings.cloud -> "Облако FLUX Erase: фрагмент фото уйдёт в BFL, платно"
+                            settings.autoDetect -> "Коснитесь объекта или проведите по нему"
+                            else -> "Закрасьте только то, что нужно убрать"
+                        }, color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                            modifier = Modifier.weight(1f).testTag("remove_mode_hint"))
+                        if (settings.cloud) {
+                            IconButton(onClick = { settings.cloudKeyDialog = true }, modifier = Modifier.size(36.dp).testTag("remove_cloud_key")) {
+                                Icon(Icons.Outlined.Key, "Ключ облака", tint = GalleryColors.PrimaryText)
+                            }
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconToggle(listOf(false, true), settings.maskErase,
                             { if (it) Icons.Outlined.FormatColorReset else Icons.Outlined.Brush },
@@ -1740,3 +1789,34 @@ private fun ResizeDialog(source: EditorSource, state: PhotoEditState, onDismiss:
 /** Правки с плёночным зерном [amount] на всём фото (0 — без зерна); прежнее значение заменяется. */
 private fun withFilmGrain(annotations: List<Annotation>, amount: Float): List<Annotation> =
     annotations.filterNot { it is Annotation.FilmGrain } + if (amount > 0.005f) listOf(Annotation.FilmGrain(amount)) else emptyList()
+
+/** Ввод ключа BFL для облачного ластика. Ключ хранится зашифрованным только на телефоне. */
+@Composable
+private fun CloudKeyDialog(onDismiss: () -> Unit, onSave: (String) -> Unit, onForget: () -> Unit, hasKey: Boolean) {
+    var key by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { onSave(key) }, enabled = key.isNotBlank(), modifier = Modifier.testTag("cloud_key_save")) { Text("Сохранить") }
+        },
+        dismissButton = {
+            Row {
+                if (hasKey) TextButton(onClick = onForget) { Text("Удалить ключ") }
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            }
+        },
+        title = { Text("Облачный ластик") },
+        text = {
+            Column {
+                Text("FLUX Erase от Black Forest Labs — сильнейшее удаление объектов и надписей по маске. " +
+                    "Нужен API-ключ с bfl.ai (оплата по их тарифу). Фрагмент фото с маской отправляется на api.bfl.ai; " +
+                    "без режима «Облако» приложение в сеть не обращается.", fontSize = 13.sp)
+                OutlinedTextField(value = key, onValueChange = { key = it.trim() }, singleLine = true,
+                    label = { Text(if (hasKey) "Новый ключ" else "Ключ API") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("cloud_key_field"))
+            }
+        },
+        containerColor = GalleryColors.SurfaceElevated,
+    )
+}
