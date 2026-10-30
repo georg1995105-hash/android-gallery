@@ -53,8 +53,19 @@ class GalleryPerfTest {
 
     private fun pssKb(): Long = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss.toLong()
 
-    private fun waitGrid() = compose.waitUntil(60_000) { compose.onAllNodes(hasTestTag("media_grid")).fetchSemanticsNodes().isNotEmpty() &&
-        compose.onAllNodes(hasTestTag("media_${ids.first()}")).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitGrid() {
+        try {
+            compose.waitUntil(60_000) { compose.onAllNodes(hasTestTag("media_grid")).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasTestTag("media_${ids.first()}")).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: Throwable) {
+            val library = (testContext.applicationContext as GalleryApp).container.media.library.value
+            val tags = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("any tag") { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.TestTag) })
+                .fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag] }.take(40)
+            Log.i("GalleryPerfTest", "grid not ready: loaded ${library.loaded}, items ${library.items.size}, " +
+                "first fixture in library ${ids.first() in library.byId}, tags $tags")
+            throw e
+        }
+    }
 
     @Test fun startScrollOpenAddDeleteAndMemory() {
         val pkg = testContext.packageName
