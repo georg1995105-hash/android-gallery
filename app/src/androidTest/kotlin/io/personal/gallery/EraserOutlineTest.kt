@@ -241,7 +241,10 @@ class EraserOutlineTest {
                 drawBitmap(clean, box, android.graphics.Rect(2 * box.width(), 0, 3 * box.width(), box.height()), null)
             }
             logShot("icon_on_fur", sheet, maxWidth = 660)
-            assertTrue("Bright outline of the icon remained: $ghost of $total px", ghost <= total / 200)
+            // A fill never matches fur pixel by pixel (bright hairs elsewhere); an outline of the icon would be a
+            // dense bright band: tens of percent of the band, not a few.
+            assertTrue("Bright outline of the icon remained: $ghost of $total px", ghost <= total / 20)
+            assertTrue("Fill far from the clean fur: ${err / total}", err / total < 10)
             result.patch.recycle(); out.recycle(); sheet.recycle()
         }
         assertArrayEquals(bytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })

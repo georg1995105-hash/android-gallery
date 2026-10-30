@@ -106,8 +106,8 @@ object InpaintMargin {
     /**
      * Рост по профилю каймы того же знака, что объект: средняя яркость колец на расстоянии 1, 2, … клеток от дыры. По всему контуру текстура
      * фона усредняется, а сглаженный край, свечение или тень объекта остаются систематическим сдвигом, который
-     * убывает от контура. Дыра растёт равномерно, пока сдвиг убывает и больше 15 % исходного (и 4 из 255), но не
-     * дальше [EDGE_MAX] клеток. Без каймы — без изменений; детали сцены рядом (край чашки, шлем) не убывают
+     * убывает от контура. Дыра растёт равномерно на ширину полосы, где сдвиг больше 15 % исходного (и 4 из 255), если
+     * он убывает и гаснет не дальше [EDGE_MAX] клеток. Без каймы — без изменений; детали сцены рядом (край чашки, шлем) не убывают
      * от контура и рост останавливают.
      */
     fun growEdge(pixels: IntArray, hole: BooleanArray, size: Int, blocked: BooleanArray? = null): BooleanArray {
@@ -138,14 +138,18 @@ object InpaintMargin {
         }
         if (inCount == 0 || (inside / inCount - far) * first <= 0) return hole
         val tolerance = max(4f, abs(first) * 0.15f)
+        // Кайма — узкая: сдвиг убывает и гаснет до фона не дальше EDGE_MAX клеток. Если он тянется дальше или растёт
+        // (дыра внутри цветной плашки, рядом деталь сцены) — это не кайма, дыра не растёт.
         var width = 0
-        while (width < EDGE_MAX) {
+        var settled = false
+        while (width <= EDGE_MAX) {
             val e = (profile[width + 1] - far) * sign(first)
+            if (e <= tolerance) { settled = true; break }
             val previous = if (width == 0) Float.MAX_VALUE else (profile[width] - far) * sign(first)
-            if (e <= tolerance || e > previous + 1f) break
+            if (e > previous + 1f) break
             width++
         }
-        if (width == 0) return hole
+        if (!settled || width == 0) return hole
         val reach = width + 0.5f
         return growWhere(hole, size, reach, dist) { blocked?.get(it) != true }
     }

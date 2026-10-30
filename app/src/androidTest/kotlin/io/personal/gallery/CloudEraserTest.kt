@@ -142,7 +142,7 @@ class CloudEraserTest {
         compose.onNodeWithTag("settings_cloud").performScrollTo().performClick()
         compose.onNodeWithTag("cloud_key_field").performTextInput("test-key-not-real")
         compose.onNodeWithTag("cloud_key_save").performClick()
-        compose.onNodeWithTag("settings_cloud_state").assertTextContains("Ключ сохранён", substring = true)
+        compose.onNodeWithTag("settings_cloud_state", useUnmergedTree = true).assertTextContains("Ключ сохранён", substring = true)
         assertEquals("test-key-not-real", CloudKeyStore.load(testContext))
         assertFalse("Saving the key must not switch the eraser to the paid cloud", CloudKeyStore.enabled(testContext))
 
