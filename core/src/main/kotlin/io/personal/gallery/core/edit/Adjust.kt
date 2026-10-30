@@ -65,16 +65,17 @@ object AdjustMath {
         val bGain = gain * (1 - 0.10f * a.temperature)
         val gGain = gain * (1 + 0.015f * a.temperature)
         val sat = a.saturation
+        // Экспозиция и температура по каналу зависят только от его 8-битного значения: таблицы на 256 значений.
+        // Мягкое плечо: пересвет после усиления экспозиции сворачивается, а не обрезается.
+        fun table(k: Float) = FloatArray(256) { v -> val l = toLinear[v] * k; toGamma(if (gain > 1f) shoulder(l) else l) }
+        val rt = table(rGain)
+        val gt = table(gGain)
+        val bt = table(bGain)
         for (i in pixels.indices) {
             val p = pixels[i]
-            var r = toLinear[(p shr 16) and 255] * rGain
-            var g = toLinear[(p shr 8) and 255] * gGain
-            var b = toLinear[p and 255] * bGain
-            // Мягкое плечо: пересвет после усиления экспозиции сворачивается, а не обрезается.
-            if (gain > 1f) { r = shoulder(r); g = shoulder(g); b = shoulder(b) }
-            var gr = toGamma(r)
-            var gg = toGamma(g)
-            var gb = toGamma(b)
+            var gr = rt[(p shr 16) and 255]
+            var gg = gt[(p shr 8) and 255]
+            var gb = bt[p and 255]
             val y = 0.2126f * gr + 0.7152f * gg + 0.0722f * gb
             val ty = curve[(y * 1023).roundToInt().coerceIn(0, 1023)]
             if (y > 1e-4f) {
@@ -105,7 +106,8 @@ object AdjustMath {
             val i = y * w + x
             val p = src[i]
             var out = p and -0x1000000
-            for (shift in intArrayOf(16, 8, 0)) {
+            for (c in 0..2) {
+                val shift = 16 - 8 * c
                 var s = 0
                 for (dy in -1..1) for (dx in -1..1) s += (src[i + dy * w + dx] shr shift) and 255
                 val v = (p shr shift) and 255

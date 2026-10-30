@@ -53,9 +53,13 @@ object FlatSurfaceInpaint {
             // A fixed 12 px ring crosses the border of a narrow input/chip even when the complete
             // selected area is inside it. Try a closer ring when the wider context is a second surface.
             // Every candidate must still agree around the hole; a real edge through it fails the fit.
+            val reasons = ArrayList<String>()
             val fit = listOf(3..12, 2..6, 1..3).firstNotNullOfOrNull { band ->
+                lastReject = "ring too small"
                 fitSurface(source, ring.filter { distances[it] in band }, size, minX, minY, maxX, maxY)
-            } ?: continue
+                    .also { if (it == null) reasons += "$band: $lastReject" }
+            }
+            if (fit == null) { lastReject = reasons.joinToString("; "); continue }
             val cx = (minX + maxX) / 2.0; val cy = (minY + maxY) / 2.0
             val scale = max(maxX - minX + 1, maxY - minY + 1).toDouble()
             fun prediction(i: Int, ch: Int): Double {
@@ -81,15 +85,33 @@ object FlatSurfaceInpaint {
         // Dense text around the hole (a list on a plain card): letters are many small separate details. They must
         // not veto the card, otherwise LaMa invents letter-like scribbles from them. A second surface (a contiguous
         // band of the ring) still does.
-        val text = inliers.size < ring.size * .82 && inliers.size >= ring.size * .6 && scatteredDetails(ring, inliers, size)
-        if (inliers.size < ring.size * .82 && !text) { lastReject = "inliers ${inliers.size}/${ring.size}"; return null }
-        val support = if (text) inliers else ring
+        val scattered = inliers.size < ring.size && scatteredDetails(ring, inliers, size)
+        if (inliers.size < ring.size * .6 || (inliers.size < ring.size * .82 && !scattered)) {
+            lastReject = "inliers ${inliers.size}/${ring.size}"; return null
+        }
+        // With only small details around (letters, a leader line), their JPEG halos are part of the details too:
+        // the card is judged by the pixels at least 2 px away from any detail.
+        val text = scattered
+        val support = if (!text) ring else {
+            val outliers = HashSet<Int>(ring.size * 2).apply { addAll(ring); removeAll(inliers.toSet()) }
+            inliers.filter { i ->
+                val x = i % size; val y = i / size
+                var clean = true
+                loop@ for (dy in -2..2) for (dx in -2..2) {
+                    val nx = x + dx; val ny = y + dy
+                    if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue
+                    if (ny * size + nx in outliers) { clean = false; break@loop }
+                }
+                clean
+            }
+        }
+        if (support.size < 64 || support.size < ring.size * .3) { lastReject = "support ${support.size}/${ring.size}"; return null }
         val cx = (minX + maxX) / 2.0; val cy = (minY + maxY) / 2.0
         val scale = max(maxX - minX + 1, maxY - minY + 1).toDouble()
         fun basis(i: Int) = doubleArrayOf(1.0, (i % size - cx) / scale, (i / size - cy) / scale)
         val fit = Array(3) { ch ->
             val matrix = Array(3) { DoubleArray(4) }
-            for (i in inliers) {
+            for (i in support) {
                 val v = basis(i)
                 for (a in 0..2) {
                     for (b in 0..2) matrix[a][b] += v[a] * v[b]

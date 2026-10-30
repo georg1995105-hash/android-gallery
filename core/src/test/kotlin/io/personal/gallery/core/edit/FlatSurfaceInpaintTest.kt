@@ -145,4 +145,18 @@ class FlatSurfaceInpaintTest {
         val split = IntArray(n * n) { i -> rgb(if (i / n < 77) 40 else 236) }
         assertEquals(0, FlatSurfaceInpaint.restore(split, hole, n, split.copyOf()))
     }
+
+    @Test fun jpegHaloAroundALeaderLineDoesNotRejectTheCard() {
+        // A leader line continues the erased row; JPEG leaves a faint halo (7-11 levels) two pixels around it.
+        val card = 236
+        val hole = mask()
+        val source = IntArray(n * n) { i -> if (hole[i]) rgb(30) else rgb(card) }
+        for (x in 140..159) for (dy in -3..3) {
+            val y = 75 + dy
+            source[y * n + x] = rgb(when (abs(dy)) { 0 -> 40; 1 -> 225; 2 -> 227; else -> 229 })
+        }
+        val output = source.copyOf()
+        assertEquals(FlatSurfaceInpaint.lastReject ?: "", hole.count { it }, FlatSurfaceInpaint.restore(source, hole, n, output))
+        for (i in source.indices) if (hole[i]) assertEquals(rgb(card), output[i])
+    }
 }
