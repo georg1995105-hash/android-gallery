@@ -80,4 +80,39 @@ class InpaintMarginTest {
         assertTrue("Margin went $deepest rows into the fabric", deepest <= 8)
         assertEquals(32, InpaintMargin.extent(hole, n))
     }
+
+    /** Белый значок на тёмной шерсти: мягкий светлый край (3 px) вокруг дыры, кольцо за краем — фон. */
+    private fun edgeScene(edge: IntArray, seed: Int = 5): Pair<IntArray, BooleanArray> {
+        val rnd = Random(seed)
+        val (px, hole) = scene { gray(40 + rnd.nextInt(60)) }
+        val d = InpaintMargin.distance(hole, size)
+        for (i in px.indices) {
+            val k = kotlin.math.ceil(d[i]).toInt()
+            if (k in 1..edge.size) {
+                val v = (((px[i] shr 8) and 255) + edge[k - 1]).coerceIn(0, 255)
+                px[i] = gray(v)
+            }
+        }
+        return px to hole
+    }
+
+    @Test
+    fun softBrightEdgeOfWhiteIconIsTakenOnTexture() {
+        val (px, hole) = edgeScene(intArrayOf(90, 55, 25))
+        val out = InpaintMargin.grow(px, hole, size, halo = 0f, flatReach = 0f)
+        // Край 3 px — по всему контуру, дальше (7 px) — фон.
+        for (x in listOf(44 - 3, 83 + 3)) assertTrue("edge at x=$x not taken", out[64 * size + x])
+        assertFalse(out[64 * size + 44 - 7])
+        assertFalse(out[64 * size + 83 + 7])
+    }
+
+    @Test
+    fun darkShadowAndPlainTextureDoNotGrow() {
+        // Тень белого значка (темнее фона): заливка по тени ухудшала результат — дыра не растёт.
+        val (shadow, hole) = edgeScene(intArrayOf(-35, -25, -12))
+        assertTrue(InpaintMargin.grow(shadow, hole, size, halo = 0f, flatReach = 0f).contentEquals(hole))
+        // Без каймы — без изменений.
+        val (plain, hole2) = edgeScene(IntArray(0))
+        assertTrue(InpaintMargin.grow(plain, hole2, size, halo = 0f, flatReach = 0f).contentEquals(hole2))
+    }
 }

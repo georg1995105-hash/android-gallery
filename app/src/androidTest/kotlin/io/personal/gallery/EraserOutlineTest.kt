@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.data.inpaint.LamaInpainter
@@ -158,5 +159,92 @@ class EraserOutlineTest {
         }
         assertArrayEquals(bytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
         clean.recycle(); text.recycle(); decoded.recycle(); source.preview.recycle()
+    }
+
+    /**
+     * Owner's report 30.10.2026 (third): white icons and counters over a video frame (repost arrows, «93»). The tap
+     * selection follows the white core; their soft bright edge stayed outside the hole, and the model drew grey
+     * outlines of the digits from it. A tight selection on cat fur must leave no bright outline.
+     */
+    @Test fun whiteIconAndDigitsOnFurLeaveNoGhost() {
+        val photo = InstrumentationRegistry.getInstrumentation().context.assets.open("photos/chelsea.jpg").use { android.graphics.BitmapFactory.decodeStream(it) }
+        val w = 1260
+        val h = photo.height * w / photo.width
+        val clean = Bitmap.createScaledBitmap(photo, w, h, true).copy(Bitmap.Config.ARGB_8888, true)
+        photo.recycle()
+        // Overlay alpha: antialiased strokes, softened like a compressed video frame (half size and back).
+        val sharp = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8)
+        Canvas(sharp).apply {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 13f
+                strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+            val cx = w * 0.55f
+            val cy = h * 0.4f
+            drawPath(android.graphics.Path().apply { moveTo(cx - 60, cy + 10); lineTo(cx - 60, cy - 45); lineTo(cx + 60, cy - 45)
+                moveTo(cx + 32, cy - 72); lineTo(cx + 62, cy - 45); lineTo(cx + 32, cy - 18)
+                moveTo(cx + 60, cy - 10); lineTo(cx + 60, cy + 45); lineTo(cx - 60, cy + 45)
+                moveTo(cx - 32, cy + 18); lineTo(cx - 62, cy + 45); lineTo(cx - 32, cy + 72) }, p)
+            p.style = Paint.Style.FILL; p.textSize = 64f; p.typeface = Typeface.DEFAULT_BOLD
+            drawText("93", cx - 38, cy + 160, p)
+        }
+        val alpha = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(sharp, w / 2, h / 2, true), w, h, true)
+        sharp.recycle()
+        val a = ByteArray(w * h).also { alpha.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(it)) }
+        alpha.recycle()
+        val scene = clean.copy(Bitmap.Config.ARGB_8888, true)
+        val px = IntArray(w * h).also { scene.getPixels(it, 0, w, 0, 0, w, h) }
+        for (i in px.indices) {
+            val k = (a[i].toInt() and 255) / 255f
+            if (k <= 0f) continue
+            val c = px[i]
+            fun mix(v: Int) = (v * (1 - k) + 255 * k).toInt()
+            px[i] = Color.rgb(mix(Color.red(c)), mix(Color.green(c)), mix(Color.blue(c)))
+        }
+        scene.setPixels(px, 0, w, 0, 0, w, h)
+        val bytes = ByteArrayOutputStream().also { scene.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        val (item, uri) = publishFixture(bytes, "icon_${System.nanoTime()}.jpg", "image/jpeg", folder, w, h)
+        val source = PhotoRenderer.loadPreview(testContext, uri, item.mimeType)
+        val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        // Tight selection like a tap: the white core only (alpha > 60 %), as filled outlines.
+        val core = BooleanArray(w * h) { (a[it].toInt() and 255) > 153 }
+        val strokes = io.personal.gallery.core.edit.ObjectMask.outlines(core, w, h).filter { it.size >= 3 }.map { outline ->
+            MaskStroke(outline.map { NPoint(it.x, it.y) }, 1f / w, false, fill = true, exact = true)
+        }
+        val band = BooleanArray(w * h)
+        val r = 12
+        for (y in 0 until h) for (x in 0 until w) if ((a[y * w + x].toInt() and 255) > 5) {
+            for (dy in -r..r step 3) for (dx in -r..r step 3) {
+                val yy = y + dy; val xx = x + dx
+                if (yy in 0 until h && xx in 0 until w) band[yy * w + xx] = true
+            }
+        }
+        LamaInpainter(testContext).use { model ->
+            val result = ObjectRemover.remove(testContext, uri, source, emptyList(), emptyMap(), strokes, model)
+            val out = PhotoRenderer.composite(decoded.copy(Bitmap.Config.ARGB_8888, true), listOf(result.annotation.copy(grainAmount = 0f)),
+                w, h, scale = 1f, patches = mapOf(result.annotation.patchKey to result.patch))
+            fun luma(c: Int) = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
+            var ghost = 0
+            var total = 0
+            var err = 0.0
+            for (i in band.indices) if (band[i]) {
+                val d = luma(out.getPixel(i % w, i / w)) - luma(clean.getPixel(i % w, i / w))
+                total++
+                err += abs(d)
+                if (d > 30) ghost++
+            }
+            Log.i("EraserOutlineTest", "icon on fur: bright ghost $ghost of $total band px, mean error ${"%.1f".format(err / total)}, " +
+                "model ${result.modelMs} ms, total ${result.totalMs} ms, region ${result.annotation.region}")
+            val box = android.graphics.Rect((w * 0.55f - 110).toInt(), (h * 0.4f - 100).toInt(), (w * 0.55f + 110).toInt(), (h * 0.4f + 190).toInt())
+            val sheet = Bitmap.createBitmap(box.width() * 3, box.height(), Bitmap.Config.ARGB_8888)
+            Canvas(sheet).apply {
+                drawBitmap(decoded, box, android.graphics.Rect(0, 0, box.width(), box.height()), null)
+                drawBitmap(out, box, android.graphics.Rect(box.width(), 0, 2 * box.width(), box.height()), null)
+                drawBitmap(clean, box, android.graphics.Rect(2 * box.width(), 0, 3 * box.width(), box.height()), null)
+            }
+            logShot("icon_on_fur", sheet, maxWidth = 660)
+            assertTrue("Bright outline of the icon remained: $ghost of $total px", ghost <= total / 200)
+            result.patch.recycle(); out.recycle(); sheet.recycle()
+        }
+        assertArrayEquals(bytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+        clean.recycle(); scene.recycle(); decoded.recycle(); source.preview.recycle()
     }
 }
