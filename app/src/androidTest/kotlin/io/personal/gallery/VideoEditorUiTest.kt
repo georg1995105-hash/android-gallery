@@ -24,6 +24,8 @@ import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.edit.CanvasAspect
 import io.personal.gallery.core.edit.TimelineMath
 import io.personal.gallery.core.edit.VideoEditState
+import io.personal.gallery.ui.editor.video.TimelineOriginTimeKey
+import io.personal.gallery.ui.editor.video.TimelineOriginXKey
 import io.personal.gallery.ui.editor.video.TimelineZoomKey
 import io.personal.gallery.ui.editor.video.VideoEditKey
 import io.personal.gallery.ui.editor.video.VideoEditorScreen
@@ -79,6 +81,9 @@ class VideoEditorUiTest {
     private fun edit(): VideoEditState = compose.onNodeWithTag("video_editor").fetchSemanticsNode().config[VideoEditKey]
     private fun position(): Long = compose.onNodeWithTag("video_time").fetchSemanticsNode().config[VideoPositionKey]
     private fun zoom(): Float = compose.onNodeWithTag("timeline").fetchSemanticsNode().config[TimelineZoomKey]
+    private fun timelineX(t: Long): Float = compose.onNodeWithTag("timeline").fetchSemanticsNode().config.let {
+        it[TimelineOriginXKey] + (t - it[TimelineOriginTimeKey]) * it[TimelineZoomKey]
+    }
     private fun px(v: Float) = with(compose.density) { v.dp.toPx() }
     private fun shot(name: String) { runCatching { logShot("video_$name", compose.onRoot().captureToImage().asAndroidBitmap()) } }
     private fun tool(label: String) = compose.onNodeWithTag("tool_$label").performClick()
@@ -90,7 +95,13 @@ class VideoEditorUiTest {
         Log.i(TAG, "preview brightness=$brightness")
         shot("trim")
         assertTrue("The paused editor has no first video frame: $brightness", brightness > 20)
-        // Перетаскивание ленты влево — вперёд по времени; кадр и позиция меняются сразу.
+        // Обычный масштаб: вся лента на экране; линия кадра идёт за пальцем, лента не прокручивается.
+        run {
+            val node = compose.onNodeWithTag("timeline").fetchSemanticsNode()
+            assertTrue("Лента шире экрана: конец ${timelineX(frames.last() / 1000)} из ${node.size.width}",
+                timelineX(edit().endMs) <= node.size.width.toFloat())
+            assertTrue("Начало ленты за краем экрана", timelineX(0) >= 0f)
+        }
         compose.onNodeWithTag("timeline").performTouchInput {
             val y = height * .3f
             down(Offset(width * .7f, y))
@@ -99,6 +110,10 @@ class VideoEditorUiTest {
         val during = position()
         compose.onNodeWithTag("timeline").performTouchInput { up() }
         assertTrue("Позиция не изменилась при перемотке: $during", during > 100)
+        assertEquals("Лента прокрутилась вместо линии кадра", 0L,
+            compose.onNodeWithTag("timeline").fetchSemanticsNode().config[TimelineOriginTimeKey])
+        val expectedAtFinger = (compose.onNodeWithTag("timeline").fetchSemanticsNode().size.width * .4f - timelineX(0)) / zoom()
+        assertEquals("Линия кадра не под пальцем", expectedAtFinger.toDouble(), position().toDouble(), edit().endMs * .03)
         // Масштаб шкалы двумя пальцами.
         val z0 = zoom()
         compose.onNodeWithTag("timeline").performTouchInput {
@@ -151,8 +166,8 @@ class VideoEditorUiTest {
         val node = compose.onNodeWithTag("timeline").fetchSemanticsNode()
         val strip = px(48f)
         val segY = strip + px(12f)
-        // Отрезок до конца видео; при позиции 0 конец — справа от центра на duration × масштаб.
-        val endX = node.size.width / 2f + (t.endMs - position()) * zoom()
+        // Отрезок до конца видео; положение по привязке шкалы (обычный масштаб — вся лента на экране).
+        val endX = timelineX(t.endMs)
         val grab = endX
         assertTrue("Конец отрезка вне шкалы: $endX из ${node.size.width}", endX <= node.size.width - 2f)
         run {
@@ -168,7 +183,7 @@ class VideoEditorUiTest {
         }
         // Перемещение отрезка целиком.
         val cur = edit().texts.single()
-        val midX = node.size.width / 2f + ((cur.startMs + cur.endMs) / 2 - position()) * zoom()
+        val midX = timelineX((cur.startMs + cur.endMs) / 2)
         compose.onNodeWithTag("timeline").performTouchInput {
             down(Offset(midX, segY))
             for (i in 1..6) moveTo(Offset(midX + width * .03f * i, segY), delayMillis = 16)

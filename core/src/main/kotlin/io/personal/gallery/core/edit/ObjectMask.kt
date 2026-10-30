@@ -52,6 +52,23 @@ object ObjectMask {
     private const val STROKE_POINTS = 6
 
     /** Касание: мазок без заметного движения. */
+    /**
+     * Мазок в долях исходника [srcW]×[srcH] → в доли фрагмента [region] (тоже доли исходника): так выделение
+     * при увеличении ищется на видимой части в высоком разрешении. Ширина пересчитывается по большей стороне.
+     */
+    fun toRegion(stroke: MaskStroke, region: NRect, srcW: Int, srcH: Int): MaskStroke {
+        val k = max(srcW, srcH) / max(region.width * srcW, region.height * srcH)
+        return stroke.copy(points = stroke.points.map { NPoint((it.x - region.left) / region.width, (it.y - region.top) / region.height) },
+            width = stroke.width * k)
+    }
+
+    /** Обратно к [toRegion]: контур найденного на фрагменте объекта — в доли исходника. */
+    fun fromRegion(stroke: MaskStroke, region: NRect, srcW: Int, srcH: Int): MaskStroke {
+        val k = max(region.width * srcW, region.height * srcH) / max(srcW, srcH)
+        return stroke.copy(points = stroke.points.map { NPoint(region.left + it.x * region.width, region.top + it.y * region.height) },
+            width = stroke.width * k)
+    }
+
     fun isTap(stroke: MaskStroke, imageW: Int, imageH: Int): Boolean {
         val maxSide = max(imageW, imageH).toFloat()
         val xs = stroke.points.map { it.x * imageW }

@@ -20,6 +20,37 @@ import kotlin.math.max
 /** A bounded, original-derived visible region. It never becomes an export source. */
 class PhotoDetailPreview(val region: Rect, val bitmap: Bitmap) {
     companion object {
+        /**
+         * Видимая часть фото при увеличении [viewport] — прямоугольник в пикселях исходника (с полями [margin] доли
+         * размера), или null, если увеличения почти нет и весь кадр и так виден.
+         */
+        fun visibleRect(source: EditorSource, state: PhotoEditState, viewport: PhotoViewport, viewW: Float, viewH: Float,
+            minZoom: Float = 1.5f, margin: Float = 0f): Rect? {
+            if (viewW <= 0 || viewH <= 0 || viewport.zoom < minZoom) return null
+            val geometry = EditGeometry.of(source.srcWidth, source.srcHeight, state.crop)
+            val fit = minOf(viewW / geometry.outWidth, viewH / geometry.outHeight)
+            val ox = (viewW - geometry.outWidth * fit) / 2
+            val oy = (viewH - geometry.outHeight * fit) / 2
+            val inv = geometry.transform.inverse()
+            val points = listOf(NPoint(0f, 0f), NPoint(viewW, 0f), NPoint(0f, viewH), NPoint(viewW, viewH)).map {
+                val b = viewport.toBase(it, viewW, viewH)
+                inv.map(((b.x - ox) / fit).coerceIn(0f, geometry.outWidth.toFloat()),
+                    ((b.y - oy) / fit).coerceIn(0f, geometry.outHeight.toFloat()))
+            }
+            val x0 = points.minOf { it.first }
+            val x1 = points.maxOf { it.first }
+            val y0 = points.minOf { it.second }
+            val y1 = points.maxOf { it.second }
+            val mx = (x1 - x0) * margin
+            val my = (y1 - y0) * margin
+            return Rect(
+                (floor(x0 - mx).toInt() - 2).coerceIn(0, source.srcWidth - 1),
+                (floor(y0 - my).toInt() - 2).coerceIn(0, source.srcHeight - 1),
+                (ceil(x1 + mx).toInt() + 2).coerceIn(1, source.srcWidth),
+                (ceil(y1 + my).toInt() + 2).coerceIn(1, source.srcHeight),
+            )
+        }
+
         fun read(context: Context, uri: Uri, source: EditorSource, state: PhotoEditState,
             viewport: PhotoViewport, viewW: Float, viewH: Float, patches: Map<String, Bitmap>): PhotoDetailPreview? {
             if (viewW <= 0 || viewH <= 0) return null

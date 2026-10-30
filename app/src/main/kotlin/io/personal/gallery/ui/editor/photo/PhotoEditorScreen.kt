@@ -140,6 +140,7 @@ import io.personal.gallery.data.inpaint.CloudKeyStore
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.data.inpaint.ObjectSegmenter
+import io.personal.gallery.data.inpaint.RegionReader
 import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.editor.BlurBackground
@@ -169,6 +170,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -261,8 +263,6 @@ private class ToolSettings(autoAvailable: Boolean) {
     var fillColor by mutableIntStateOf(0xFF000000.toInt())
     var maskErase by mutableStateOf(false)
     var maskWidth by mutableFloatStateOf(0.03f)
-    var inpaintGrain by mutableFloatStateOf(1f)
-    var draftGrain by mutableStateOf<Float?>(null)
     /** Плёночное зерно всего фото во время перетаскивания ползунка (ещё не в истории). */
     var draftFilmGrain by mutableStateOf<Float?>(null)
     /** Касание по умолчанию выделяет объект; ручная кисть остаётся отдельным явным режимом. */
@@ -273,6 +273,11 @@ private class ToolSettings(autoAvailable: Boolean) {
     /** Черновик холста во время жеста или ползунка. */
     var draftCanvas by mutableStateOf<CanvasState?>(null)
     var showResize by mutableStateOf(false)
+    /**
+     * Видимая при увеличении часть фото (доли исходника) или null: автовыделение ищет объект на ней в высоком
+     * разрешении — мелкая надпись на целом кадре 1024 px занимает несколько пикселей, и модель брала соседний крупный объект.
+     */
+    var detectRegion by mutableStateOf<NRect?>(null)
     /** Режим ластика «Облако» (FLUX Erase) вместо LaMa на телефоне. */
     var cloud by mutableStateOf(false)
     var cloudKeyDialog by mutableStateOf(false)
@@ -409,9 +414,21 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         }
     }
 
-    /** Кадр, который видит пользователь: превью с уже сделанными удалениями [inpaints]. */
-    fun detectionFrame(src: EditorSource, inpaints: List<Annotation.Inpaint>) = synchronized(src) {
-        PhotoRenderer.composite(src.preview, inpaints, src.srcWidth, src.srcHeight, scale = src.previewScale, patches = controller.patches)
+    /**
+     * Кадр, который видит пользователь: превью с уже сделанными удалениями [inpaints]; при увеличении — только
+     * видимая часть [region], прочитанная из оригинала (до 2048 px), с теми же удалениями.
+     */
+    fun detectionFrame(src: EditorSource, inpaints: List<Annotation.Inpaint>, region: NRect? = null): Bitmap {
+        if (region == null) return synchronized(src) {
+            PhotoRenderer.composite(src.preview, inpaints, src.srcWidth, src.srcHeight, scale = src.previewScale, patches = controller.patches)
+        }
+        val rect = android.graphics.Rect(
+            (region.left * src.srcWidth).toInt(), (region.top * src.srcHeight).toInt(),
+            ceil(region.right * src.srcWidth).toInt().coerceAtMost(src.srcWidth), ceil(region.bottom * src.srcHeight).toInt().coerceAtMost(src.srcHeight),
+        )
+        val fragment = RegionReader.read(context, uri, rect, src.srcWidth, src.srcHeight, 1024, src.preview.colorSpace, maxSide = 2048)
+        return PhotoRenderer.composite(fragment, inpaints, src.srcWidth, src.srcHeight, regionLeft = rect.left.toFloat(), regionTop = rect.top.toFloat(),
+            scale = fragment.width.toFloat() / rect.width(), inPlace = true, patches = controller.patches)
     }
 
     /**
@@ -433,14 +450,23 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     val promptIndex = snapshot.maskStrokes.indexOfFirst { it === prompt }
                     if (promptIndex < 0) continue // Уже отменён пользователем.
                     val inpaints = snapshot.annotations.filterIsInstance<Annotation.Inpaint>()
-                    segmenter.cancelStale(inpaints)
+                    val region = settings.detectRegion
+                    val frameKey = inpaints to region
+                    segmenter.cancelStale(frameKey)
                     val tapped = if (ObjectMask.isTap(prompt, src.srcWidth, src.srcHeight)) prompt.points[prompt.points.size / 2] else null
                     val previous = tapped?.let { p -> snapshot.maskStrokes.take(promptIndex)
                         .filter { it.fill && ObjectMask.contains(it.points, p) } }?.takeIf { it.isNotEmpty() }
                     try {
                         val found = withContext(Dispatchers.Default) {
                             val operation = currentCoroutineContext()
-                            segmenter.detect(inpaints, { detectionFrame(src, inpaints) }, prompt, previous) { !operation.isActive }
+                            if (region == null) {
+                                segmenter.detect(frameKey, { detectionFrame(src, inpaints) }, prompt, previous) { !operation.isActive }
+                            } else {
+                                segmenter.detect(frameKey, { detectionFrame(src, inpaints, region) },
+                                    ObjectMask.toRegion(prompt, region, src.srcWidth, src.srcHeight),
+                                    previous?.map { ObjectMask.toRegion(it, region, src.srcWidth, src.srcHeight) }) { !operation.isActive }
+                                    .map { ObjectMask.fromRegion(it, region, src.srcWidth, src.srcHeight) }
+                            }
                         }
                         val now = controller.state
                         if (!settings.autoDetect || now.annotations.filterIsInstance<Annotation.Inpaint>() != inpaints || now.maskStrokes.none { it === prompt }) continue
@@ -486,7 +512,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     // занимало только декодер (доли секунды), а не ещё и разбор кадра (секунды). Во время удаления не считается:
     // LaMa и SAM не делят процессор.
     val shownInpaints = controller.state.annotations.filterIsInstance<Annotation.Inpaint>()
-    LaunchedEffect(source, tool, settings.autoDetect, shownInpaints, removing == null) {
+    LaunchedEffect(source, tool, settings.autoDetect, shownInpaints, removing == null, settings.detectRegion) {
         preparing?.cancel()
         preparing = null
         val src = source ?: return@LaunchedEffect
@@ -494,7 +520,8 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         preparing = scope.launch(Dispatchers.Default) {
             val operation = currentCoroutineContext()
             try {
-                segmenter.prepare(shownInpaints, { detectionFrame(src, shownInpaints) }) { !operation.isActive }
+                val region = settings.detectRegion
+                segmenter.prepare(shownInpaints to region, { detectionFrame(src, shownInpaints, region) }) { !operation.isActive }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -533,8 +560,6 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             segmenter.cancel()
         }
         val before = controller.state
-        val grainAmount = before.annotations.filterIsInstance<Annotation.Inpaint>().lastOrNull()?.grainAmount
-            ?: settings.inpaintGrain
         val cloud = if (!settings.cloud) null else CloudKeyStore.load(context)?.let { CloudEraser(it) } ?: run {
             settings.cloudKeyDialog = true
             return
@@ -552,7 +577,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     }.also { uncommitted = it }
                 }
                 controller.patches[result.annotation.patchKey] = result.patch
-                controller.commit(before.copy(annotations = before.annotations + result.annotation.copy(grainAmount = grainAmount), maskStrokes = emptyList()))
+                controller.commit(before.copy(annotations = before.annotations + result.annotation, maskStrokes = emptyList()))
                 uncommitted = null
                 val seconds = String.format(Locale.ROOT, "%.1f", result.totalMs / 1000f).replace('.', ',')
                 ops.message("Готово за $seconds с")
@@ -855,13 +880,8 @@ private fun PhotoStage(
     LaunchedEffect(state.canvas) { settings.draftCanvas = null }
 
     // Один запрос → один готовый кадр; подпись semantics всегда описывает показанный кадр.
-    val displayedAnnotations = remember(state.annotations, settings.draftGrain, settings.draftFilmGrain) {
-        val grain = settings.draftGrain
-        val index = state.annotations.indexOfLast { it is Annotation.Inpaint }
-        val shown = if (grain == null || index < 0) state.annotations else state.annotations.mapIndexed { i, annotation ->
-            if (i == index) (annotation as Annotation.Inpaint).copy(grainAmount = grain) else annotation
-        }
-        settings.draftFilmGrain?.let { withFilmGrain(shown, it) } ?: shown
+    val displayedAnnotations = remember(state.annotations, settings.draftFilmGrain) {
+        settings.draftFilmGrain?.let { withFilmGrain(state.annotations, it) } ?: state.annotations
     }
     val request = remember(source, displayedAnnotations, displayCrop) { PreviewRequest(displayedAnnotations, displayCrop) }
     val rendered by produceState<PhotoPreview?>(null, source, request) {
@@ -926,6 +946,16 @@ private fun PhotoStage(
         val density = LocalDensity.current
         val boxW = with(density) { maxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
+        // Автовыделение при увеличении ищет объект на видимой части (с полями), когда масштаб ненадолго замер.
+        LaunchedEffect(tool, activeViewport, boxW, boxH, displayCrop) {
+            if (tool != Tool.REMOVE) { settings.detectRegion = null; return@LaunchedEffect }
+            delay(200)
+            settings.detectRegion = PhotoDetailPreview.visibleRect(source, PhotoEditState(crop = displayCrop), activeViewport, boxW, boxH,
+                margin = .15f)?.let { r ->
+                NRect(r.left.toFloat() / source.srcWidth, r.top.toFloat() / source.srcHeight,
+                    r.right.toFloat() / source.srcWidth, r.bottom.toFloat() / source.srcHeight)
+            }
+        }
         val shown = if (comparing && !composition && needsOriginal) {
             original?.takeIf { it.request == originalRequest } ?: rendered
         } else rendered
@@ -1660,31 +1690,7 @@ private fun PhotoPanel(
                             modifier = Modifier.testTag("remove_apply"),
                         ) { Text("Убрать", maxLines = 1, softWrap = false) }
                     }
-                    val lastInpaintIndex = state.annotations.indexOfLast { it is Annotation.Inpaint }
-                    val lastInpaint = state.annotations.getOrNull(lastInpaintIndex) as? Annotation.Inpaint
-                    val grain = settings.draftGrain ?: lastInpaint?.grainAmount ?: settings.inpaintGrain
-                    val grainLabel = when {
-                        grain <= 0f -> "выкл."
-                        abs(grain - 1f) < 0.01f -> "авто"
-                        else -> "${(grain * 100).roundToInt()}%"
-                    }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Зернистость · $grainLabel", color = GalleryColors.SecondaryText, fontSize = 12.sp,
-                            maxLines = 1, softWrap = false, modifier = Modifier.width(148.dp))
-                        EditorSlider(value = grain, valueRange = 0f..2f,
-                            onValueChange = { settings.draftGrain = it },
-                            onValueChangeFinished = {
-                                val amount = settings.draftGrain ?: grain
-                                settings.inpaintGrain = amount
-                                if (lastInpaint != null && lastInpaint.grainAmount != amount) {
-                                    controller.commit(state.copy(annotations = state.annotations.mapIndexed { index, annotation ->
-                                        if (index == lastInpaintIndex) lastInpaint.copy(grainAmount = amount) else annotation
-                                    }))
-                                }
-                                settings.draftGrain = null
-                            },
-                            modifier = Modifier.weight(1f).height(36.dp).testTag("remove_grain"))
-                    }
+                    // Фактура заливки подбирается автоматически под зерно фото вокруг; зерно всего фото — инструмент «Зерно».
                 }
             }
         }

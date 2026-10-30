@@ -177,4 +177,19 @@ class ObjectMaskTest {
         assertEquals(1, ObjectMask.nextOption(intArrayOf(2, 58, 495), 495))
         assertEquals(-1, ObjectMask.nextOption(intArrayOf(0, 0, 900), 900))
     }
+
+    @Test
+    fun regionMappingRoundTripsAndKeepsPixelWidth() {
+        val region = NRect(.4f, .45f, .6f, .55f)
+        val stroke = MaskStroke(listOf(NPoint(.5f, .5f), NPoint(.55f, .52f)), .01f, false)
+        val local = ObjectMask.toRegion(stroke, region, 3000, 2000)
+        assertEquals(.5f, local.points[0].x, 1e-5f)
+        assertEquals(.5f, local.points[0].y, 1e-5f)
+        // 30 px of a 3000 px photo stay 30 px of the 600 px fragment.
+        assertEquals(.05f, local.width, 1e-5f)
+        val back = ObjectMask.fromRegion(local, region, 3000, 2000)
+        assertEquals(stroke.points[1].x, back.points[1].x, 1e-5f)
+        assertEquals(stroke.points[1].y, back.points[1].y, 1e-5f)
+        assertEquals(stroke.width, back.width, 1e-6f)
+    }
 }

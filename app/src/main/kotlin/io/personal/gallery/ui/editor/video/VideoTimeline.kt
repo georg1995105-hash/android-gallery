@@ -59,6 +59,11 @@ import kotlin.math.roundToInt
 /** Масштаб шкалы (пикселей на мс) — для тестов. */
 val TimelineZoomKey = SemanticsPropertyKey<Float>("TimelineZoom")
 var SemanticsPropertyReceiver.timelineZoom by TimelineZoomKey
+/** Точка привязки шкалы: x (px) времени [TimelineOriginTimeKey]; x(t) = originX + (t − originTime) × zoom. */
+val TimelineOriginXKey = SemanticsPropertyKey<Float>("TimelineOriginX")
+var SemanticsPropertyReceiver.timelineOriginX by TimelineOriginXKey
+val TimelineOriginTimeKey = SemanticsPropertyKey<Long>("TimelineOriginTime")
+var SemanticsPropertyReceiver.timelineOriginTime by TimelineOriginTimeKey
 
 /**
  * Миниатюры для шкалы времени: декодирование в фоне, по одной, только для видимых ячеек.
@@ -112,8 +117,9 @@ data class TimelineSegment(val startMs: Long, val endMs: Long, val keysMs: List<
 private enum class Drag { NONE, SCRUB, TRIM_START, TRIM_END, SEG_START, SEG_END, SEG_MOVE, ZOOM }
 
 /**
- * Шкала времени: неподвижная контрастная линия текущего кадра в центре, лента миниатюр под ней.
- * Перетаскивание ленты — плавная перемотка (кадр обновляется и на паузе); два пальца — масштаб шкалы.
+ * Шкала времени. Обычный масштаб: лента миниатюр целиком по ширине экрана и стоит на месте, по ней движется
+ * контрастная линия текущего кадра; касание или перетаскивание ставит линию под палец (кадр обновляется и на
+ * паузе). Два пальца увеличивают шкалу — тогда линия неподвижна в центре, а лента прокручивается под ней.
  * Маркеры обрезки и края отрезка берутся отдельно и не мешают перемотке.
  */
 @Composable
@@ -141,8 +147,16 @@ fun VideoTimeline(
     BoxWithConstraints(modifier.fillMaxWidth().height(totalHeight)) {
         val widthPx = with(density) { maxWidth.toPx() }
         val minPx = TimelineMath.minPxPerMs(widthPx * 0.9f, durationMs)
-        val pxPerMs = TimelineMath.clampZoom(minPx * zoom, widthPx * 0.9f, durationMs, framePx)
+        // Обычный масштаб — вся длительность между полями под маркеры обрезки; лента не прокручивается.
+        val padPx = handlePx + with(density) { 6.dp.toPx() }
+        val fit = zoom <= 1.001f
+        val pxPerMs = if (fit) max(1e-6f, (widthPx - 2 * padPx) / max(1L, durationMs))
+            else TimelineMath.clampZoom(minPx * zoom, widthPx * 0.9f, durationMs, framePx)
+        val originTime = if (fit) 0L else positionMs
+        val originX = if (fit) padPx else widthPx / 2
         val currentPos by rememberUpdatedState(positionMs)
+        val currentFit by rememberUpdatedState(fit)
+        val currentPad by rememberUpdatedState(padPx)
         val currentPx by rememberUpdatedState(pxPerMs)
         val currentTrim by rememberUpdatedState(trim)
         val currentSeg by rememberUpdatedState(segment)
@@ -155,8 +169,9 @@ fun VideoTimeline(
         // Миниатюры видимых ячеек: шаг — степень двойки миллисекунд, чтобы при масштабировании ячейки переиспользовались.
         val tileW = stripPx * 16f / 9f
         val stepMs = max(33L, 2.0.pow(ceil(ln((tileW / pxPerMs).toDouble()) / ln(2.0))).toLong())
-        val firstTile = max(0L, floor(TimelineMath.xToTimeUnclamped(0f, positionMs, pxPerMs, widthPx) / stepMs).toLong())
-        val lastTile = min(durationMs / stepMs, ceil(TimelineMath.xToTimeUnclamped(widthPx, positionMs, pxPerMs, widthPx) / stepMs).toLong())
+        fun timeAt(x: Float): Double = originTime + (x - originX) / pxPerMs.toDouble()
+        val firstTile = max(0L, floor(timeAt(0f) / stepMs).toLong())
+        val lastTile = min(durationMs / stepMs, ceil(timeAt(widthPx) / stepMs).toLong())
         val tiles = (firstTile..lastTile).map { it * stepMs }
         SideEffect { thumbs?.request(tiles, stepMs < 1500) }
         // Готовая миниатюра перерисовывает ленту.
@@ -167,7 +182,7 @@ fun VideoTimeline(
             Modifier
                 .fillMaxSize()
                 .testTag("timeline")
-                .semantics { timelineZoom = pxPerMs }
+                .semantics { timelineZoom = pxPerMs; timelineOriginX = originX; timelineOriginTime = originTime }
                 .pointerInput(durationMs) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -175,7 +190,11 @@ fun VideoTimeline(
                         val px = currentPx
                         val pos = currentPos
                         val w = size.width.toFloat()
-                        fun x(t: Long) = TimelineMath.timeToX(t, pos, px, w)
+                        val fitted = currentFit
+                        val oT = if (fitted) 0L else pos
+                        val oX = if (fitted) currentPad else w / 2
+                        fun x(t: Long) = oX + (t - oT) * px
+                        fun timeOf(x: Float) = (oT + (x - oX) / px).toLong().coerceIn(0L, durationMs)
                         val y = down.position.y
                         val dx = down.position.x
                         val tr = currentTrim
@@ -217,7 +236,9 @@ fun VideoTimeline(
                                 Drag.SCRUB -> if (delta != 0f) {
                                     moved = true
                                     accumulated += delta
-                                    val t = (startPos - accumulated / px).toLong().coerceIn(0L, durationMs)
+                                    // Обычный масштаб: линия кадра идёт за пальцем. Увеличенный: лента едет под линией.
+                                    val t = if (fitted) timeOf(change.position.x)
+                                        else (startPos - accumulated / px).toLong().coerceIn(0L, durationMs)
                                     if (t != lastTime) {
                                         lastTime = t
                                         scrub(t, false)
@@ -251,14 +272,14 @@ fun VideoTimeline(
                         when (drag) {
                             Drag.SCRUB -> if (moved) scrub(lastTime, true) else {
                                 // Касание без движения — переход к этому месту шкалы.
-                                scrub(TimelineMath.xToTime(dx, startPos, px, w, durationMs), true)
+                                scrub(timeOf(dx), true)
                             }
                             Drag.TRIM_START, Drag.TRIM_END -> lastRange?.let { trimChange(it.first, it.second, true) }
                             Drag.SEG_START, Drag.SEG_END, Drag.SEG_MOVE -> if (moved) {
                                 lastRange?.let { segChange(it.first, it.second, true) }
                             } else {
                                 // Касание отрезка — переход к ближайшей контрольной точке или к этому месту.
-                                val t = TimelineMath.xToTime(dx, startPos, px, w, durationMs)
+                                val t = timeOf(dx)
                                 val key = startSeg?.keysMs?.minByOrNull { kotlin.math.abs(x(it) - dx) }?.takeIf { kotlin.math.abs(x(it) - dx) < touchPx }
                                 scrub(key ?: t, true)
                             }
@@ -268,7 +289,7 @@ fun VideoTimeline(
                 },
         ) {
             val w = size.width
-            fun x(t: Long) = TimelineMath.timeToX(t, positionMs, pxPerMs, w)
+            fun x(t: Long) = originX + (t - originTime) * pxPerMs
             val stripTop = 0f
             // Лента миниатюр.
             clipRect(0f, stripTop, w, stripPx) {
@@ -323,7 +344,7 @@ fun VideoTimeline(
                 }
             }
             // Текущий кадр: белая линия с тёмной обводкой — видна на любом кадре.
-            val cx = w / 2
+            val cx = x(positionMs)
             val bottom = size.height
             drawLine(Color(0xCC000000), Offset(cx, 0f), Offset(cx, bottom), 5.dp.toPx())
             drawLine(Color.White, Offset(cx, 0f), Offset(cx, bottom), 2.5.dp.toPx())
@@ -335,5 +356,3 @@ fun VideoTimeline(
     }
 }
 
-private fun TimelineMath.xToTimeUnclamped(x: Float, positionMs: Long, pxPerMs: Float, widthPx: Float): Double =
-    positionMs + (x - widthPx / 2) / pxPerMs.toDouble()

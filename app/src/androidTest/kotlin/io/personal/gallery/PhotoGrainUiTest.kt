@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -87,105 +88,15 @@ class PhotoGrainUiTest {
         }
     }
 
-    @Test fun grainSliderChangesCompletedRemovalInOneUndoStepAndSavesCopy() {
-        val (item, uri) = fixture()
-        val originalBytes = testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-        var savedId: Long? = null
-        compose.setContent { EditorHost { PhotoEditorScreen(item) { savedId = it } } }
+    @Test fun eraserPanelHasNoSeparateTextureSlider() {
+        // The fill texture is automatic; whole-photo grain lives in the separate «Зерно» tool.
+        val (item, _) = fixture()
+        compose.setContent { EditorHost { PhotoEditorScreen(item) {} } }
         waitRendered(PhotoEditState())
         compose.onNodeWithTag("tool_Убрать").performClick()
-        compose.manualMask()
-        compose.onNodeWithTag("remove_width").performSemanticsAction(SemanticsActions.SetProgress) { it(.12f) }
-        compose.onNodeWithTag("editor_canvas").performTouchInput { click(center) }
-        compose.onNodeWithTag("remove_apply").performClick()
-        compose.waitUntil(120_000) { state().annotations.filterIsInstance<Annotation.Inpaint>().size == 1 }
-        val automatic = state()
-        waitRendered(automatic)
-        assertEquals(1f, (automatic.annotations.single() as Annotation.Inpaint).grainAmount, 0f)
-        val sliderBounds = compose.onNodeWithTag("remove_grain").fetchSemanticsNode().boundsInRoot
-        val density = compose.activity.resources.displayMetrics.density
-        assertTrue("Grain slider is narrower than 80dp: ${sliderBounds.width / density}", sliderBounds.width >= 80f * density)
-
-        // Several move events must form one history step, without invoking the model again.
-        compose.onNodeWithTag("remove_grain").performTouchInput {
-            down(center)
-            moveTo(Offset(width * .8f, height / 2f), delayMillis = 60)
-            moveTo(Offset(width * .3f, height / 2f), delayMillis = 60)
-            moveTo(Offset(0f, height / 2f), delayMillis = 60)
-            up()
-        }
-        val off = state()
-        assertEquals(0f, (off.annotations.single() as Annotation.Inpaint).grainAmount, .01f)
-        assertEquals("Texture control replaced the model result", (automatic.annotations.single() as Annotation.Inpaint).patchKey,
-            (off.annotations.single() as Annotation.Inpaint).patchKey)
-        waitRendered(off)
-        val offBounds = compose.onNodeWithTag("remove_grain").fetchSemanticsNode().boundsInRoot
-        assertEquals("Switching to ‘off’ moves the slider", sliderBounds.left, offBounds.left, 1f)
-        assertEquals("Switching to ‘off’ changes the slider width", sliderBounds.width, offBounds.width, 1f)
-        val offPixels = compose.onNodeWithTag("editor_preview").captureToImage().toPixelMap()
-        compose.onNodeWithTag("editor_undo").performClick()
-        assertEquals("Dragging the slider created multiple Undo steps", automatic, state())
-        compose.onNodeWithTag("editor_redo").performClick()
-        assertEquals(off, state())
-
-        compose.onNodeWithTag("remove_grain").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
-        val strong = state()
-        assertEquals(2f, (strong.annotations.single() as Annotation.Inpaint).grainAmount, .01f)
-        waitRendered(strong)
-        val strongBounds = compose.onNodeWithTag("remove_grain").fetchSemanticsNode().boundsInRoot
-        assertEquals("Showing a percentage moves the slider", sliderBounds.left, strongBounds.left, 1f)
-        assertEquals("Showing a percentage changes the slider width", sliderBounds.width, strongBounds.width, 1f)
-        val strongPixels = compose.onNodeWithTag("editor_preview").captureToImage().toPixelMap()
-        var different = 0
-        for (y in 0 until offPixels.height) for (x in 0 until offPixels.width) {
-            if (offPixels[x, y].toArgb() != strongPixels[x, y].toArgb()) different++
-        }
-        assertTrue("The slider changes metadata but not visible texture: $different pixels", different > 20)
-        compose.onNodeWithTag("editor_undo").performClick()
-        assertEquals(off, state())
-        compose.onNodeWithTag("editor_redo").performClick()
-        assertEquals(strong, state())
-        waitRendered(strong)
-
-        // Undo changes the displayed amount to 0 while the last control interaction was 2.
-        // A new removal must inherit that visible value, rather than the stale tool setting.
-        compose.onNodeWithTag("editor_undo").performClick()
-        assertEquals(off, state())
-        waitRendered(off)
-        compose.onNodeWithTag("editor_canvas").performTouchInput {
-            val side = minOf(width, height).toFloat()
-            click(center + Offset(side * .22f, 0f))
-        }
-        compose.onNodeWithTag("remove_apply").performClick()
-        compose.waitUntil(120_000) { state().annotations.filterIsInstance<Annotation.Inpaint>().size == 2 }
-        val inherited = state().annotations.filterIsInstance<Annotation.Inpaint>()
-        assertEquals("New removal inherited a hidden amount after Undo", 0f, inherited.last().grainAmount, 0f)
-        assertEquals("New removal changed the prior patch", off.annotations.single(), inherited.first())
-        waitRendered(state())
-        // Return to the original mask/result before the independent save checks below.
-        compose.onNodeWithTag("editor_undo").performClick()
-        compose.onNodeWithTag("editor_undo").performClick()
-        assertEquals(off, state())
-        compose.onNodeWithTag("remove_grain").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
-        assertEquals(strong, state())
-        waitRendered(strong)
-
-        compose.onNodeWithTag("editor_save").performClick()
-        compose.onNodeWithTag("export_confirm").performClick()
-        compose.waitUntil(30_000) { savedId != null }
-        val saved = read(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, savedId!!))
-        val original = read(uri)
-        var outside = 0
-        for (y in 0 until SIZE) for (x in 0 until SIZE) {
-            // The visible brush is centred at 256 with radius 30.72; leave an independent 3px margin.
-            if (x !in 222..290 || y !in 222..290) {
-                assertEquals("Saved copy changed an unselected pixel $x,$y", original.getPixel(x, y), saved.getPixel(x, y))
-                outside++
-            }
-        }
-        assertTrue(outside > SIZE * SIZE * .98)
-        assertArrayEquals(originalBytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
-        original.recycle(); saved.recycle()
+        assertTrue(compose.onAllNodesWithTag("remove_grain").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("tool_Зерно").performScrollTo().performClick()
+        compose.onNodeWithTag("film_grain").assertExists()
     }
 
     @Test fun grainAmountsProduceMatchingPngExportsAndPreserveEveryPixelOutsideMask() {
