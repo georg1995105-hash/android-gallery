@@ -1,0 +1,3 @@
+4xNomos2_hq_mosr.pth https://github.com/Phhofm/models/releases/download/4xNomos2_hq_mosr/4xNomos2_hq_mosr.pth
+4xNomosUni_span_multijpg.pth https://github.com/Phhofm/models/releases/download/4xNomosUni_span_multijpg/4xNomosUni_span_multijpg.pth
+4xNomosUni_span_multijpg.safetensors https://github.com/Phhofm/models/releases/download/4xNomosUni_span_multijpg/4xNomosUni_span_multijpg.safetensors
