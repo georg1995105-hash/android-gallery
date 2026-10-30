@@ -1,0 +1,29 @@
+{
+ "ocr": {
+  "det": "PaddlePaddle/PP-OCRv5_mobile_det_onnx",
+  "rec": "PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx",
+  "dict_size": 517,
+  "mean_cer": 0.009
+ },
+ "clip": {
+  "model": "MobileCLIP2-S0",
+  "pretrained": "dfndr2b",
+  "size": 256,
+  "mean": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "std": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "dim": 512,
+  "concepts": 188,
+  "logit_scale": 64.32988739013672,
+  "top_k": 2,
+  "min_prob": 0.2,
+  "fp16_min_cos": 0.99999
+ }
+}

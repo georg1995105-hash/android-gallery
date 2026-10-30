@@ -1,0 +1,9 @@
+{
+ "source": "2xNomosUni_span_multijpg_ldl.pth",
+ "scale": 2,
+ "params_m": 2.22,
+ "tile": 512,
+ "onnx_mb": 0.8,
+ "min_psnr_vs_torch": 82.5,
+ "ms_per_tile": 1594
+}
