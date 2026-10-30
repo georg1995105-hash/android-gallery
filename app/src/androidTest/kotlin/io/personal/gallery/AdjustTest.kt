@@ -186,13 +186,22 @@ class AdjustTest {
         return s / n
     }
 
+    /**
+     * Среднее изменение по каналам R, G, B только на самом фото (пиксели поля вокруг — цвет фона редактора — не
+     * считаются): «Авто» на нормальном снимке меняет в основном сочность и объём, а не среднюю яркость.
+     */
     private fun meanDiff(a: Bitmap, b: Bitmap): Double {
+        val bg = a.getPixel(1, 1)
         var s = 0.0
         var n = 0
         for (y in 0 until minOf(a.height, b.height) step 3) for (x in 0 until minOf(a.width, b.width) step 3) {
-            s += abs(luma(a.getPixel(x, y)) - luma(b.getPixel(x, y))); n++
+            val p = a.getPixel(x, y)
+            if (p == bg) continue
+            val q = b.getPixel(x, y)
+            for (sh in intArrayOf(16, 8, 0)) s += abs(((p shr sh) and 255) - ((q shr sh) and 255))
+            n += 3
         }
-        return s / n
+        return s / n.coerceAtLeast(1)
     }
 
     /** The visible editor frame itself changes: «Авто» on a real photo, then «Яркость» by slider. */

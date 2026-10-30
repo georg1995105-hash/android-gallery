@@ -26,15 +26,17 @@ jobs:
           pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch torchvision
           pip install --quiet open_clip_torch timm spandrel onnx onnxruntime huggingface_hub pycocotools scipy pyyaml scikit-image pillow numpy
           pip list 2>/dev/null | grep -iE 'open.clip|timm|spandrel|onnx|torch' || true
-      - name: Enhance model (tools/smart/enhance_model.txt)
+      - name: Enhance models 2× and 4× (tools/smart/enhance_model.txt, enhance4_model.txt)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p out/publish src
-          URL="$(tr -d ' \n' < tools/smart/enhance_model.txt)"
-          echo "$URL" | tee out/enhance_source.txt
-          curl -fsSL --retry 3 -o "src/$(basename "$URL")" "$URL"
-          python tools/smart/export_enhance.py "src/$(basename "$URL")" out
+          for f in tools/smart/enhance_model.txt tools/smart/enhance4_model.txt; do
+            URL="$(tr -d ' \n' < "$f")"
+            echo "$URL" | tee -a out/enhance_source.txt
+            curl -fsSL --retry 3 -o "src/$(basename "$URL")" "$URL"
+            python tools/smart/export_enhance.py "src/$(basename "$URL")" out
+          done
       - name: Search models (reused from tools/smart/reuse_search.txt, or chosen anew)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,7 +64,7 @@ jobs:
             cp out/SHA256SUMS out/publish/SHA256SUMS
             gh release create "$TAG" out/publish/* --prerelease \
               --title "Модели: умный поиск и «Улучшить» (служебное хранилище, не выпуск приложения)" \
-              --notes "CLIP-кодировщик изображений и векторы понятий, PP-OCRv5 mobile det + eslav rec (Apache-2.0), «Улучшить» 2x (Phhofm, tools/smart/enhance_model.txt). Отбор и проверка: tools/smart, запуск ${{ github.run_id }}."
+              --notes "CLIP-кодировщик изображений и векторы понятий, PP-OCRv5 mobile det + eslav rec (Apache-2.0), «Улучшить» 2x и 4x (Phhofm, tools/smart/enhance_model.txt, enhance4_model.txt). Отбор и проверка: tools/smart, запуск ${{ github.run_id }}."
           fi
       - name: Publish reports to branch eval-smart-results
         if: always()

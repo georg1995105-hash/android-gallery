@@ -19,20 +19,24 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * «Улучшить»: повышение разрешения вдвое с восстановлением деталей (NomosUni SPAN 2×, выбор — tools/enhance) окнами
+ * «Улучшить»: повышение разрешения в [scale] раз (2 или 4) с восстановлением деталей (модели — tools/enhance) окнами
  * 512×512 с перекрытием. Текст модель не трогает: строки, найденные детектором OCR, берутся из точного увеличения
  * с лёгкой резкостью — GAN-модели на мелком тексте придумывают несуществующие буквы.
  */
-class Enhancer(context: Context) : Closeable {
+class Enhancer(context: Context, val scale: Int = 2) : Closeable {
     companion object {
         /** Окно модели (tools/smart/export_enhance.py, ENHANCE_TILE). */
         const val TILE = 512
         const val OVERLAP = 16
         /**
-         * Длинная сторона входа: 4 окна по ширине (2·OVERLAP + 4·(TILE − 2·OVERLAP)), фото 4:3 — 3 окна по высоте,
+         * Длинная сторона входа 2×: 4 окна по ширине (2·OVERLAP + 4·(TILE − 2·OVERLAP)), фото 4:3 — 3 окна по высоте,
          * всего 12 окон вместо 20 при 2048 px. Результат 3904×2928 (11,4 Мп).
          */
         const val MAX_INPUT = 2 * OVERLAP + 4 * (TILE - 2 * OVERLAP)
+        /** Длинная сторона входа 4×: 2×2 окна, результат 3968×2976. */
+        const val MAX_INPUT_X4 = 2 * OVERLAP + 2 * (TILE - 2 * OVERLAP)
+
+        fun maxInput(scale: Int) = if (scale >= 4) MAX_INPUT_X4 else MAX_INPUT
         /**
          * Доля модели в результате (остальное — точное увеличение). NomosUni SPAN не добавляет лишней фактуры
          * (tools/enhance), поэтому результат — модель целиком.
@@ -40,22 +44,24 @@ class Enhancer(context: Context) : Closeable {
         const val MODEL_SHARE = 1f
     }
 
-    private val session = SmartAssets.session(context, SmartAssets.ENHANCE, threads = 4)
+    private val session = SmartAssets.session(context, if (scale >= 4) SmartAssets.ENHANCE4 else SmartAssets.ENHANCE, threads = 4)
     private val env = OrtEnvironment.getEnvironment()
 
-    /** [input] ARGB_8888 не больше [MAX_INPUT]; [text] — строки текста в координатах [input]. */
+    /** [input] ARGB_8888 не больше [maxInput]; [text] — строки текста в координатах [input]. */
     fun enhance(input: Bitmap, text: List<RectF>, progress: (Int, Int) -> Unit, cancelled: () -> Boolean): Bitmap {
         val w = input.width
         val h = input.height
         // Модель принимает только окно TILE×TILE: маленькие снимки дополняются продолжением краёв.
         val src = if (w >= TILE && h >= TILE) input else padded(input)
-        val out = Bitmap.createBitmap(2 * w, 2 * h, Bitmap.Config.ARGB_8888)
+        val s = scale
+        val ot = s * TILE
+        val out = Bitmap.createBitmap(s * w, s * h, Bitmap.Config.ARGB_8888)
         try {
             val tiles = EnhanceTiles.plan(src.width, src.height, TILE, OVERLAP)
             val px = IntArray(TILE * TILE)
             val buf = FloatBuffer.allocate(3 * TILE * TILE)
-            val res = IntArray(4 * TILE * TILE)
-            val plain = IntArray(if (MODEL_SHARE < 1f) 4 * TILE * TILE else 0)
+            val res = IntArray(ot * ot)
+            val plain = IntArray(if (MODEL_SHARE < 1f) ot * ot else 0)
             val share = MODEL_SHARE
             tiles.forEachIndexed { k, t ->
                 if (cancelled()) throw kotlinx.coroutines.CancellationException()
@@ -63,8 +69,8 @@ class Enhancer(context: Context) : Closeable {
                 // Точное увеличение окна — для смешивания с моделью (только если доля модели меньше 1).
                 if (share < 1f) {
                     val tileBitmap = Bitmap.createBitmap(px, TILE, TILE, Bitmap.Config.ARGB_8888)
-                    val plainTile = Bitmap.createScaledBitmap(tileBitmap, 2 * TILE, 2 * TILE, true)
-                    plainTile.getPixels(plain, 0, 2 * TILE, 0, 0, 2 * TILE, 2 * TILE)
+                    val plainTile = Bitmap.createScaledBitmap(tileBitmap, ot, ot, true)
+                    plainTile.getPixels(plain, 0, ot, 0, 0, ot, ot)
                     plainTile.recycle()
                     tileBitmap.recycle()
                 }
@@ -77,7 +83,7 @@ class Enhancer(context: Context) : Closeable {
                 OnnxTensor.createTensor(env, buf, longArrayOf(1, 3, TILE.toLong(), TILE.toLong())).use { tensor ->
                     session.run(mapOf(session.inputNames.first() to tensor)).use { result ->
                         val fb = (result[0] as OnnxTensor).floatBuffer
-                        val plane = 4 * TILE * TILE
+                        val plane = ot * ot
                         for (i in 0 until plane) {
                             val p = if (share < 1f) plain[i] else 0
                             val r = (fb.get(i) * 255f * share + ((p shr 16) and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
@@ -93,9 +99,9 @@ class Enhancer(context: Context) : Closeable {
                 val right = min(t.coreRight, w)
                 val bottom = min(t.coreBottom, h)
                 if (right > left && bottom > top) {
-                    val ox = 2 * (left - t.x)
-                    val oy = 2 * (top - t.y)
-                    out.setPixels(res, oy * 2 * TILE + ox, 2 * TILE, 2 * left, 2 * top, 2 * (right - left), 2 * (bottom - top))
+                    val ox = s * (left - t.x)
+                    val oy = s * (top - t.y)
+                    out.setPixels(res, oy * ot + ox, ot, s * left, s * top, s * (right - left), s * (bottom - top))
                 }
                 progress(k + 1, tiles.size)
             }
@@ -113,14 +119,20 @@ class Enhancer(context: Context) : Closeable {
     private fun protectText(input: Bitmap, out: Bitmap, text: List<RectF>) {
         val feather = 8
         for (box in text) {
-            val inner = Rect(floor(box.left * 2 - 4).toInt(), floor(box.top * 2 - 4).toInt(), ceil(box.right * 2 + 4).toInt(), ceil(box.bottom * 2 + 4).toInt())
+            val s = scale
+            val inner = Rect(floor(box.left * s - 2 * s).toInt(), floor(box.top * s - 2 * s).toInt(), ceil(box.right * s + 2 * s).toInt(), ceil(box.bottom * s + 2 * s).toInt())
             val area = Rect(inner.left - feather, inner.top - feather, inner.right + feather, inner.bottom + feather)
             if (!area.intersect(0, 0, out.width, out.height)) continue
             val aw = area.width()
             val ah = area.height()
             val safe = Bitmap.createBitmap(aw, ah, Bitmap.Config.ARGB_8888)
-            Canvas(safe).drawBitmap(input, Rect(area.left / 2, area.top / 2, (area.right + 1) / 2, (area.bottom + 1) / 2),
-                RectF(-(area.left % 2).toFloat(), -(area.top % 2).toFloat(), aw + (area.right % 2).toFloat(), ah + (area.bottom % 2).toFloat()),
+            // Источник — целые пиксели входа, накрывающие область; лишнее по краям уходит за пределы холста.
+            val sl = area.left / s
+            val st = area.top / s
+            val sr = (area.right + s - 1) / s
+            val sb = (area.bottom + s - 1) / s
+            Canvas(safe).drawBitmap(input, Rect(sl, st, sr, sb),
+                RectF((sl * s - area.left).toFloat(), (st * s - area.top).toFloat(), (sr * s - area.left).toFloat(), (sb * s - area.top).toFloat()),
                 Paint(Paint.FILTER_BITMAP_FLAG))
             val s = IntArray(aw * ah).also { safe.getPixels(it, 0, aw, 0, 0, aw, ah) }
             safe.recycle()

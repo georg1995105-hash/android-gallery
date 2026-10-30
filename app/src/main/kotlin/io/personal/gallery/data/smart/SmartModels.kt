@@ -38,6 +38,7 @@ object SmartAssets {
     const val OCR_REC = "models/ocr_rec.onnx"
     const val OCR_DICT = "models/ocr_dict.txt"
     const val ENHANCE = "models/enhance_x2.onnx"
+    const val ENHANCE4 = "models/enhance_x4.onnx"
 
     private fun present(context: Context, asset: String, min: Long) =
         runCatching { context.assets.openFd(asset).use { it.length >= min } }.getOrDefault(false)
@@ -48,6 +49,8 @@ object SmartAssets {
         present(context, OCR_REC, 100_000) && runCatching { context.assets.open(META).close(); true }.getOrDefault(false)
 
     fun enhanceAvailable(context: Context) = abiOk && present(context, ENHANCE, 200_000)
+
+    fun enhance4Available(context: Context) = abiOk && present(context, ENHANCE4, 200_000)
 
     fun text(context: Context, asset: String) = context.assets.open(asset).use { it.readBytes().toString(Charsets.UTF_8) }
 

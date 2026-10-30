@@ -77,7 +77,7 @@ private sealed interface EnhanceStep {
 }
 
 /**
- * «Улучшить»: копия фото вдвое большего разрешения с восстановленными деталями. Сравнение «До / После» —
+ * «Улучшить»: копия фото в [scale] раз (2 или 4) большего разрешения с восстановленными деталями. Сравнение «До / После» —
  * шторкой (одним пальцем), масштаб — двумя пальцами, обе стороны двигаются вместе. Оригинал не меняется.
  */
 @Composable
@@ -87,6 +87,7 @@ fun EnhanceScreen(
     onSaved: (Long) -> Unit,
     /** Фото для улучшения (из редактора — уже с правками); по умолчанию — оригинал файла. */
     load: (suspend () -> Bitmap)? = null,
+    scale: Int = 2,
 ) {
     // Пока открыт этот экран, фоновые индекс поиска и «Разобрать» ждут: ластик и модели получают весь процессор.
     DisposableEffect(Unit) {
@@ -104,19 +105,20 @@ fun EnhanceScreen(
         step = try {
             withContext(Dispatchers.Default) {
                 val started = System.currentTimeMillis()
-                val input = load?.invoke()?.let { fitInput(it) } ?: ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, MediaStoreSource.uriOf(item))) { decoder, info, _ ->
+                val limit = Enhancer.maxInput(scale)
+                val input = load?.invoke()?.let { fitInput(it, limit) } ?: ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, MediaStoreSource.uriOf(item))) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                     val side = max(info.size.width, info.size.height)
-                    if (side > Enhancer.MAX_INPUT) {
-                        val k = Enhancer.MAX_INPUT.toFloat() / side
+                    if (side > limit) {
+                        val k = limit.toFloat() / side
                         decoder.setTargetSize(max(1, (info.size.width * k).toInt()), max(1, (info.size.height * k).toInt()))
                     }
                 }.let { if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false).also { _ -> it.recycle() } }
                 val text = if (SmartAssets.searchAvailable(context)) {
                     runCatching { OcrEngine(context).use { it.detect(input) } }.getOrDefault(emptyList())
                 } else emptyList<RectF>()
-                val after = Enhancer(context).use { e ->
+                val after = Enhancer(context, scale).use { e ->
                     e.enhance(input, text, { done, total -> step = EnhanceStep.Working(done, total) }, { cancelled })
                 }
                 EnhanceStep.Ready(input, after, (System.currentTimeMillis() - started) / 1000, text.size)
@@ -141,7 +143,7 @@ fun EnhanceScreen(
             IconButton(onClick = { cancelled = true; onBack() }, modifier = Modifier.testTag("enhance_back")) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад", tint = Color.White)
             }
-            Text("Улучшить · 2×", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
+            Text("Улучшить · ${scale}×", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             when (val s = step) {
@@ -243,11 +245,11 @@ private fun BeforeAfter(before: Bitmap, after: Bitmap) {
     }
 }
 
-/** Вход «Улучшить» — ARGB_8888 не больше [Enhancer.MAX_INPUT] по длинной стороне. */
-private fun fitInput(b: Bitmap): Bitmap {
+/** Вход «Улучшить» — ARGB_8888 не больше [limit] по длинной стороне. */
+private fun fitInput(b: Bitmap, limit: Int): Bitmap {
     val side = max(b.width, b.height)
-    val scaled = if (side <= Enhancer.MAX_INPUT) b else {
-        val k = Enhancer.MAX_INPUT.toFloat() / side
+    val scaled = if (side <= limit) b else {
+        val k = limit.toFloat() / side
         Bitmap.createScaledBitmap(b, max(1, (b.width * k).toInt()), max(1, (b.height * k).toInt()), true).also { b.recycle() }
     }
     return if (scaled.config == Bitmap.Config.ARGB_8888) scaled else scaled.copy(Bitmap.Config.ARGB_8888, false).also { scaled.recycle() }
