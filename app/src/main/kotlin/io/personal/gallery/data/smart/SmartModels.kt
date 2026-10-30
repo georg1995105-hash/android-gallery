@@ -86,7 +86,15 @@ object SmartAssets {
             clip.getInt("top_k"), clip.getDouble("min_prob").toFloat(), "${clip.getString("model")}/${clip.getInt("concepts")}")
     }
 
-    fun vocabulary(context: Context) = ConceptVocabulary.parse(text(context, CONCEPT_NAMES))
+    /**
+     * Русские слова понятий — из приложения (`assets/search/concepts_ru.tsv`, копия tools/smart/concepts.tsv), чтобы
+     * синонимы правились без пересборки моделей; если набор понятий не совпал с векторами — слова из выпуска моделей.
+     */
+    fun vocabulary(context: Context): ConceptVocabulary {
+        val published = ConceptVocabulary.parse(text(context, CONCEPT_NAMES))
+        val local = runCatching { ConceptVocabulary.parse(text(context, "search/concepts_ru.tsv")) }.getOrNull()
+        return if (local != null && local.labels == published.labels) local else published
+    }
 
     /** Векторы понятий C×D (float16, little-endian) → float32. */
     fun conceptBank(context: Context): FloatArray {
