@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -62,7 +63,7 @@ class PhotoSelectionUiTest {
         val item = publishFixture(bytes, "selection_${System.nanoTime()}.png", "image/png", folder, 600, 400).first
         compose.setContent { EditorHost { PhotoEditorScreen(item) {} } }
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("editor_preview").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("tool_Убрать").performClick()
+        compose.onNodeWithTag("tool_Убрать").performScrollTo().performClick()
     }
 
     @After fun cleanup() {

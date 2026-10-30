@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -117,7 +118,7 @@ class PhotoTextCanvasUiTest {
 
     @Test
     fun textTypedOverPhotoMovesScalesRotatesSnapsEditsAndDeletes() {
-        compose.onNodeWithTag("tool_Текст").performClick()
+        compose.onNodeWithTag("tool_Текст").performScrollTo().performClick()
         // Ввод открывается сразу: без промежуточной кнопки и отдельного окна.
         compose.onNodeWithTag("text_editor").assertExists()
         compose.onNodeWithTag("text_input").performTextInput("Привет")
@@ -214,7 +215,7 @@ class PhotoTextCanvasUiTest {
 
     @Test
     fun canvasWithBlurredBackgroundAndTextSavesExactlyWhatPreviewShows() {
-        compose.onNodeWithTag("tool_Холст").performClick()
+        compose.onNodeWithTag("tool_Холст").performScrollTo().performClick()
         compose.onNodeWithText("9:16").performClick()
         assertEquals(CanvasAspect.R9_16, state().canvas.aspect)
         // Два пальца — уменьшить фото; свободное место заполняет размытая копия.
@@ -241,7 +242,7 @@ class PhotoTextCanvasUiTest {
         compose.onNodeWithTag("canvas_blur").performSemanticsAction(SemanticsActions.SetProgress) { it(0.1f) }
         assertEquals("Сила размытия: ${state().canvas}", 0.1f, state().canvas.blur, 0.01f)
 
-        compose.onNodeWithTag("tool_Текст").performClick()
+        compose.onNodeWithTag("tool_Текст").performScrollTo().performClick()
         compose.onNodeWithTag("text_input").performTextInput("ХОЛСТ")
         compose.onNodeWithTag("text_fill").performClick()
         compose.onNodeWithTag("text_fill").performClick()
@@ -249,7 +250,7 @@ class PhotoTextCanvasUiTest {
         assertEquals(TextFill.WHITE, text().fill)
         // Белая заливка с белым текстом нечитаема: текст стал чёрным.
         assertEquals(0xFF000000.toInt(), text().color)
-        compose.onNodeWithTag("tool_Текст").performClick()
+        compose.onNodeWithTag("tool_Текст").performScrollTo().performClick()
         compose.onNodeWithTag("text_done").performClick()
         assertEquals("Пустой ввод создал надпись", 1, state().texts.size)
         waitRendered()
@@ -300,7 +301,7 @@ class PhotoTextCanvasUiTest {
         val labels = listOf("Обрезка", "Холст", "Текст", "Замазать", "Убрать", "Наброски")
         for (label in labels) {
             if (label == "Текст") continue
-            compose.onNodeWithTag("tool_$label").performClick()
+            compose.onNodeWithTag("tool_$label").performScrollTo().performClick()
             compose.waitForIdle()
             shot("tool_$label")
             // Подпись инструмента — в одну строку.
@@ -310,7 +311,7 @@ class PhotoTextCanvasUiTest {
             val root = compose.onRoot().fetchSemanticsNode().size
             Log.i(TAG, "$label: stage=$stage root=$root")
             assertTrue("Фото меньше половины экрана в «$label»: $stage из $root", stage.height * stage.width >= root.height * root.width * 0.4f)
-            compose.onNodeWithTag("tool_$label").performClick()
+            compose.onNodeWithTag("tool_$label").performScrollTo().performClick()
         }
     }
 

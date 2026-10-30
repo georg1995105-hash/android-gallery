@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -119,7 +120,7 @@ class CloudEraserTest {
         val (item, _) = publishFixture(bytes, "cloud_ui_${System.nanoTime()}.png", "image/png", folder, 800, 600)
         compose.setContent { EditorHost { PhotoEditorScreen(item) {} } }
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("tool_Убрать").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("tool_Убрать").performClick()
+        compose.onNodeWithTag("tool_Убрать").performScrollTo().performClick()
         compose.onNodeWithTag("remove_cloud").performClick()
         compose.onNodeWithTag("cloud_key_field").performTextInput("test-key-not-real")
         compose.onNodeWithTag("cloud_key_save").performClick()

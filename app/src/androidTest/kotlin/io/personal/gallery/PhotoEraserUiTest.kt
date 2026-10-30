@@ -35,6 +35,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -113,7 +114,7 @@ class PhotoEraserUiTest {
     private fun state(): PhotoEditState = compose.onNodeWithTag("photo_editor").fetchSemanticsNode().config[PhotoEditorStateKey]
     private fun viewport(): PhotoViewport = compose.onNodeWithTag("editor_viewport").fetchSemanticsNode().config[PhotoViewportKey]
     private fun tool(label: String, auto: Boolean = false) {
-        compose.onNodeWithTag("tool_$label").performClick()
+        compose.onNodeWithTag("tool_$label").performScrollTo().performClick()
         if (label == "Убрать" && !auto) compose.manualMask()
         if (label == "Убрать" && auto) compose.onNodeWithTag("remove_auto").assertIsSelected()
         waitRendered(state())

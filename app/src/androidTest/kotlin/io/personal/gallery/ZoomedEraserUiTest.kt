@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -88,7 +89,7 @@ class ZoomedEraserUiTest {
         val (item, _) = publishFixture(bytes, "zoomed_${System.nanoTime()}.jpg", "image/jpeg", folder, w, h)
         compose.setContent { EditorHost { PhotoEditorScreen(item) {} } }
         waitRendered(PhotoEditState())
-        compose.onNodeWithTag("tool_Убрать").performClick()
+        compose.onNodeWithTag("tool_Убрать").performScrollTo().performClick()
         compose.manualMask()
         val canvas = compose.onNodeWithTag("editor_canvas")
         canvas.performTouchInput {

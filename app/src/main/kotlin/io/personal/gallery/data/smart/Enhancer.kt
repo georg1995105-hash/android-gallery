@@ -23,15 +23,21 @@ import kotlin.math.roundToInt
  * 256×256 с перекрытием. Текст модель не трогает: строки, найденные детектором OCR, берутся из точного увеличения
  * с лёгкой резкостью — GAN-модели на мелком тексте придумывают несуществующие буквы.
  */
-class Enhancer(context: Context) : Closeable {
+class Enhancer(context: Context, xnnpack: Boolean = true) : Closeable {
     companion object {
         const val TILE = 256
         const val OVERLAP = 16
         /** Длинная сторона входа: результат не больше 4096 px. */
         const val MAX_INPUT = 2048
+        /**
+         * Доля модели в результате (остальное — точное увеличение). На 4 фото (tools/smart, 30.10.2026) при 0,65–0,8
+         * результат ближе всего к оригиналу, а количество деталей — как у оригинала; чистая модель местами
+         * добавляет лишнюю фактуру шерсти.
+         */
+        const val MODEL_SHARE = 0.75f
     }
 
-    private val session = SmartAssets.session(context, SmartAssets.ENHANCE, threads = 4)
+    private val session = SmartAssets.session(context, SmartAssets.ENHANCE, threads = 4, xnnpack = xnnpack)
     private val env = OrtEnvironment.getEnvironment()
 
     /** [input] ARGB_8888 не больше [MAX_INPUT]; [text] — строки текста в координатах [input]. */
@@ -46,9 +52,17 @@ class Enhancer(context: Context) : Closeable {
             val px = IntArray(TILE * TILE)
             val buf = FloatBuffer.allocate(3 * TILE * TILE)
             val res = IntArray(4 * TILE * TILE)
+            val plain = IntArray(4 * TILE * TILE)
+            val k = MODEL_SHARE
             tiles.forEachIndexed { k, t ->
                 if (cancelled()) throw kotlinx.coroutines.CancellationException()
                 src.getPixels(px, 0, TILE, t.x, t.y, TILE, TILE)
+                // Точное увеличение окна — для смешивания с моделью.
+                val tileBitmap = Bitmap.createBitmap(px, TILE, TILE, Bitmap.Config.ARGB_8888)
+                val plainTile = Bitmap.createScaledBitmap(tileBitmap, 2 * TILE, 2 * TILE, true)
+                plainTile.getPixels(plain, 0, 2 * TILE, 0, 0, 2 * TILE, 2 * TILE)
+                plainTile.recycle()
+                tileBitmap.recycle()
                 buf.clear()
                 for (c in 0..2) {
                     val shift = 16 - 8 * c
@@ -60,9 +74,10 @@ class Enhancer(context: Context) : Closeable {
                         val fb = (result[0] as OnnxTensor).floatBuffer
                         val plane = 4 * TILE * TILE
                         for (i in 0 until plane) {
-                            val r = (fb.get(i) * 255f).roundToInt().coerceIn(0, 255)
-                            val g = (fb.get(plane + i) * 255f).roundToInt().coerceIn(0, 255)
-                            val b = (fb.get(2 * plane + i) * 255f).roundToInt().coerceIn(0, 255)
+                            val p = plain[i]
+                            val r = (fb.get(i) * 255f * k + ((p shr 16) and 255) * (1 - k)).roundToInt().coerceIn(0, 255)
+                            val g = (fb.get(plane + i) * 255f * k + ((p shr 8) and 255) * (1 - k)).roundToInt().coerceIn(0, 255)
+                            val b = (fb.get(2 * plane + i) * 255f * k + (p and 255) * (1 - k)).roundToInt().coerceIn(0, 255)
                             res[i] = (0xff shl 24) or (r shl 16) or (g shl 8) or b
                         }
                     }

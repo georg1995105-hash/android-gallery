@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -102,7 +103,7 @@ class PhotoCanvasBlurUiTest {
 
     @Test
     fun blurSliderGoesFromSharpToStrongAndCopyMatches() {
-        compose.onNodeWithTag("tool_Холст").performClick()
+        compose.onNodeWithTag("tool_Холст").performScrollTo().performClick()
         compose.onNodeWithText("9:16").performClick()
         assertEquals(CanvasAspect.R9_16, state().canvas.aspect)
         compose.onNodeWithTag("canvas_scale").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }

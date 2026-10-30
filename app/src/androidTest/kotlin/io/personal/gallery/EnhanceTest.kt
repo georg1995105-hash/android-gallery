@@ -116,11 +116,11 @@ class EnhanceTest {
                     "vs original ${detail(original)}, native heap +${(Debug.getNativeHeapAllocatedSize() - heap) / 1024} KB")
                 assertEquals(input.width * 2, out.width)
                 assertEquals(input.height * 2, out.height)
-                assertTrue("$name: no more detail than plain upscaling", detail(out) > detail(plain) * 1.15)
-                // Real detail, not invented: closer to the original than plain upscaling or at most marginally further.
-                assertTrue("$name: further from the original than plain upscaling: $pModel < $pPlain", pModel > pPlain - 0.5)
-                // No over-sharpening/plastic halo: detail stays within the original's range.
-                assertTrue("$name: oversharpened ${detail(out)} vs original ${detail(original)}", detail(out) < detail(original) * 1.6)
+                assertTrue("$name: no more detail than plain upscaling", detail(out) > detail(plain) * 1.5)
+                // Restored, not invented: about as much fine detail as the original has, and not far from it pixel-wise
+                // (a GAN result is never pixel-identical; 1.5 dB below plain upscaling is the limit).
+                assertTrue("$name: further from the original than plain upscaling: $pModel < $pPlain", pModel > pPlain - 1.5)
+                assertTrue("$name: invented texture ${detail(out)} vs original ${detail(original)}", detail(out) < detail(original) * 1.3)
                 val sheet = Bitmap.createBitmap(w * 2, h, Bitmap.Config.ARGB_8888)
                 Canvas(sheet).apply { drawBitmap(plain, 0f, 0f, null); drawBitmap(out, w.toFloat(), 0f, null) }
                 // Left: plain upscaling, right: the model — the same central fragment side by side.
@@ -134,6 +134,23 @@ class EnhanceTest {
                 sheet.recycle(); plain.recycle(); out.recycle(); input.recycle(); original.recycle()
             }
         }
+    }
+
+    @Test fun xnnpackIsNotSlowerAndGivesTheSameResult() {
+        assumeTrue(SmartAssets.enhanceAvailable(testContext))
+        val input = half(asset("astronaut.jpg"))
+        fun run(xnnpack: Boolean): Pair<Bitmap, Long> = Enhancer(testContext, xnnpack).use { e ->
+            e.enhance(input, emptyList(), { _, _ -> }, { false }) // warm-up
+                .recycle()
+            val t = System.currentTimeMillis()
+            e.enhance(input, emptyList(), { _, _ -> }, { false }) to System.currentTimeMillis() - t
+        }
+        val (cpu, cpuMs) = run(false)
+        val (xnn, xnnMs) = run(true)
+        val same = psnr(cpu, xnn)
+        Log.i("EnhanceTest", "astronaut 256x256: CPU $cpuMs ms, XNNPACK $xnnMs ms, PSNR between them $same")
+        assertTrue("XNNPACK changes the result: $same dB", same > 40)
+        cpu.recycle(); xnn.recycle(); input.recycle()
     }
 
     @Test fun textStaysExactlyAsLegibleAsTheInput() {
