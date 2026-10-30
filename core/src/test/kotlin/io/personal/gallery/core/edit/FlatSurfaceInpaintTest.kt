@@ -106,4 +106,30 @@ class FlatSurfaceInpaintTest {
         assertEquals(hole.count { it }, FlatSurfaceInpaint.restore(source, hole, n, output))
         for (i in source.indices) assertEquals("pixel $i", if (hole[i]) rgb(card) else source[i], output[i])
     }
+
+    @Test fun lettersJoinedByHalosAndALeaderLineStillRestoreTheCard() {
+        // JPEG halos join the letters of the rows above and below into long pieces; a hairline leader continues
+        // the selected row to the right. All are thin strokes on the card, not a second surface.
+        val card = 236
+        val source = IntArray(n * n) { rgb(card) }
+        val hole = mask()
+        for (i in source.indices) if (hole[i]) source[i] = if (i % 5 < 2) rgb(30) else rgb(card)
+        for (row in listOf(52..60, 89..97)) for (x in 18..142) for (y in row) {
+            if (x % 5 < 3 && (y + x / 5) % 3 != 0) source[y * n + x] = rgb(25)
+            if (y == row.last) source[y * n + x] = rgb(200) // halo joining the letters
+        }
+        for (x in 141..159) source[75 * n + x] = rgb(40)
+        val output = source.copyOf()
+        assertEquals(FlatSurfaceInpaint.lastReject ?: "", hole.count { it }, FlatSurfaceInpaint.restore(source, hole, n, output))
+        for (i in source.indices) assertEquals("pixel $i", if (hole[i]) rgb(card) else source[i], output[i])
+    }
+
+    @Test fun solidBandNextToTheHoleIsASecondSurface() {
+        // A dark bar along the selection (another card or a toolbar) must keep the neural result.
+        val source = IntArray(n * n) { i -> rgb(if (i / n in 55..64 && i % n in 10..150) 40 else 236) }
+        val hole = mask()
+        for (i in source.indices) if (hole[i]) source[i] = rgb(30)
+        val output = IntArray(source.size) { rgb(77) }
+        assertEquals(0, FlatSurfaceInpaint.restore(source, hole, n, output))
+    }
 }

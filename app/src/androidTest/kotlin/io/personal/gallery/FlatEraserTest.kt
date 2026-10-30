@@ -220,7 +220,7 @@ class FlatEraserTest {
                 }
             }
             Log.i("FlatEraserTest", "dense list: changed neighbour pixels $neighbour, max card error $maximum, model ${result.modelMs} ms, " +
-                "spread ${result.annotation.spread}, margin ${result.annotation.margin.size}")
+                "spread ${result.annotation.spread}, margin ${result.annotation.margin.size}, surface reject ${io.personal.gallery.core.edit.FlatSurfaceInpaint.lastReject}")
             val sheet = Bitmap.createBitmap(w, h * 2, Bitmap.Config.ARGB_8888)
             Canvas(sheet).apply { drawBitmap(decoded, 0f, 0f, null); drawBitmap(out, 0f, h.toFloat(), null) }
             saveQualityEvidence("dense_list.png", sheet)

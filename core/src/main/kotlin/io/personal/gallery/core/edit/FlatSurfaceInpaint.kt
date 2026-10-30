@@ -82,7 +82,7 @@ object FlatSurfaceInpaint {
         // not veto the card, otherwise LaMa invents letter-like scribbles from them. A second surface (a contiguous
         // band of the ring) still does.
         val text = inliers.size < ring.size * .82 && inliers.size >= ring.size * .6 && scatteredDetails(ring, inliers, size)
-        if (inliers.size < ring.size * .82 && !text) return null
+        if (inliers.size < ring.size * .82 && !text) { lastReject = "inliers ${inliers.size}/${ring.size}"; return null }
         val support = if (text) inliers else ring
         val cx = (minX + maxX) / 2.0; val cy = (minY + maxY) / 2.0
         val scale = max(maxX - minX + 1, maxY - minY + 1).toDouble()
@@ -105,10 +105,10 @@ object FlatSurfaceInpaint {
         }
         // JPEG ringing around a saturated progress bar can vary by 5–6 levels on a flat card.
         val consensus = support.filter { i -> (0..2).all { abs(channel(i, it) - prediction(i, it)) <= 6 } }
-        if (consensus.size < support.size * (if (text) .95 else .82)) return null
+        if (consensus.size < support.size * (if (text) .95 else .82)) { lastReject = "consensus ${consensus.size}/${support.size} text $text"; return null }
         // A second surface or texture must not pass simply because its average colour is similar.
         val squared = consensus.sumOf { i -> (0..2).sumOf { (channel(i, it) - prediction(i, it)).pow(2) } }
-        if (sqrt(squared / (consensus.size * 3)) > 2.5) return null
+        if (sqrt(squared / (consensus.size * 3)) > 2.5) { lastReject = "residual"; return null }
         val sides = IntArray(4)
         val good = IntArray(4)
         for (i in support) {
@@ -118,28 +118,31 @@ object FlatSurfaceInpaint {
             sides[side]++
             if ((0..2).all { abs(channel(i, it) - prediction(i, it)) <= 6 }) good[side]++
         }
-        if (sides.count { it >= 8 } < 3 || (0..3).any { sides[it] >= 8 && good[it] < sides[it] * .65 }) return null
+        if (sides.count { it >= 8 } < 3 || (0..3).any { sides[it] >= 8 && good[it] < sides[it] * .65 }) { lastReject = "sides"; return null }
         return Array(3) { fit[it]!! }
     }
 
     /**
-     * Ring pixels outside [inliers] form only small separate pieces (letters), none longer than a tenth of the ring:
-     * a neighbouring surface would form one long contiguous run.
+     * Ring pixels outside [inliers] are only details (letters, thin rules, their JPEG halos): any piece longer than
+     * a tenth of the ring must be made of thin strokes. A neighbouring surface forms one long and solid piece —
+     * most of its pixels are surrounded by the piece itself; letters of a list row touching through their halos
+     * or a long hairline stay thin, with card pixels next to almost every stroke pixel.
      */
     private fun scatteredDetails(ring: List<Int>, inliers: List<Int>, size: Int): Boolean {
+        val inRing = HashSet<Int>(ring.size * 2).apply { addAll(ring) }
         val outliers = HashSet<Int>(ring.size * 2).apply { addAll(ring); removeAll(inliers.toSet()) }
         if (outliers.isEmpty()) return true
         val limit = maxOf(24, ring.size / 10)
         val seen = HashSet<Int>(outliers.size * 2)
         val stack = ArrayDeque<Int>()
+        val piece = ArrayList<Int>()
         for (start in outliers) {
             if (!seen.add(start)) continue
-            var count = 0
+            piece.clear()
             stack.addLast(start)
             while (stack.isNotEmpty()) {
                 val i = stack.removeLast()
-                count++
-                if (count > limit) return false
+                piece += i
                 val x = i % size
                 val y = i / size
                 for (dy in -1..1) for (dx in -1..1) {
@@ -150,9 +153,30 @@ object FlatSurfaceInpaint {
                     if (j in outliers && seen.add(j)) stack.addLast(j)
                 }
             }
+            if (piece.size <= limit) continue
+            // Interior: every ring neighbour is part of the piece (neighbours outside the ring do not count).
+            var interior = 0
+            for (i in piece) {
+                val x = i % size
+                val y = i / size
+                var solid = true
+                loop@ for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue
+                    val j = ny * size + nx
+                    if (j in inRing && j !in outliers) { solid = false; break@loop }
+                }
+                if (solid) interior++
+            }
+            if (interior >= piece.size * .5) { lastReject = "solid piece ${piece.size}"; return false }
         }
         return true
     }
+
+    /** Why the last ring was rejected (diagnostics for the quality tests). */
+    @Volatile var lastReject: String? = null
+        private set
 
     private fun solve(a: Array<DoubleArray>): DoubleArray? {
         for (k in 0..2) {
