@@ -32,6 +32,8 @@ class SmartSearchTest {
         assertTrue(SearchText.matches("1452", "1452"))
         assertFalse(SearchText.matches("1452", "1453"))
         assertEquals(listOf("счет", "1452", "wi", "fi"), SearchText.tokens("Счёт №1452, Wi-Fi"))
+        // OCR read Latin «a» as Cyrillic «а» inside a Latin word.
+        assertEquals(listOf("пароль", "kavkaz2026"), SearchText.tokens("пароль: kаvkаz2026"))
     }
 
     @Test fun ctcCollapsesRepeatsAndBlanks() {

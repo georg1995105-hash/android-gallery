@@ -17,10 +17,19 @@ object SearchText {
         val sb = StringBuilder()
         for (ch in text.lowercase()) {
             val c = if (ch == 'ё') 'е' else ch
-            if (c.isLetterOrDigit()) sb.append(c) else if (sb.isNotEmpty()) { out += sb.toString(); sb.clear() }
+            if (c.isLetterOrDigit()) sb.append(c) else if (sb.isNotEmpty()) { out += unmix(sb.toString()); sb.clear() }
         }
-        if (sb.isNotEmpty()) out += sb.toString()
+        if (sb.isNotEmpty()) out += unmix(sb.toString())
         return out
+    }
+
+    private const val CYRILLIC_LOOKALIKES = "аеорсухк"
+    private const val LATIN_TWINS = "aeopcyxk"
+
+    /** Слово из латиницы с кириллическими двойниками букв (OCR прочитал «kаvkаz») — в латиницу. */
+    private fun unmix(word: String): String {
+        if (word.none { it in 'a'..'z' } || word.none { it in 'а'..'я' }) return word
+        return String(CharArray(word.length) { i -> CYRILLIC_LOOKALIKES.indexOf(word[i]).let { k -> if (k >= 0) LATIN_TWINS[k] else word[i] } })
     }
 
     private val endings = listOf(

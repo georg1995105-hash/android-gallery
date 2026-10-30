@@ -29,12 +29,10 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 torch.set_num_threads(4)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-CANDIDATES = [
-    ("MobileCLIP2-S0", "dfndr2b"),
-    ("MobileCLIP-S1", "datacompdr"),
-    ("MobileCLIP2-S2", "dfndr2b"),
-    ("MobileCLIP-S2", "datacompdr"),
-]
+# Сравнение 30.10.2026 (1500 фото COCO, правило «среди k лучших»): MobileCLIP2-S0 — точность 0,878, полнота 0,537,
+# 38 мс, 11,4 млн; MobileCLIP-S1 — 0,862/0,573, 72 мс, 21,5 млн; MobileCLIP2-S2 — 0,856/0,600, 106 мс, 35,7 млн;
+# MobileCLIP-S2 — 0,854/0,612, 109 мс, 35,7 млн. Выбран S0: втрое быстрее индексация и вчетверо меньше при той же точности.
+CANDIDATES = [("MobileCLIP2-S0", "dfndr2b")]
 TEMPLATES = ["a photo of a {}.", "a photo of the {}.", "a close-up photo of a {}.", "a blurry photo of a {}.",
              "a cropped photo of a {}.", "a bright photo of a {}.", "a dark photo of a {}.", "a picture of {}."]
 # Понятие словаря -> категория COCO (проверка «есть на снимке»).
@@ -240,7 +238,8 @@ def clip_part(ann, cache, out, limit):
         # Лучшая по F1 при точности >= 0,85; при близком F1 (±0,02) — более лёгкая.
         if prec >= 0.85 and (best is None or f1 > best[1] + 0.02 or (abs(f1 - best[1]) <= 0.02 and params < best[2])):
             best = (name, f1, params, model, bank, size, mean, std, scale, chosen[0], onnx_path)
-    json.dump(report, open(os.path.join(out, "clip_report.json"), "w"), indent=1, ensure_ascii=False)
+    json.dump(report, open(os.path.join(out, "clip_report.json"), "w"), indent=1, ensure_ascii=False,
+              default=lambda o: o.item() if hasattr(o, "item") else str(o))
     if best is None:
         raise SystemExit("no CLIP candidate reached precision 0.85")
     name, f1, params, model, bank, size, mean, std, scale, rule, onnx_path = best
@@ -326,9 +325,9 @@ def det_boxes(sess, rgb, limit=960, thresh=0.3, box_thresh=0.6, unclip=1.6):
     k = min(1.0, limit / max(h, w))
     nh, nw = max(32, int(round(h * k / 32)) * 32), max(32, int(round(w * k / 32)) * 32)
     im = np.asarray(Image.fromarray(rgb).resize((nw, nh), Image.BILINEAR), dtype=np.float32) / 255.0
-    im = (im - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)
-    # PaddleOCR подаёт кадр в порядке BGR.
-    x = im[:, :, ::-1].transpose(2, 0, 1)[None].copy()
+    # PaddleOCR подаёт кадр в порядке BGR и нормирует каналы в этом порядке (как приложение).
+    im = (im[:, :, ::-1] - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)
+    x = im.transpose(2, 0, 1)[None].copy()
     prob = sess.run(None, {sess.get_inputs()[0].name: x})[0][0, 0]
     from scipy import ndimage
     lab, n = ndimage.label(prob > thresh)
