@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
+import io.personal.gallery.core.edit.ObjectMask
 import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.ui.editor.photo.ObjectRemover
 import io.personal.gallery.ui.editor.photo.PhotoRenderer
