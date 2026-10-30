@@ -3,10 +3,12 @@ package io.personal.gallery.ui.editor.photo
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import io.personal.gallery.core.edit.Annotation
 import io.personal.gallery.core.edit.InpaintMargin
 import io.personal.gallery.core.edit.InpaintMath
+import io.personal.gallery.core.edit.InpaintTiling
 import io.personal.gallery.core.edit.MaskStroke
 import io.personal.gallery.core.edit.NPoint
 import io.personal.gallery.core.edit.NRect
@@ -18,11 +20,12 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * Умный ластик: фрагмент исходника вокруг маски (без чтения всего фото) → предыдущие удаления →
  * 512×512 → запас вокруг объекта ([InpaintMargin]) → LaMa → результат хранится отдельно и накладывается по маске
- * при показе и сохранении.
+ * при показе и сохранении. Тонкая длинная маска (строка текста) — окнами в высоком разрешении ([InpaintTiling]).
  * Оригинал не меняется.
  */
 object ObjectRemover {
@@ -74,22 +77,174 @@ object ObjectRemover {
             if (input !== fragment) fragment.recycle()
         }
         var mask: Bitmap? = null
-        var visibleMask: Bitmap? = null
+        var coverMask: Bitmap? = null
+        val side = maxOf(px.width(), px.height()).toFloat()
+        val spread = InpaintMath.spreadPx(side)
+        var margin = emptyList<MaskStroke>()
         val patch = try {
             checkCancellation()
-            // Larger model-only hole suppresses halo/letter hallucinations. It is never the compositing mask.
-            val used = margin(input!!, strokes, region, srcW, srcH) + strokes
+            // Larger model-only hole suppresses halo/letter hallucinations. The margin is also replaced on screen:
+            // otherwise a letter outline just outside the selection stays where the text was erased.
+            margin = margin(input!!, strokes, region, srcW, srcH)
+            val used = margin + strokes
             mask = PhotoRenderer.modelMask(used, region, srcW, srcH, LamaInpainter.SIZE)
-            visibleMask = PhotoRenderer.modelMask(strokes.map { it.copy(exact = true) }, region, srcW, srcH, LamaInpainter.SIZE)
-            inpainter.inpaint(input!!, mask, isCancelled, surfaceHole = visibleMask)
+            tiledPlan(mask!!, px, srcW, srcH)?.let { (plan, box) ->
+                input?.recycle(); input = null
+                mask?.recycle(); mask = null
+                return removeTiled(context, uri, source, previous, patches, strokes, margin, spread,
+                    InpaintMath.dilationPx(side), plan, box, inpainter, started, isCancelled)
+            }
+            coverMask = PhotoRenderer.maskBitmap(used, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, spread)
+            inpainter.inpaint(input!!, mask!!, isCancelled, surfaceHole = coverMask)
         } finally {
             input?.recycle()
             mask?.recycle()
-            visibleMask?.recycle()
+            coverMask?.recycle()
         }
-        // The extra model context is never permission to alter pixels outside the displayed selection.
-        val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(), feather = !inpainter.lastSurfaceComplete)
+        val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
+            feather = !inpainter.lastSurfaceComplete, margin = margin, spread = spread)
         return Result(annotation, patch, inpainter.lastRunMs, (System.nanoTime() - started) / 1_000_000)
+    }
+
+    private fun cells(m: Bitmap, w: Int, h: Int): BooleanArray {
+        val bytes = ByteBuffer.allocate(m.rowBytes * m.height).also { m.copyPixelsToBuffer(it) }
+        return BooleanArray(w * h) { (bytes.get((it / w) * m.rowBytes + it % w).toInt() and 0xFF) > 127 }
+    }
+
+    /**
+     * Окна высокого разрешения ([InpaintTiling]) для тонкой длинной дыры [mask] (сетка 512 обычной области [px]):
+     * план и рамка дыры в пикселях исходника, либо null — обычной области достаточно.
+     */
+    private fun tiledPlan(mask: Bitmap, px: Rect, srcW: Int, srcH: Int): Pair<InpaintTiling.Plan, RectF>? {
+        val size = LamaInpainter.SIZE
+        val hole = cells(mask, size, size)
+        val b = InpaintTiling.bounds(hole, size, size) ?: return null
+        val cellX = px.width().toFloat() / size
+        val cellY = px.height().toFloat() / size
+        val box = RectF(px.left + b.left * cellX, px.top + b.top * cellY, px.left + b.right * cellX, px.top + b.bottom * cellY)
+        val half = InpaintTiling.halfThickness(hole, size, size) * maxOf(cellX, cellY)
+        val single = size / maxOf(px.width(), px.height()).toFloat()
+        val plan = InpaintTiling.plan(box.width(), box.height(), half, single) {
+            InpaintTiling.windowCount(box.width(), box.height(), it)
+        } ?: return null
+        return plan to box
+    }
+
+    /** Удаление окнами: фрагмент вокруг дыры в масштабе [plan], LaMa по ядрам, результат — одна заплатка. */
+    private fun removeTiled(
+        context: Context,
+        uri: Uri,
+        source: EditorSource,
+        previous: List<Annotation>,
+        patches: Map<String, Bitmap>,
+        strokes: List<MaskStroke>,
+        margin: List<MaskStroke>,
+        spread: Float,
+        grow: Float,
+        plan: InpaintTiling.Plan,
+        box: RectF,
+        inpainter: LamaInpainter,
+        started: Long,
+        isCancelled: () -> Boolean,
+    ): Result {
+        fun checkCancellation() { if (isCancelled()) throw InpaintException("Отменено") }
+        val srcW = source.srcWidth
+        val srcH = source.srcHeight
+        val k = plan.scale
+        val win = InpaintTiling.WINDOW
+        // Context around the hole, and at least one full window in each direction where the photo allows.
+        val pad = InpaintTiling.CONTEXT / k
+        val minSide = win / k
+        fun span(a: Float, b: Float, limit: Int): Pair<Int, Int> {
+            var lo = a - pad
+            var hi = b + pad
+            if (hi - lo < minSide) { val c = (lo + hi) / 2; lo = c - minSide / 2; hi = c + minSide / 2 }
+            if (lo < 0) { hi -= lo; lo = 0f }
+            if (hi > limit) { lo -= hi - limit; hi = limit.toFloat() }
+            return floor(lo.coerceAtLeast(0f)).toInt() to ceil(hi.coerceAtMost(limit.toFloat())).toInt()
+        }
+        val (x0, x1) = span(box.left, box.right, srcW)
+        val (y0, y1) = span(box.top, box.bottom, srcH)
+        val rect = Rect(x0, y0, x1, y1)
+        val region = NRect(x0.toFloat() / srcW, y0.toFloat() / srcH, x1.toFloat() / srcW, y1.toFloat() / srcH)
+        val cw = (rect.width() * k).roundToInt().coerceAtLeast(1)
+        val ch = (rect.height() * k).roundToInt().coerceAtLeast(1)
+
+        checkCancellation()
+        val fragment = RegionReader.read(context, uri, rect, srcW, srcH, maxOf(cw, ch))
+        val canvas = try {
+            val earlier = previous.filterIsInstance<Annotation.Inpaint>()
+            if (earlier.isNotEmpty()) {
+                PhotoRenderer.composite(
+                    fragment, earlier, srcW, srcH,
+                    regionLeft = rect.left.toFloat(), regionTop = rect.top.toFloat(),
+                    scale = fragment.width.toFloat() / rect.width(), inPlace = true, patches = patches,
+                )
+            }
+            if (fragment.width == cw && fragment.height == ch) fragment.copy(Bitmap.Config.ARGB_8888, true)
+            else Bitmap.createScaledBitmap(fragment, cw, ch, true)
+        } catch (e: OutOfMemoryError) {
+            throw InpaintException("Недостаточно памяти для подготовки фрагмента")
+        } finally {
+            fragment.recycle()
+        }
+        var done = false
+        try {
+            val holeBitmap = PhotoRenderer.maskBitmap(margin + strokes, region, srcW, srcH, cw, ch, grow)
+            val hole = try { cells(holeBitmap, cw, ch) } finally { holeBitmap.recycle() }
+            val todo = hole.copyOf()
+            val pixels = IntArray(cw * ch)
+            canvas.getPixels(pixels, 0, cw, 0, 0, cw, ch)
+            var modelMs = 0L
+            var surface = true
+            val maskBytes = ByteBuffer.allocate(win * win)
+            for (w in InpaintTiling.windows(hole, cw, ch)) {
+                checkCancellation()
+                val ww = w.window.width
+                val wh = w.window.height
+                val part = IntArray(ww * wh)
+                for (y in 0 until wh) System.arraycopy(pixels, (w.window.top + y) * cw + w.window.left, part, y * ww, ww)
+                val exact = ww == win && wh == win
+                val partBitmap = Bitmap.createBitmap(part, ww, wh, Bitmap.Config.ARGB_8888)
+                val input = if (exact) partBitmap else Bitmap.createScaledBitmap(partBitmap, win, win, true).also { partBitmap.recycle() }
+                // Every still unfilled hole cell of the window is a hole, so letters of the next core stay hidden.
+                for (j in 0 until win) for (i in 0 until win) {
+                    val x = w.window.left + i * ww / win
+                    val y = w.window.top + j * wh / win
+                    maskBytes.put(j * win + i, if (todo[y * cw + x]) 255.toByte() else 0)
+                }
+                maskBytes.rewind()
+                val maskBitmap = Bitmap.createBitmap(win, win, Bitmap.Config.ALPHA_8).also { it.copyPixelsFromBuffer(maskBytes) }
+                maskBytes.rewind()
+                val out = try {
+                    inpainter.inpaint(input, maskBitmap, isCancelled)
+                } finally {
+                    input.recycle()
+                    maskBitmap.recycle()
+                }
+                modelMs += inpainter.lastRunMs
+                surface = surface && inpainter.lastSurfaceComplete
+                val scaled = if (exact) out else Bitmap.createScaledBitmap(out, ww, wh, true).also { out.recycle() }
+                val result = IntArray(ww * wh)
+                scaled.getPixels(result, 0, ww, 0, 0, ww, wh)
+                scaled.recycle()
+                for (y in w.core.top until w.core.bottom) for (x in w.core.left until w.core.right) {
+                    val i = y * cw + x
+                    if (!hole[i]) continue
+                    pixels[i] = result[(y - w.window.top) * ww + x - w.window.left]
+                    todo[i] = false
+                }
+            }
+            canvas.setPixels(pixels, 0, cw, 0, 0, cw, ch)
+            val annotation = Annotation.Inpaint(region, strokes, UUID.randomUUID().toString(),
+                feather = !surface, margin = margin, spread = spread)
+            done = true
+            return Result(annotation, canvas, modelMs, (System.nanoTime() - started) / 1_000_000)
+        } catch (e: OutOfMemoryError) {
+            throw InpaintException("Недостаточно памяти для обработки")
+        } finally {
+            if (!done) canvas.recycle()
+        }
     }
 
     /**

@@ -65,7 +65,23 @@ sealed interface Annotation {
         /** A confirmed smooth surface needs full coverage up to the visible edge, without old text bleeding back. */
         val feather: Boolean = true,
         /** Added texture: 0 disables it, 1 matches the surrounding photo, 2 doubles that amount. */
-        val grainAmount: Float = 1f) : Annotation
+        val grainAmount: Float = 1f,
+        /**
+         * Запас вокруг объекта, который модель тоже заполнила ([InpaintMargin]: обводка букв, кайма, тень) —
+         * точные контуры. Заменяется вместе с маской, иначе обводка остаётся на месте стёртой надписи.
+         */
+        val margin: List<MaskStroke> = emptyList(),
+        /**
+         * Расширение мазков для наложения, пиксели исходника. > 0: выделенное заменяется полностью, а переход
+         * к исходнику идёт в полосе снаружи маски (внутри дыры модели). 0 — прежнее наложение только по мазкам.
+         */
+        val spread: Float = 0f) : Annotation
+
+    /**
+     * Плёночное зерно на всём фото ([FilmGrain]): [amount] 0..1 (1 — сильное). Накладывается после удаления
+     * объектов и замазывания, до набросков и текста. В правке — не больше одного.
+     */
+    data class FilmGrain(val amount: Float) : Annotation
 }
 
 /**
@@ -119,6 +135,18 @@ object InpaintMath {
      * строку под QR-кодом на фото владельца.
      */
     fun dilationPx(regionSidePx: Float): Float = maxOf(3f, regionSidePx * 0.012f)
+
+    /**
+     * Расширение маски при наложении: три четверти запаса модели — полоса перехода целиком внутри её дыры,
+     * так что сглаженный край и обводка объекта (буквы) заменяются, а не возвращаются из исходника.
+     */
+    fun spreadPx(regionSidePx: Float): Float = dilationPx(regionSidePx) * 0.75f
+
+    /**
+     * Мягкость края при расширенном наложении: не шире половины полосы [spreadPx]. Радиус от размера всей
+     * области (≈20 px у строки текста) почти обнулял замену тонких букв — оставались их контуры.
+     */
+    fun blendPx(regionSidePx: Float, spread: Float): Float = minOf(featherPx(regionSidePx), maxOf(0.5f, spread / 2))
 }
 
 /**

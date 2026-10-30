@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Grain
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Brush
@@ -196,7 +197,7 @@ private class PhotoPreview(val request: PreviewRequest, val bitmap: Bitmap, val 
 }
 
 private enum class Tool(val label: String) {
-    CROP("Обрезка"), CANVAS("Холст"), TEXT("Текст"), REDACT("Замазать"), REMOVE("Убрать"), DRAW("Наброски"),
+    CROP("Обрезка"), CANVAS("Холст"), TEXT("Текст"), REDACT("Замазать"), REMOVE("Убрать"), DRAW("Наброски"), GRAIN("Зерно"),
 }
 
 private enum class DrawMode(val label: String, val kind: StrokeKind?) {
@@ -258,6 +259,8 @@ private class ToolSettings(autoAvailable: Boolean) {
     var maskWidth by mutableFloatStateOf(0.03f)
     var inpaintGrain by mutableFloatStateOf(1f)
     var draftGrain by mutableStateOf<Float?>(null)
+    /** Плёночное зерно всего фото во время перетаскивания ползунка (ещё не в истории). */
+    var draftFilmGrain by mutableStateOf<Float?>(null)
     /** Касание по умолчанию выделяет объект; ручная кисть остаётся отдельным явным режимом. */
     var autoDetect by mutableStateOf(autoAvailable)
     var detecting by mutableStateOf(false)
@@ -688,6 +691,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                             Tool.REDACT -> Icons.Outlined.BlurOn
                             Tool.REMOVE -> Icons.Outlined.AutoFixHigh
                             Tool.DRAW -> Icons.Outlined.Draw
+                            Tool.GRAIN -> Icons.Outlined.Grain
                         }
                     },
                     onSelect = {
@@ -823,12 +827,13 @@ private fun PhotoStage(
     LaunchedEffect(state.canvas) { settings.draftCanvas = null }
 
     // Один запрос → один готовый кадр; подпись semantics всегда описывает показанный кадр.
-    val displayedAnnotations = remember(state.annotations, settings.draftGrain) {
+    val displayedAnnotations = remember(state.annotations, settings.draftGrain, settings.draftFilmGrain) {
         val grain = settings.draftGrain
         val index = state.annotations.indexOfLast { it is Annotation.Inpaint }
-        if (grain == null || index < 0) state.annotations else state.annotations.mapIndexed { i, annotation ->
+        val shown = if (grain == null || index < 0) state.annotations else state.annotations.mapIndexed { i, annotation ->
             if (i == index) (annotation as Annotation.Inpaint).copy(grainAmount = grain) else annotation
         }
+        settings.draftFilmGrain?.let { withFilmGrain(shown, it) } ?: shown
     }
     val request = remember(source, displayedAnnotations, displayCrop) { PreviewRequest(displayedAnnotations, displayCrop) }
     val rendered by produceState<PhotoPreview?>(null, source, request) {
@@ -1512,6 +1517,25 @@ private fun PhotoPanel(
                     Text("Новая надпись", maxLines = 1, softWrap = false)
                 }
             }
+            Tool.GRAIN -> {
+                val committed = state.annotations.filterIsInstance<Annotation.FilmGrain>().lastOrNull()?.amount ?: 0f
+                val amount = settings.draftFilmGrain ?: committed
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (amount <= 0f) "Зерно · выкл." else "Зерно · ${(amount * 100).roundToInt()}%",
+                        color = GalleryColors.SecondaryText, fontSize = 12.sp, maxLines = 1, softWrap = false,
+                        modifier = Modifier.width(112.dp))
+                    EditorSlider(value = amount, valueRange = 0f..1f,
+                        onValueChange = { settings.draftFilmGrain = it },
+                        onValueChangeFinished = {
+                            val chosen = settings.draftFilmGrain ?: amount
+                            if (chosen != committed) controller.commit(state.copy(annotations = withFilmGrain(state.annotations, chosen)))
+                            settings.draftFilmGrain = null
+                        },
+                        modifier = Modifier.weight(1f).height(36.dp).testTag("film_grain"))
+                }
+                Text("Зерно на всём фото, как у плёнки; сохраняется в копию", color = GalleryColors.SecondaryText,
+                    fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            }
             Tool.DRAW -> {
                 ChipRow(DrawMode.entries, settings.drawMode, { it.label }) { settings.drawMode = it }
                 if (settings.drawMode != DrawMode.ERASER) {
@@ -1712,3 +1736,7 @@ private fun ResizeDialog(source: EditorSource, state: PhotoEditState, onDismiss:
         containerColor = GalleryColors.SurfaceElevated,
     )
 }
+
+/** Правки с плёночным зерном [amount] на всём фото (0 — без зерна); прежнее значение заменяется. */
+private fun withFilmGrain(annotations: List<Annotation>, amount: Float): List<Annotation> =
+    annotations.filterNot { it is Annotation.FilmGrain } + if (amount > 0.005f) listOf(Annotation.FilmGrain(amount)) else emptyList()

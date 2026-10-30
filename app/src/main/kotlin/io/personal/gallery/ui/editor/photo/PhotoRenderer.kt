@@ -25,6 +25,7 @@ import io.personal.gallery.core.edit.TextItem
 import io.personal.gallery.ui.editor.BlurBackground
 import io.personal.gallery.ui.editor.TextRenderer
 import io.personal.gallery.core.edit.EditGeometry
+import io.personal.gallery.core.edit.FilmGrain
 import io.personal.gallery.core.edit.InpaintGrain
 import io.personal.gallery.core.edit.InpaintMath
 import io.personal.gallery.core.edit.MaskStroke
@@ -126,6 +127,21 @@ object PhotoRenderer {
             }
         }
 
+        // 1а. Плёночное зерно всего фото — по полосам, без второго полноразмерного буфера.
+        annotations.filterIsInstance<Annotation.FilmGrain>().lastOrNull()?.let { g ->
+            val rows = maxOf(1, (1 shl 20) / maxOf(1, out.width))
+            val px = IntArray(out.width * rows)
+            var y = 0
+            while (y < out.height) {
+                val h = minOf(rows, out.height - y)
+                out.getPixels(px, 0, out.width, 0, y, out.width, h)
+                val band = if (h == rows) px else px.copyOf(out.width * h)
+                FilmGrain.apply(band, out.width, regionLeft, regionTop + y / scale, scale, g.amount, srcW, srcH)
+                out.setPixels(band, 0, out.width, 0, y, out.width, h)
+                y += h
+            }
+        }
+
         canvas.save()
         canvas.concat(srcToBmp)
         // 2. Штрихи и фигуры. Надписи рисуются позже — в координатах итогового кадра.
@@ -191,16 +207,19 @@ object PhotoRenderer {
     }
 
     /** Model context mask: [size]×[size], alpha 255 means a hole. Final compositing uses the visible strokes without growth. */
-    fun modelMask(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, size: Int): Bitmap {
-        val mask = Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8)
+    fun modelMask(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, size: Int): Bitmap =
+        maskBitmap(strokes, region, srcW, srcH, size, size, InpaintMath.dilationPx(regionSide(region, srcW, srcH)))
+
+    /** Mask of [region] drawn at [width]×[height], ordinary strokes grown by [grow] source pixels. */
+    fun maskBitmap(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, width: Int, height: Int, grow: Float): Bitmap {
+        val mask = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8)
         val left = region.left * srcW
         val top = region.top * srcH
         val m = Matrix().apply {
             setTranslate(-left, -top)
-            postScale(size / (region.width * srcW), size / (region.height * srcH))
+            postScale(width / (region.width * srcW), height / (region.height * srcH))
         }
-        val side = regionSide(region, srcW, srcH)
-        drawMaskStrokes(Canvas(mask), strokes, srcW, srcH, m, 1f, InpaintMath.dilationPx(side), 0f)
+        drawMaskStrokes(Canvas(mask), strokes, srcW, srcH, m, 1f, grow, 0f)
         return mask
     }
 
@@ -223,7 +242,8 @@ object PhotoRenderer {
         val c = Rect(floor(r.left).toInt(), floor(r.top).toInt(), ceil(r.right).toInt(), ceil(r.bottom).toInt())
         if (!c.intersect(0, 0, out.width, out.height)) return
         val side = regionSide(a.region, srcW, srcH)
-        val feather = InpaintMath.featherPx(side)
+        val spread = a.spread > 0f
+        val feather = if (spread) InpaintMath.blendPx(side, a.spread) else InpaintMath.featherPx(side)
         // Зерно фото вокруг (края области — там объекта нет): заливка не должна быть глаже снимка.
         val grain = if (a.grainAmount > 0f) grainAround(out, c) else FloatArray(3)
         val seed = a.patchKey.hashCode()
@@ -239,6 +259,7 @@ object PhotoRenderer {
             }
             val local = Matrix(srcToBmp).apply { postTranslate(-area.left.toFloat(), -area.top.toFloat()) }
             val hard = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ALPHA_8)
+            var cover: Bitmap? = null
             var mask: Bitmap? = null
             var layer: Bitmap? = null
             var coverage: Bitmap? = null
@@ -248,20 +269,28 @@ object PhotoRenderer {
                 // their coverage also depends on float rounding of the region→tile transform.
                 drawMaskStrokes(Canvas(hard), a.strokes, srcW, srcH, local, scale,
                     0f, 0f, antiAlias = false)
+                // Spread: the replaced area is the visible selection grown by [Annotation.Inpaint.spread] plus the
+                // object margin the model also filled (letter outline, halo). The selection itself is opaque.
+                val replaced = if (!spread) hard else Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ALPHA_8).also {
+                    cover = it
+                    val cv = Canvas(it)
+                    drawMaskStrokes(cv, a.margin, srcW, srcH, local, scale, 0f, 0f, antiAlias = false)
+                    drawMaskStrokes(cv, a.strokes, srcW, srcH, local, scale, a.spread, 0f, antiAlias = false)
+                }
                 val offset = IntArray(2)
-                mask = hard.extractAlpha(Paint().apply {
+                mask = replaced.extractAlpha(Paint().apply {
                     maskFilter = BlurMaskFilter(max(0.5f, feather * scale), BlurMaskFilter.Blur.INNER)
                 }, offset)
                 layer = Bitmap.createBitmap(area.width(), area.height(), out.config ?: Bitmap.Config.ARGB_8888,
                     true, out.colorSpace ?: android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                 val lc = Canvas(layer)
                 lc.drawBitmap(patch, null, RectF(r).apply { offset(-area.left.toFloat(), -area.top.toFloat()) }, Paint(Paint.FILTER_BITMAP_FLAG))
+                val replacedBytes = ByteBuffer.allocate(replaced.rowBytes * replaced.height).also { replaced.copyPixelsToBuffer(it) }
                 if (grain.any { it >= 0.5f }) {
-                    val holeBytes = ByteBuffer.allocate(hard.rowBytes * hard.height).also { hard.copyPixelsToBuffer(it) }
                     val px = IntArray(area.width() * area.height())
                     layer.getPixels(px, 0, area.width(), 0, 0, area.width(), area.height())
                     InpaintGrain.apply(px, area.width(), { i ->
-                        (holeBytes.get((i / area.width()) * hard.rowBytes + i % area.width()).toInt() and 255) != 0
+                        (replacedBytes.get((i / area.width()) * replaced.rowBytes + i % area.width()).toInt() and 255) != 0
                     }, grain, area.left, area.top, seed, a.grainAmount)
                     layer.setPixels(px, 0, area.width(), 0, 0, area.width(), area.height())
                 }
@@ -279,9 +308,13 @@ object PhotoRenderer {
                         softBytes.get(my * mask.rowBytes + mx).toInt() and 255 else 0
                     // The inner blur is ~50% at the hole boundary; rescale 50..100% to 0..100% so the
                     // feather reaches zero exactly at the binary edge (no step, no change outside).
-                    val inside = (hardBytes.get(y * hard.rowBytes + x).toInt() and 255) != 0
-                    val alpha = if (!inside) 0 else if (!a.feather) 255
-                        else ((soft - 128) * 255 + 63).div(127).coerceIn(0, 255)
+                    val selected = (hardBytes.get(y * hard.rowBytes + x).toInt() and 255) != 0
+                    val inside = (replacedBytes.get(y * replaced.rowBytes + x).toInt() and 255) != 0
+                    val alpha = when {
+                        !inside -> 0
+                        !a.feather || (spread && selected) -> 255
+                        else -> ((soft - 128) * 255 + 63).div(127).coerceIn(0, 255)
+                    }
                     rgba[y * area.width() + x] = (alpha shl 24) or 0x00FFFFFF
                 }
                 coverage.setPixels(rgba, 0, area.width(), 0, 0, area.width(), area.height())
@@ -295,6 +328,7 @@ object PhotoRenderer {
                 canvas.restore()
             } finally {
                 hard.recycle()
+                cover?.recycle()
                 mask?.recycle()
                 layer?.recycle()
                 coverage?.recycle()
@@ -327,8 +361,9 @@ object PhotoRenderer {
         annotations.filterIsInstance<Annotation.Inpaint>().maxOfOrNull {
             val side = regionSide(it.region, srcW, srcH)
             val edge = 512 + 2 * ceil(InpaintMath.featherPx(side) * 3 + 2).toInt()
+            // Spread adds one more ALPHA_8 tile mask.
             minOf(edge, ceil(it.region.width * srcW).toInt()).toLong() *
-                minOf(edge, ceil(it.region.height * srcH).toInt()) * 24
+                minOf(edge, ceil(it.region.height * srcH).toInt()) * (if (it.spread > 0f) 25 else 24)
         } ?: 0L
 
     private fun redact(bitmap: Bitmap, canvas: Canvas, rectF: RectF, mode: RedactMode, color: Int, strength: Float, maxSidePx: Float) {
