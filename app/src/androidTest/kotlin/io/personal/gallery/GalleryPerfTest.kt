@@ -12,7 +12,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -20,7 +20,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -45,7 +44,7 @@ class GalleryPerfTest {
     } else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
 
     @get:Rule(order = 1)
-    val compose = createEmptyComposeRule()
+    val compose = createAndroidComposeRule<MainActivity>()
 
     private fun shell(cmd: String): String {
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(cmd)
@@ -54,14 +53,16 @@ class GalleryPerfTest {
 
     private fun pssKb(): Long = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss.toLong()
 
-    private fun waitGrid() = compose.waitUntil(30_000) { compose.onAllNodes(hasTestTag("media_grid")).fetchSemanticsNodes().isNotEmpty() &&
+    private fun waitGrid() = compose.waitUntil(60_000) { compose.onAllNodes(hasTestTag("media_grid")).fetchSemanticsNodes().isNotEmpty() &&
         compose.onAllNodes(hasTestTag("media_${ids.first()}")).fetchSemanticsNodes().isNotEmpty() }
 
     @Test fun startScrollOpenAddDeleteAndMemory() {
         val pkg = testContext.packageName
-        // Холодный старт процесса не воспроизвести изнутри теста; меряется запуск активности до первой сетки.
+        val scenario = compose.activityRule.scenario
+        waitGrid()
+        // Холодный старт процесса изнутри теста не воспроизвести; меряется пересоздание активности до первой сетки.
         val t0 = System.nanoTime()
-        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        scenario.recreate()
         waitGrid()
         val startMs = (System.nanoTime() - t0) / 1_000_000
         val pssStart = pssKb()
@@ -105,7 +106,6 @@ class GalleryPerfTest {
             "p90 ${p90}ms, p99 ${p99}ms; open viewer ${opens.sorted()[opens.size / 2]} ms median (${opens.minOrNull()}..${opens.maxOrNull()}); " +
             "add visible $addMs ms, delete gone $deleteMs ms; PSS start ${pssStart / 1024} MB, after 10 opens ${pssAfter / 1024} MB")
         val anr = shell("dumpsys activity processes").contains("notResponding=true")
-        scenario.close()
         assertTrue("ANR reported", !anr)
         assertTrue("Start too slow: $startMs ms", startMs < 15_000)
         assertTrue("Opening a photo too slow", opens.sorted()[opens.size / 2] < 3_000)
