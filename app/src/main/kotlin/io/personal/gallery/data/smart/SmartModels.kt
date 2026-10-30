@@ -47,7 +47,7 @@ object SmartAssets {
     fun searchAvailable(context: Context) = abiOk && present(context, CLIP, 1_000_000) && present(context, OCR_DET, 100_000) &&
         present(context, OCR_REC, 100_000) && runCatching { context.assets.open(META).close(); true }.getOrDefault(false)
 
-    fun enhanceAvailable(context: Context) = abiOk && present(context, ENHANCE, 1_000_000)
+    fun enhanceAvailable(context: Context) = abiOk && present(context, ENHANCE, 200_000)
 
     fun text(context: Context, asset: String) = context.assets.open(asset).use { it.readBytes().toString(Charsets.UTF_8) }
 

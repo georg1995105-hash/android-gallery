@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Модели умного поиска и «Улучшить» (CLIP-кодировщик и векторы понятий, PP-OCRv5 det + eslav rec, RealPLKSR 2×)
+# Модели умного поиска и «Улучшить» (CLIP-кодировщик и векторы понятий, PP-OCRv5 det + eslav rec, NomosUni SPAN 2×)
 # в assets приложения с проверкой SHA-256. Файлы — в служебном выпуске (экспорт: .github/workflows/smart-models.yml),
 # нужен GH_TOKEN. Используется только при сборке (CI); приложение в сеть не обращается.
 set -euo pipefail
