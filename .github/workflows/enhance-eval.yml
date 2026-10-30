@@ -33,10 +33,12 @@ jobs:
           get 2xPublic_realplksr_dysample_layernorm_real.pth https://github.com/Phhofm/models/releases/download/2xPublic_realplksr_dysample_layernorm_real/2xPublic_realplksr_dysample_layernorm_real.pth
           get RealESRGAN_x2plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth
           get realesr-general-x4v3.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
-          # Быстрые 2×-модели для фото (OpenModelDB, Phhofm): SPAN и Compact (SRVGG), обучены на реальных деградациях.
-          curl -fsSL "https://api.github.com/repos/Phhofm/models/releases?per_page=100" -H "Authorization: Bearer ${{ github.token }}" \
-            | python -c "import json,sys,re; [print(a['name'], a['browser_download_url']) for r in json.load(sys.stdin) for a in r.get('assets',[]) if re.match(r'^2x', a['name']) and a['name'].endswith(('.pth','.safetensors')) and re.search(r'span|compact|SPAN|Compact', a['name'])]" \
-            | sort -u | head -14 | while read n u; do get "$n" "$u"; done
+          # Быстрые 2×-модели, обученные на фото (Nomos, BHI, FFHQ; OpenModelDB, Phhofm): SPAN, Compact, MoSR; без «pretrain».
+          for page in 1 2 3; do
+            curl -fsSL "https://api.github.com/repos/Phhofm/models/releases?per_page=100&page=$page" -H "Authorization: Bearer ${{ github.token }}"
+          done | python tools/enhance/list_models.py \
+            | sort -u | tee candidates.txt | head -16 | while read n u; do get "$n" "$u"; done
+          cat candidates.txt
           ls -la models
       - name: Evaluate
         run: |
