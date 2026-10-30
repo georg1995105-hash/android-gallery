@@ -97,24 +97,25 @@ class InpaintMarginTest {
     }
 
     @Test
-    fun softBrightEdgeOfWhiteIconIsMeasuredOnTexture() {
+    fun softBrightEdgeOfWhiteIconIsTakenOnTexture() {
         val (px, hole) = edgeScene(intArrayOf(90, 55, 25))
-        val width = InpaintMargin.edgeWidth(px, hole, size)
-        assertTrue("edge width $width", width in 2..4)
-        // Обычный рост дыры от этого не меняется (ширина прибавляется к запасу в ObjectRemover).
-        assertTrue(InpaintMargin.grow(px, hole, size, halo = 0f, flatReach = 0f).contentEquals(hole))
+        assertTrue(InpaintMargin.edgeWidth(px, hole, size) in 2..4)
+        val out = InpaintMargin.grow(px, hole, size, halo = 0f, flatReach = 0f)
+        // Край 3 px — по всему контуру, дальше (7 px) — фон.
+        for (x in listOf(44 - 3, 83 + 3)) assertTrue("edge at x=$x not taken", out[64 * size + x])
+        assertFalse(out[64 * size + 44 - 7])
+        assertFalse(out[64 * size + 83 + 7])
     }
 
     @Test
-    fun darkShadowPlainTextureAndWideBandHaveNoEdge() {
+    fun darkShadowPlainTextureAndWideBandDoNotGrow() {
+        fun unchanged(pair: Pair<IntArray, BooleanArray>) =
+            assertTrue(InpaintMargin.grow(pair.first, pair.second, size, halo = 0f, flatReach = 0f).contentEquals(pair.second))
         // Тень белого значка (темнее фона): заливка по тени ухудшала результат.
-        val (shadow, hole) = edgeScene(intArrayOf(-35, -25, -12))
-        assertEquals(0, InpaintMargin.edgeWidth(shadow, hole, size))
+        unchanged(edgeScene(intArrayOf(-35, -25, -12)))
         // Без каймы.
-        val (plain, hole2) = edgeScene(IntArray(0))
-        assertEquals(0, InpaintMargin.edgeWidth(plain, hole2, size))
+        unchanged(edgeScene(IntArray(0)))
         // Светлая полоса шире 5 клеток (дыра внутри плашки другого цвета) — не кайма.
-        val (band, hole3) = edgeScene(IntArray(9) { 60 })
-        assertEquals(0, InpaintMargin.edgeWidth(band, hole3, size))
+        unchanged(edgeScene(IntArray(9) { 60 }))
     }
 }

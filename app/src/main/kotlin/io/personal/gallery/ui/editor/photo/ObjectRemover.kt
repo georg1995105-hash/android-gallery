@@ -85,8 +85,8 @@ object ObjectRemover {
         // Запас дыры и полоса перехода — не больше доли толщины выделения: у строки списка размер области
         // (втрое шире строки) давал 13–18 px и задевал соседние строки (фото владельца 30.10.2026).
         val half = selectionHalfThickness(strokes, region, srcW, srcH)
-        var spread = minOf(InpaintMath.spreadPx(side), maxOf(1.5f, half * 0.35f))
-        var grow = minOf(InpaintMath.dilationPx(side), maxOf(3f, half * 0.75f))
+        val spread = minOf(InpaintMath.spreadPx(side), maxOf(1.5f, half * 0.35f))
+        val grow = minOf(InpaintMath.dilationPx(side), maxOf(3f, half * 0.75f))
         var margin = emptyList<MaskStroke>()
         var guard = emptyList<MaskStroke>()
         val patch = try {
@@ -96,14 +96,6 @@ object ObjectRemover {
             val margins = margin(input!!, strokes, region, srcW, srcH, grow, spread)
             margin = margins.halo
             guard = margins.guard
-            // Сглаженный светлый край белых значков и цифр поверх видео шире запаса: его ширина прибавляется к дыре
-            // и полосе наложения простым числом (без лишних контуров — наложение не дорожает). Только без «защиты»
-            // чужих деталей рядом: её контуры растут на тот же запас и выели бы дыру (белые пятна на эмуляторе).
-            if (guard.isEmpty()) {
-                val edge = edgePx(input!!, strokes, region, srcW, srcH, grow)
-                grow += edge
-                spread += edge
-            }
             val used = margins.model + strokes + guard
             mask = PhotoRenderer.maskBitmap(used, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, grow)
             if (cloud != null) {
@@ -235,18 +227,6 @@ object ObjectRemover {
     }
 
     /** Наибольшая полутолщина видимого выделения (без запаса), пиксели исходника; по сетке 512 области [region]. */
-    /** Ширина каймы цвета объекта вокруг дыры (selection + [grow]) в пикселях исходника ([InpaintMargin.edgeWidth]). */
-    private fun edgePx(input: Bitmap, strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, grow: Float): Float {
-        val size = LamaInpainter.SIZE
-        val m = PhotoRenderer.maskBitmap(strokes, region, srcW, srcH, size, size, grow)
-        val hole = try { cells(m, size, size) } finally { m.recycle() }
-        if (hole.none { it }) return 0f
-        val pixels = IntArray(size * size).also { input.getPixels(it, 0, size, 0, 0, size, size) }
-        val cells = InpaintMargin.edgeWidth(pixels, hole, size)
-        // Плюс клетка: край у границы ширины ещё светлее фона (на фото владельца без неё оставался бледный контур «9»).
-        return if (cells == 0) 0f else (cells + 1) * maxOf(region.width * srcW, region.height * srcH) / size
-    }
-
     private fun selectionHalfThickness(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int): Float {
         val size = LamaInpainter.SIZE
         val m = PhotoRenderer.maskBitmap(strokes.map { it.copy(exact = true) }, region, srcW, srcH, size, size, 0f)
