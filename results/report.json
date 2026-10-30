@@ -1,0 +1,666 @@
+{
+ "models": {
+  "2xNomosUni_compact_multijpg": {
+   "arch": "RealESRGAN Compact",
+   "scale": 2,
+   "params_m": 0.6,
+   "per_image": {
+    "face": {
+     "psnr": 27.96,
+     "lpips": 0.0971,
+     "ms": 672,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "cat": {
+     "psnr": 29.68,
+     "lpips": 0.2102,
+     "ms": 236,
+     "input": [
+      150,
+      225
+     ]
+    },
+    "coffee": {
+     "psnr": 26.75,
+     "lpips": 0.1836,
+     "ms": 600,
+     "input": [
+      200,
+      300
+     ]
+    },
+    "rocket": {
+     "psnr": 27.82,
+     "lpips": 0.211,
+     "ms": 669,
+     "input": [
+      213,
+      320
+     ]
+    },
+    "oldbw": {
+     "psnr": 27.84,
+     "lpips": 0.1821,
+     "ms": 653,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "page": {
+     "psnr": 20.6,
+     "lpips": 0.3065,
+     "ms": 126,
+     "input": [
+      95,
+      192
+     ]
+    },
+    "screenshot": {
+     "psnr": 26.34,
+     "lpips": 0.0847,
+     "ms": 658,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "night": {
+     "psnr": 33.12,
+     "lpips": 0.1522,
+     "ms": 673,
+     "input": [
+      256,
+      256
+     ]
+    }
+   },
+   "mean_lpips": 0.1784,
+   "mean_psnr": 27.51
+  },
+  "2xNomosUni_compact_multijpg_ldl": {
+   "arch": "RealESRGAN Compact",
+   "scale": 2,
+   "params_m": 0.6,
+   "per_image": {
+    "face": {
+     "psnr": 27.92,
+     "lpips": 0.0973,
+     "ms": 675,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "cat": {
+     "psnr": 29.52,
+     "lpips": 0.2131,
+     "ms": 232,
+     "input": [
+      150,
+      225
+     ]
+    },
+    "coffee": {
+     "psnr": 26.77,
+     "lpips": 0.1765,
+     "ms": 598,
+     "input": [
+      200,
+      300
+     ]
+    },
+    "rocket": {
+     "psnr": 27.76,
+     "lpips": 0.2053,
+     "ms": 689,
+     "input": [
+      213,
+      320
+     ]
+    },
+    "oldbw": {
+     "psnr": 27.74,
+     "lpips": 0.1777,
+     "ms": 667,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "page": {
+     "psnr": 20.48,
+     "lpips": 0.3055,
+     "ms": 126,
+     "input": [
+      95,
+      192
+     ]
+    },
+    "screenshot": {
+     "psnr": 26.18,
+     "lpips": 0.0806,
+     "ms": 676,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "night": {
+     "psnr": 32.89,
+     "lpips": 0.1401,
+     "ms": 691,
+     "input": [
+      256,
+      256
+     ]
+    }
+   },
+   "mean_lpips": 0.1745,
+   "mean_psnr": 27.41
+  },
+  "2xNomosUni_compact_otf_medium": {
+   "arch": "RealESRGAN Compact",
+   "scale": 2,
+   "params_m": 0.6,
+   "per_image": {
+    "face": {
+     "psnr": 25.63,
+     "lpips": 0.1429,
+     "ms": 662,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "cat": {
+     "psnr": 26.54,
+     "lpips": 0.3064,
+     "ms": 240,
+     "input": [
+      150,
+      225
+     ]
+    },
+    "coffee": {
+     "psnr": 25.63,
+     "lpips": 0.1713,
+     "ms": 590,
+     "input": [
+      200,
+      300
+     ]
+    },
+    "rocket": {
+     "psnr": 27.37,
+     "lpips": 0.1731,
+     "ms": 685,
+     "input": [
+      213,
+      320
+     ]
+    },
+    "oldbw": {
+     "psnr": 25.57,
+     "lpips": 0.1837,
+     "ms": 663,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "page": {
+     "psnr": 20.1,
+     "lpips": 0.2721,
+     "ms": 125,
+     "input": [
+      95,
+      192
+     ]
+    },
+    "screenshot": {
+     "psnr": 26.54,
+     "lpips": 0.0664,
+     "ms": 662,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "night": {
+     "psnr": 31.83,
+     "lpips": 0.1698,
+     "ms": 641,
+     "input": [
+      256,
+      256
+     ]
+    }
+   },
+   "mean_lpips": 0.1857,
+   "mean_psnr": 26.15
+  },
+  "2xNomosUni_span_multijpg": {
+   "arch": "SPAN",
+   "scale": 2,
+   "params_m": 2.22,
+   "per_image": {
+    "face": {
+     "psnr": 27.08,
+     "lpips": 0.1095,
+     "ms": 500,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "cat": {
+     "psnr": 27.49,
+     "lpips": 0.2004,
+     "ms": 251,
+     "input": [
+      150,
+      225
+     ]
+    },
+    "coffee": {
+     "psnr": 25.82,
+     "lpips": 0.1967,
+     "ms": 443,
+     "input": [
+      200,
+      300
+     ]
+    },
+    "rocket": {
+     "psnr": 26.68,
+     "lpips": 0.2512,
+     "ms": 521,
+     "input": [
+      213,
+      320
+     ]
+    },
+    "oldbw": {
+     "psnr": 27.09,
+     "lpips": 0.2292,
+     "ms": 498,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "page": {
+     "psnr": 20.36,
+     "lpips": 0.3382,
+     "ms": 144,
+     "input": [
+      95,
+      192
+     ]
+    },
+    "screenshot": {
+     "psnr": 25.59,
+     "lpips": 0.0933,
+     "ms": 494,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "night": {
+     "psnr": 31.09,
+     "lpips": 0.1856,
+     "ms": 497,
+     "input": [
+      256,
+      256
+     ]
+    }
+   },
+   "mean_lpips": 0.2005,
+   "mean_psnr": 26.4
+  },
+  "2xNomosUni_span_multijpg_ldl": {
+   "arch": "SPAN",
+   "scale": 2,
+   "params_m": 2.22,
+   "per_image": {
+    "face": {
+     "psnr": 27.31,
+     "lpips": 0.1052,
+     "ms": 494,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "cat": {
+     "psnr": 28.65,
+     "lpips": 0.1881,
+     "ms": 257,
+     "input": [
+      150,
+      225
+     ]
+    },
+    "coffee": {
+     "psnr": 26.33,
+     "lpips": 0.185,
+     "ms": 440,
+     "input": [
+      200,
+      300
+     ]
+    },
+    "rocket": {
+     "psnr": 27.35,
+     "lpips": 0.2353,
+     "ms": 516,
+     "input": [
+      213,
+      320
+     ]
+    },
+    "oldbw": {
+     "psnr": 27.34,
+     "lpips": 0.2128,
+     "ms": 499,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "page": {
+     "psnr": 20.24,
+     "lpips": 0.3413,
+     "ms": 143,
+     "input": [
+      95,
+      192
+     ]
+    },
+    "screenshot": {
+     "psnr": 25.38,
+     "lpips": 0.0989,
+     "ms": 497,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "night": {
+     "psnr": 32.32,
+     "lpips": 0.1648,
+     "ms": 492,
+     "input": [
+      256,
+      256
+     ]
+    }
+   },
+   "mean_lpips": 0.1914,
+   "mean_psnr": 26.86
+  },
+  "2xPublic_realplksr_dysample_layernorm_real": {
+   "arch": "PLKSR",
+   "scale": 2,
+   "params_m": 7.37,
+   "per_image": {
+    "face": {
+     "psnr": 27.16,
+     "lpips": 0.1138,
+     "ms": 8149,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "cat": {
+     "psnr": 27.69,
+     "lpips": 0.1884,
+     "ms": 4153,
+     "input": [
+      150,
+      225
+     ]
+    },
+    "coffee": {
+     "psnr": 26.59,
+     "lpips": 0.1536,
+     "ms": 7341,
+     "input": [
+      200,
+      300
+     ]
+    },
+    "rocket": {
+     "psnr": 27.8,
+     "lpips": 0.1441,
+     "ms": 8275,
+     "input": [
+      213,
+      320
+     ]
+    },
+    "oldbw": {
+     "psnr": 26.7,
+     "lpips": 0.1379,
+     "ms": 8130,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "page": {
+     "psnr": 20.38,
+     "lpips": 0.2326,
+     "ms": 2207,
+     "input": [
+      95,
+      192
+     ]
+    },
+    "screenshot": {
+     "psnr": 26.62,
+     "lpips": 0.0482,
+     "ms": 8133,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "night": {
+     "psnr": 32.48,
+     "lpips": 0.1788,
+     "ms": 8092,
+     "input": [
+      256,
+      256
+     ]
+    }
+   },
+   "mean_lpips": 0.1497,
+   "mean_psnr": 26.93
+  },
+  "RealESRGAN_x2plus": {
+   "arch": "ESRGAN",
+   "scale": 2,
+   "params_m": 16.7,
+   "per_image": {
+    "face": {
+     "psnr": 26.14,
+     "lpips": 0.1175,
+     "ms": 3564,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "cat": {
+     "psnr": 28.35,
+     "lpips": 0.1414,
+     "ms": 1838,
+     "input": [
+      150,
+      225
+     ]
+    },
+    "coffee": {
+     "psnr": 26.92,
+     "lpips": 0.1698,
+     "ms": 3168,
+     "input": [
+      200,
+      300
+     ]
+    },
+    "rocket": {
+     "psnr": 27.36,
+     "lpips": 0.1226,
+     "ms": 3701,
+     "input": [
+      213,
+      320
+     ]
+    },
+    "oldbw": {
+     "psnr": 26.22,
+     "lpips": 0.1207,
+     "ms": 3600,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "page": {
+     "psnr": 18.68,
+     "lpips": 0.2108,
+     "ms": 1005,
+     "input": [
+      95,
+      192
+     ]
+    },
+    "screenshot": {
+     "psnr": 25.0,
+     "lpips": 0.0677,
+     "ms": 3571,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "night": {
+     "psnr": 33.19,
+     "lpips": 0.1715,
+     "ms": 3615,
+     "input": [
+      256,
+      256
+     ]
+    }
+   },
+   "mean_lpips": 0.1402,
+   "mean_psnr": 26.48
+  },
+  "realesr-general-x4v3": {
+   "arch": "RealESRGAN Compact",
+   "scale": 4,
+   "params_m": 1.21,
+   "per_image": {
+    "face": {
+     "psnr": 25.37,
+     "lpips": 0.1613,
+     "ms": 963,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "cat": {
+     "psnr": 29.54,
+     "lpips": 0.2653,
+     "ms": 486,
+     "input": [
+      150,
+      225
+     ]
+    },
+    "coffee": {
+     "psnr": 26.73,
+     "lpips": 0.2065,
+     "ms": 870,
+     "input": [
+      200,
+      300
+     ]
+    },
+    "rocket": {
+     "psnr": 27.61,
+     "lpips": 0.2172,
+     "ms": 1003,
+     "input": [
+      213,
+      320
+     ]
+    },
+    "oldbw": {
+     "psnr": 25.93,
+     "lpips": 0.2857,
+     "ms": 971,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "page": {
+     "psnr": 18.61,
+     "lpips": 0.266,
+     "ms": 265,
+     "input": [
+      95,
+      192
+     ]
+    },
+    "screenshot": {
+     "psnr": 24.97,
+     "lpips": 0.0658,
+     "ms": 973,
+     "input": [
+      256,
+      256
+     ]
+    },
+    "night": {
+     "psnr": 32.75,
+     "lpips": 0.2278,
+     "ms": 978,
+     "input": [
+      256,
+      256
+     ]
+    }
+   },
+   "mean_lpips": 0.2119,
+   "mean_psnr": 26.44
+  },
+  "_bicubic": {
+   "mean_lpips": 0.3321,
+   "mean_psnr": 26.99
+  }
+ },
+ "images": [
+  "face",
+  "cat",
+  "coffee",
+  "rocket",
+  "oldbw",
+  "page",
+  "screenshot",
+  "night"
+ ]
+}
