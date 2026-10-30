@@ -14,6 +14,11 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import io.personal.gallery.ui.settings.SettingsScreen
+import androidx.compose.runtime.key
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -113,24 +118,44 @@ class CloudEraserTest {
         image.recycle(); source.preview.recycle()
     }
 
-    @Test fun cloudButtonAsksForKeyAndRemembersMode() {
+    /** Without a key the eraser has no «Облако» button; the key is entered in Settings, then the button appears. */
+    @Test fun cloudIsHiddenWithoutKeyAndConfiguredInSettings() {
         CloudKeyStore.clear(testContext)
         val (image, bytes) = photo()
         image.recycle()
         val (item, _) = publishFixture(bytes, "cloud_ui_${System.nanoTime()}.png", "image/png", folder, 800, 600)
-        compose.setContent { EditorHost { PhotoEditorScreen(item) {} } }
+        var screen by mutableStateOf("editor")
+        compose.setContent {
+            EditorHost {
+                key(screen) {
+                    if (screen == "settings") SettingsScreen(onBack = {}, onOpenDiagnostics = {}) else PhotoEditorScreen(item) {}
+                }
+            }
+        }
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag("tool_Убрать").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("tool_Убрать").performScrollTo().performClick()
+        compose.onNodeWithTag("remove_auto").assertExists()
+        compose.onNodeWithTag("remove_cloud").assertDoesNotExist()
+
+        screen = "settings"
+        compose.waitForIdle()
+        compose.onNodeWithTag("settings_cloud").performScrollTo().performClick()
+        compose.onNodeWithTag("cloud_key_field").performTextInput("test-key-not-real")
+        compose.onNodeWithTag("cloud_key_save").performClick()
+        compose.onNodeWithTag("settings_cloud_state").assertTextContains("Ключ сохранён", substring = true)
+        assertEquals("test-key-not-real", CloudKeyStore.load(testContext))
+        assertFalse("Saving the key must not switch the eraser to the paid cloud", CloudKeyStore.enabled(testContext))
+
+        screen = "editor"
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("tool_Убрать").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tool_Убрать").performScrollTo().performClick()
         compose.onNodeWithTag("remove_cloud").performClick()
-        compose.onNodeWithTag("cloud_key_field").performTextInput("test-key-not-real")
-        compose.onNodeWithTag("cloud_key_save").performClick()
         compose.onNodeWithTag("remove_cloud").assertIsSelected()
         compose.onNodeWithTag("remove_mode_hint").assertTextContains("Облако", substring = true)
-        assertEquals("test-key-not-real", CloudKeyStore.load(testContext))
         assertTrue(CloudKeyStore.enabled(testContext))
-        // Switching back to the phone keeps the key but turns the network mode off.
         compose.onNodeWithTag("remove_cloud").performClick()
         assertFalse(CloudKeyStore.enabled(testContext))
         assertTrue(CloudKeyStore.hasKey(testContext))
+        CloudKeyStore.clear(testContext)
     }
 }

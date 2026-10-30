@@ -117,6 +117,9 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDiagnostics: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GalleryColors.MutedText)
             }
 
+            SectionTitle("Ластик")
+            CloudEraserSettings()
+
             SectionTitle("Резервная копия локальных данных")
             LocalDataBackupControls()
 
