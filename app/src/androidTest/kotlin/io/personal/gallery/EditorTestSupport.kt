@@ -51,7 +51,7 @@ internal val testContext get() = InstrumentationRegistry.getInstrumentation().ta
  */
 internal fun SemanticsNodeInteractionsProvider.manualMask() {
     val node = onAllNodesWithTag("remove_auto").fetchSemanticsNodes().firstOrNull() ?: return
-    if (node.config.getOrNull(SemanticsProperties.Selected) == true) onNodeWithTag("remove_auto").performClick()
+    if (node.config.getOrNull(SemanticsProperties.Selected) == true) onNodeWithTag("remove_manual").performClick()
 }
 
 /** Публикует файл в MediaStore и возвращает элемент медиатеки, как его видит приложение. */

@@ -52,6 +52,42 @@ class InpaintGrainTest {
         assertEquals(px.toList(), again.toList())
     }
 
+    @Test
+    fun amountDisablesGrainAndRaisesTextureWithoutDarkeningThePatch() {
+        val w = 200
+        val base = IntArray(w * 100) { gray(40) }
+        val sigma = floatArrayOf(4f, 4f, 4f)
+        fun render(amount: Float) = base.copyOf().also {
+            InpaintGrain.apply(it, w, { index -> index % w in 20 until 180 }, sigma, 37, 91, 11, amount)
+        }
+        val off = render(0f)
+        assertTrue("Ноль должен полностью выключать добавленное зерно", base.contentEquals(off))
+        val automatic = render(1f)
+        val strong = render(2f)
+        fun energy(pixels: IntArray): Double = pixels.indices.filter { it % w in 20 until 180 }
+            .map { ((pixels[it] shr 16) and 255) - 40.0 }.let { values ->
+                assertTrue("Зерно затемняет однотонную заливку: ${values.average()}", kotlin.math.abs(values.average()) < .1)
+                sqrt(values.sumOf { it * it } / values.size)
+            }
+        val automaticSd = energy(automatic)
+        val strongSd = energy(strong)
+        assertTrue("Автозерно не добавилось: $automaticSd", automaticSd > 2.5)
+        assertTrue("Усиление не удваивает зерно: $automaticSd → $strongSd", strongSd / automaticSd in 1.9..2.1)
+        for (pixels in listOf(automatic, strong)) {
+            assertTrue("Ползунок изменил пиксели вне маски", pixels.indices.all { it % w in 20 until 180 || pixels[it] == base[it] })
+        }
+        assertTrue("Регулировка должна оставаться детерминированной", strong.contentEquals(render(2f)))
+
+        // Export tiles must reproduce the same noise as one full render, including a nonzero origin.
+        val tiled = base.copyOf()
+        for (top in 0 until 100 step 20) {
+            val tile = IntArray(w * 20) { gray(40) }
+            InpaintGrain.apply(tile, w, { it % w in 20 until 180 }, sigma, 37, 91 + top, 11, 2f)
+            tile.copyInto(tiled, top * w)
+        }
+        assertTrue("На границе плитки меняется зерно", strong.contentEquals(tiled))
+    }
+
     private fun Random.nextGaussian(sd: Double): Double {
         val u = nextDouble().coerceAtLeast(1e-12)
         val v = nextDouble()

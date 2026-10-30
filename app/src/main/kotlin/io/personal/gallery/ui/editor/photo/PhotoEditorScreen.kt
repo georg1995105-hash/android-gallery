@@ -24,12 +24,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -243,7 +245,7 @@ private class EditorController {
 
 /** Параметры инструментов и черновики жестов, общие для сцены и панели. */
 @Stable
-private class ToolSettings {
+private class ToolSettings(autoAvailable: Boolean) {
     var drawMode by mutableStateOf(DrawMode.FREE)
     var drawColor by mutableIntStateOf(0xFFE53935.toInt())
     var drawWidth by mutableFloatStateOf(0.006f)
@@ -254,8 +256,10 @@ private class ToolSettings {
     var fillColor by mutableIntStateOf(0xFF000000.toInt())
     var maskErase by mutableStateOf(false)
     var maskWidth by mutableFloatStateOf(0.03f)
-    /** Manual paint is authoritative; selecting an entire object is an explicit optional mode. */
-    var autoDetect by mutableStateOf(false)
+    var inpaintGrain by mutableFloatStateOf(1f)
+    var draftGrain by mutableStateOf<Float?>(null)
+    /** Касание по умолчанию выделяет объект; ручная кисть остаётся отдельным явным режимом. */
+    var autoDetect by mutableStateOf(autoAvailable)
     var detecting by mutableStateOf(false)
     /** Черновик геометрии во время жеста кадрирования или ползунка горизонта. */
     var draftCrop by mutableStateOf<CropState?>(null)
@@ -328,7 +332,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         } finally { pending?.preview?.recycle() }
     }
     val controller = remember(item.id) { EditorController() }
-    val settings = remember(item.id) { ToolSettings() }
+    val settings = remember(item.id) { ToolSettings(ObjectSegmenter.isAvailable(context)) }
     var tool by remember { mutableStateOf<Tool?>(null) }
     var textEditing by remember { mutableStateOf<TextEditing?>(null) }
     var confirmExit by remember { mutableStateOf(false) }
@@ -407,7 +411,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
      */
     fun detectObject(stroke: MaskStroke) {
         val src = source ?: return
-        if (!ObjectSegmenter.isAvailable(context)) return
+        if (!settings.autoDetect || !ObjectSegmenter.isAvailable(context)) return
         pendingDetections.addLast(stroke)
         if (detecting?.isActive == true) return
         detecting = scope.launch {
@@ -429,7 +433,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                             segmenter.detect(inpaints, { detectionFrame(src, inpaints) }, prompt, previous) { !operation.isActive }
                         }
                         val now = controller.state
-                        if (now.annotations.filterIsInstance<Annotation.Inpaint>() != inpaints || now.maskStrokes.none { it === prompt }) continue
+                        if (!settings.autoDetect || now.annotations.filterIsInstance<Annotation.Inpaint>() != inpaints || now.maskStrokes.none { it === prompt }) continue
                         val updated = ObjectMask.withSelection(now.maskStrokes, prompt, found, previous)
                         if (updated != now.maskStrokes) controller.commit(now.copy(maskStrokes = updated))
                         when {
@@ -519,6 +523,8 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             segmenter.cancel()
         }
         val before = controller.state
+        val grainAmount = before.annotations.filterIsInstance<Annotation.Inpaint>().lastOrNull()?.grainAmount
+            ?: settings.inpaintGrain
         removing = scope.launch {
             var uncommitted: ObjectRemover.Result? = null
             try {
@@ -532,7 +538,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     }.also { uncommitted = it }
                 }
                 controller.patches[result.annotation.patchKey] = result.patch
-                controller.commit(before.copy(annotations = before.annotations + result.annotation, maskStrokes = emptyList()))
+                controller.commit(before.copy(annotations = before.annotations + result.annotation.copy(grainAmount = grainAmount), maskStrokes = emptyList()))
                 uncommitted = null
                 val seconds = String.format(Locale.ROOT, "%.1f", result.totalMs / 1000f).replace('.', ',')
                 ops.message("Готово за $seconds с")
@@ -817,7 +823,14 @@ private fun PhotoStage(
     LaunchedEffect(state.canvas) { settings.draftCanvas = null }
 
     // Один запрос → один готовый кадр; подпись semantics всегда описывает показанный кадр.
-    val request = remember(source, state.annotations, displayCrop) { PreviewRequest(state.annotations, displayCrop) }
+    val displayedAnnotations = remember(state.annotations, settings.draftGrain) {
+        val grain = settings.draftGrain
+        val index = state.annotations.indexOfLast { it is Annotation.Inpaint }
+        if (grain == null || index < 0) state.annotations else state.annotations.mapIndexed { i, annotation ->
+            if (i == index) (annotation as Annotation.Inpaint).copy(grainAmount = grain) else annotation
+        }
+    }
+    val request = remember(source, displayedAnnotations, displayCrop) { PreviewRequest(displayedAnnotations, displayCrop) }
     val rendered by produceState<PhotoPreview?>(null, source, request) {
         var pending: PhotoPreview? = null
         try {
@@ -839,6 +852,31 @@ private fun PhotoStage(
     var viewport by remember(source, state.crop) { mutableStateOf(PhotoViewport()) }
     val activeViewport = if (tool == Tool.REMOVE) viewport else PhotoViewport()
     val composition = tool == null || tool == Tool.CANVAS || tool == Tool.TEXT
+    // Prepare the unedited pixels in the displayed crop before a press. Comparison changes only
+    // annotations: the crop, fit, zoom and pan are shared with the edited image.
+    val originalRequest = remember(rendered?.request?.crop, displayCrop) {
+        PreviewRequest(emptyList(), rendered?.request?.crop ?: displayCrop)
+    }
+    val needsOriginal = !composition && rendered?.request?.annotations?.isNotEmpty() == true
+    val original by produceState<PhotoPreview?>(null, source, originalRequest, needsOriginal) {
+        value = null
+        if (!needsOriginal) return@produceState
+        var pending: PhotoPreview? = null
+        try {
+            val ready = withContext(Dispatchers.Default) {
+                synchronized(source) {
+                    val bitmap = PhotoRenderer.renderPreview(source, PhotoEditState(crop = originalRequest.crop))
+                    PhotoPreview(originalRequest, bitmap, BlurBackground.base(bitmap)).also { pending = it }
+                }
+            }
+            value = ready
+            pending = null
+        } finally { pending?.recycle() }
+    }
+    DisposableEffect(original) {
+        val shown = original
+        onDispose { shown?.recycle() }
+    }
 
     // Края сцены — вне боковых зон системного жеста «Назад»: мазок от края фото остаётся мазком.
     val canvasInsets = WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal)
@@ -855,8 +893,10 @@ private fun PhotoStage(
         val density = LocalDensity.current
         val boxW = with(density) { maxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
-        val shown = if (comparing) null else rendered
-        if (comparing) {
+        val shown = if (comparing && !composition && needsOriginal) {
+            original?.takeIf { it.request == originalRequest } ?: rendered
+        } else rendered
+        if (comparing && composition) {
             Image(
                 bitmap = remember(source.preview) { source.preview.asImageBitmap() },
                 contentDescription = "Оригинал",
@@ -876,7 +916,7 @@ private fun PhotoStage(
         val bitmap = shown.bitmap
         Image(
             bitmap = remember(bitmap) { bitmap.asImageBitmap() },
-            contentDescription = "Результат правки",
+            contentDescription = if (comparing && shown.request.annotations.isEmpty()) "Оригинал" else "Результат правки",
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().testTag("editor_preview").semantics {
                 photoRenderedState = PhotoEditState(crop = shown.request.crop, annotations = shown.request.annotations)
@@ -887,8 +927,8 @@ private fun PhotoStage(
                 translationY = activeViewport.panY
             },
         )
-        val detailRequest = remember(shown.request, activeViewport, boxW, boxH) {
-            DetailRequest(shown.request, activeViewport, boxW, boxH, false)
+        val detailRequest = remember(shown.request, activeViewport, boxW, boxH, comparing) {
+            DetailRequest(shown.request, activeViewport, boxW, boxH, comparing)
         }
         val detail by produceState<PhotoDetail?>(null, source, detailRequest, tool) {
             if (tool != Tool.REMOVE) return@produceState
@@ -928,7 +968,7 @@ private fun PhotoStage(
         val mapping = remember(geometry, fit, offset, source, activeViewport, boxW, boxH) {
             ViewMapping(geometry, source.previewScale, fit, offset, source.srcWidth, source.srcHeight, activeViewport, boxW, boxH)
         }
-        if (tool != null) {
+        if (tool != null && !comparing) {
             ToolOverlay(
                 tool = tool,
                 mapping = mapping,
@@ -1506,22 +1546,28 @@ private fun PhotoPanel(
                 } else {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (autoAvailable) {
-                            // «Авто»: касание или мазок по объекту выделяет его целиком.
-                            TextButton(onClick = { settings.autoDetect = !settings.autoDetect },
-                                modifier = Modifier.padding(start = 4.dp).testTag("remove_auto")
+                            TextButton(onClick = { settings.autoDetect = true; settings.maskErase = false },
+                                modifier = Modifier.testTag("remove_auto")
                                     .semantics { selected = settings.autoDetect }) {
-                                Text(if (settings.detecting) "Поиск…" else "Объект",fontSize=11.sp,
-                                    color=if(settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
+                                Text(if (settings.detecting) "Поиск…" else "ИИ: объект", fontSize = 12.sp,
+                                    color = if (settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
+                            }
+                            TextButton(onClick = { settings.autoDetect = false; settings.maskErase = false },
+                                modifier = Modifier.testTag("remove_manual")
+                                    .semantics { selected = !settings.autoDetect }) {
+                                Text("Кисть", fontSize = 12.sp,
+                                    color = if (!settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
                             }
                         }
-                        Text(if (settings.autoDetect) "Коснитесь объекта, чтобы выделить его целиком" else "Закрасьте только то, что нужно убрать",
-                            color = GalleryColors.SecondaryText, fontSize = 12.sp,
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp).testTag("remove_mode_hint"))
+                        Box(Modifier.weight(1f))
                         // Сторонний ластик (Google Фото, галерея телефона) — для людей и крупных объектов.
                         IconButton(onClick = onRemoveElsewhere, modifier = Modifier.testTag("remove_elsewhere")) {
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Убрать в другом приложении", tint = GalleryColors.PrimaryText)
                         }
                     }
+                    Text(if (settings.autoDetect) "Коснитесь объекта или проведите по нему" else "Закрасьте только то, что нужно убрать",
+                        color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp).testTag("remove_mode_hint"))
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconToggle(listOf(false, true), settings.maskErase,
                             { if (it) Icons.Outlined.FormatColorReset else Icons.Outlined.Brush },
@@ -1540,6 +1586,31 @@ private fun PhotoPanel(
                             colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
                             modifier = Modifier.testTag("remove_apply"),
                         ) { Text("Убрать", maxLines = 1, softWrap = false) }
+                    }
+                    val lastInpaintIndex = state.annotations.indexOfLast { it is Annotation.Inpaint }
+                    val lastInpaint = state.annotations.getOrNull(lastInpaintIndex) as? Annotation.Inpaint
+                    val grain = settings.draftGrain ?: lastInpaint?.grainAmount ?: settings.inpaintGrain
+                    val grainLabel = when {
+                        grain <= 0f -> "выкл."
+                        abs(grain - 1f) < 0.01f -> "авто"
+                        else -> "${(grain * 100).roundToInt()}%"
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Зернистость · $grainLabel", color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                            maxLines = 1, softWrap = false, modifier = Modifier.width(148.dp))
+                        EditorSlider(value = grain, valueRange = 0f..2f,
+                            onValueChange = { settings.draftGrain = it },
+                            onValueChangeFinished = {
+                                val amount = settings.draftGrain ?: grain
+                                settings.inpaintGrain = amount
+                                if (lastInpaint != null && lastInpaint.grainAmount != amount) {
+                                    controller.commit(state.copy(annotations = state.annotations.mapIndexed { index, annotation ->
+                                        if (index == lastInpaintIndex) lastInpaint.copy(grainAmount = amount) else annotation
+                                    }))
+                                }
+                                settings.draftGrain = null
+                            },
+                            modifier = Modifier.weight(1f).height(36.dp).testTag("remove_grain"))
                     }
                 }
             }

@@ -2,6 +2,7 @@ package io.personal.gallery.core.edit
 
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.abs
 
 class FlatSurfaceInpaintTest {
     private val n = 160
@@ -53,5 +54,41 @@ class FlatSurfaceInpaintTest {
         val output = source.copyOf()
         assertEquals(hole.count { it }, FlatSurfaceInpaint.restore(source, hole, n, output))
         for (i in source.indices) assertEquals(if (hole[i]) rgb(if (i / n < 80) 32 else 190) else source[i], output[i])
+    }
+
+    @Test fun narrowColouredCapsulesUseTheirOwnSurfaceRatherThanTheSurroundingCard() {
+        for (colour in listOf(intArrayOf(47,57,69), intArrayOf(30,80,55), intArrayOf(224,216,205))) {
+            fun colourAt(i: Int): Int {
+                val x = i % n; val y = i / n
+                val nearestX = x.coerceIn(24, 135)
+                val capsule = (x - nearestX) * (x - nearestX) + (y - 80) * (y - 80) <= 23 * 23
+                val shade = if (capsule) 0 else -22
+                val noise = (x * 17 + y * 13) % 3 - 1
+                return 0xff000000.toInt() or ((colour[0]+shade+noise) shl 16) or
+                    ((colour[1]+shade+noise) shl 8) or (colour[2]+shade+noise)
+            }
+            val clean = IntArray(n*n, ::colourAt)
+            val hole = BooleanArray(n*n) { i -> i % n in 24..135 && i / n in 65..95 }
+            val source = IntArray(clean.size) { i -> if (hole[i]) rgb(if (i % 7 < 3) 235 else 70) else clean[i] }
+            val output = IntArray(clean.size) { rgb(8) } // stand-in for a dark, hallucinated neural patch
+            assertEquals("capsule ${colour.toList()}", hole.count { it }, FlatSurfaceInpaint.restore(source,hole,n,output))
+            for (i in output.indices) {
+                if (!hole[i]) assertEquals("outside selection $i", rgb(8), output[i])
+                else for (shift in listOf(0,8,16)) assertTrue("capsule colour at $i",
+                    abs(((output[i] ushr shift) and 255) - ((clean[i] ushr shift) and 255)) <= 2)
+            }
+        }
+    }
+
+    @Test fun selectionCrossingCapsuleBorderKeepsNeuralGeometry() {
+        val hole = BooleanArray(n*n) { i -> i % n in 24..135 && i / n in 49..76 }
+        val source = IntArray(n*n) { i ->
+            val x = i % n; val y = i / n
+            val nearestX = x.coerceIn(24,135)
+            rgb(if ((x-nearestX)*(x-nearestX)+(y-80)*(y-80) <= 23*23) 64 else 30)
+        }
+        val output = IntArray(source.size) { rgb(77) }
+        assertEquals(0, FlatSurfaceInpaint.restore(source,hole,n,output))
+        assertTrue(output.all { it == rgb(77) })
     }
 }

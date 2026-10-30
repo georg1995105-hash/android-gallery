@@ -115,7 +115,7 @@ class PhotoEraserUiTest {
     private fun tool(label: String, auto: Boolean = false) {
         compose.onNodeWithTag("tool_$label").performClick()
         if (label == "Убрать" && !auto) compose.manualMask()
-        if (label == "Убрать" && auto) compose.onNodeWithTag("remove_auto").performClick()
+        if (label == "Убрать" && auto) compose.onNodeWithTag("remove_auto").assertIsSelected()
         waitRendered(state())
     }
     private fun waitRendered(expected: PhotoEditState) {
@@ -281,6 +281,73 @@ class PhotoEraserUiTest {
         canvas.performTouchInput { click(target) }
         assertTrue("Касание не записало стирание маски", state().maskStrokes.last().erase)
         assertEquals(painted, state().maskStrokes.last().points.single())
+    }
+
+    @Test
+    fun holdOriginalPreservesCroppedZoomedAndPannedImageAndBackKeepsWork() {
+        openEditor()
+        // Keep an actual edit outside the later crop. The visible pixels must then be identical
+        // during comparison, while still exercising the separate edited/original preview paths.
+        tool("Наброски")
+        line(.1f)
+        tool("Обрезка")
+        compose.onNodeWithText("16:9").performClick()
+        tool("Убрать")
+        val edited = state()
+        assertTrue(edited.annotations.isNotEmpty())
+        val canvas = compose.onNodeWithTag("editor_canvas")
+        canvas.performTouchInput {
+            val d = minOf(width, height) / 10f
+            down(0, center + Offset(-d, 0f))
+            down(1, center + Offset(d, 0f))
+            for (i in 1..8) {
+                moveTo(0, center + Offset(-d * (1 + i / 4f), 0f), delayMillis = 20)
+                moveTo(1, center + Offset(d * (1 + i / 4f), 0f), delayMillis = 20)
+            }
+            up(0)
+            up(1)
+        }
+        canvas.performTouchInput {
+            down(0, center + Offset(-25f, 0f))
+            down(1, center + Offset(25f, 0f))
+            moveBy(0, Offset(30f, 20f), delayMillis = 30)
+            moveBy(1, Offset(30f, 20f), delayMillis = 30)
+            up(0)
+            up(1)
+        }
+        val view = viewport()
+        assertTrue("Zoom did not apply: $view", view.zoom > 2f)
+        assertTrue("Pan did not apply: $view", maxOf(kotlin.math.abs(view.panX), kotlin.math.abs(view.panY)) > 1f)
+        assertEquals("Pinch or pan painted a mask", edited, state())
+        val before = compose.onNodeWithTag("editor_viewport").captureToImage().toPixelMap()
+        val compare = compose.onNodeWithTag("editor_compare")
+        compare.performTouchInput { down(center) }
+        try {
+            waitRendered(PhotoEditState(crop = edited.crop))
+            assertEquals("Holding comparison changed the viewport", view, viewport())
+            val during = compose.onNodeWithTag("editor_viewport").captureToImage().toPixelMap()
+            assertEquals(before.width, during.width)
+            assertEquals(before.height, during.height)
+            var error = 0L
+            for (y in 0 until before.height) for (x in 0 until before.width) {
+                val a = before[x, y].toArgb()
+                val b = during[x, y].toArgb()
+                error += kotlin.math.abs(Color.red(a) - Color.red(b)) +
+                    kotlin.math.abs(Color.green(a) - Color.green(b)) + kotlin.math.abs(Color.blue(a) - Color.blue(b))
+            }
+            val meanError = error.toDouble() / (before.width.toLong() * before.height * 3)
+            assertTrue("Comparison moved or rescaled the image: mean error=$meanError", meanError <= .1)
+        } finally {
+            compare.performTouchInput { up() }
+        }
+        waitRendered(edited)
+        assertEquals("Releasing comparison changed edits", edited, state())
+        assertEquals("Releasing comparison changed the viewport", view, viewport())
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Остаться").performClick()
+        assertEquals(edited, state())
+        assertEquals(view, viewport())
+        assertArrayEquals(original, context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
     }
 
     @Test

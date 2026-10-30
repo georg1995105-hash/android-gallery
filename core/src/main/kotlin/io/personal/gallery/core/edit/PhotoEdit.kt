@@ -63,7 +63,9 @@ sealed interface Annotation {
      */
     data class Inpaint(val region: NRect, val strokes: List<MaskStroke>, val patchKey: String,
         /** A confirmed smooth surface needs full coverage up to the visible edge, without old text bleeding back. */
-        val feather: Boolean = true) : Annotation
+        val feather: Boolean = true,
+        /** Added texture: 0 disables it, 1 matches the surrounding photo, 2 doubles that amount. */
+        val grainAmount: Float = 1f) : Annotation
 }
 
 /**

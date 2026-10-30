@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
@@ -80,7 +81,7 @@ class PhotoSelectionUiTest {
     }
 
     @Test fun rapidTapsSelectBothObjectsAndLateContoursRespectManualErasure() {
-        compose.onNodeWithTag("remove_auto").performClick()
+        compose.onNodeWithTag("remove_auto").assertIsSelected()
         val left = point(.3f)
         val right = point(.7f)
         compose.onNodeWithTag("editor_canvas").performTouchInput {
@@ -104,20 +105,21 @@ class PhotoSelectionUiTest {
     }
 
     @Test fun switchingAutoOffKeepsManualMaskAndRemovalStillWorks() {
-        compose.onNodeWithTag("remove_auto").performClick()
+        compose.onNodeWithTag("remove_auto").assertIsSelected()
         val left = point(.3f)
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(left) }
-        compose.onNodeWithTag("remove_auto").performClick()
+        compose.onNodeWithTag("remove_manual").performClick()
+        val switched = state()
         waitDetection()
         assertTrue(state().maskStrokes.any { !it.erase && !it.fill })
-        assertTrue("Auto selection arrived after being disabled", state().maskStrokes.none { it.fill })
+        assertEquals("Auto selection arrived after being disabled", switched.maskStrokes, state().maskStrokes)
         compose.onNodeWithTag("remove_apply").performClick()
         compose.waitUntil(120_000) { state().annotations.isNotEmpty() }
         assertTrue(state().maskStrokes.isEmpty())
     }
 
     @Test fun selectionCompletingDuringNextStrokeDoesNotCancelThatGesture() {
-        compose.onNodeWithTag("remove_auto").performClick()
+        compose.onNodeWithTag("remove_auto").assertIsSelected()
         val left = point(.3f)
         val right = point(.7f)
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(left) }
@@ -137,7 +139,7 @@ class PhotoSelectionUiTest {
     }
 
     @Test fun undoWhileDetectionIsPendingDoesNotRestoreSelection() {
-        compose.onNodeWithTag("remove_auto").performClick()
+        compose.onNodeWithTag("remove_auto").assertIsSelected()
         val left = point(.3f)
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(left) }
         compose.onNodeWithTag("editor_undo").performClick()
@@ -145,8 +147,11 @@ class PhotoSelectionUiTest {
         assertTrue("Undone selection came back", state().maskStrokes.isEmpty())
     }
 
-    @Test fun manualSelectionIsDefaultAndDoesNotLaunchObjectDetection() {
+    @Test fun manualSelectionIsExplicitAndDoesNotLaunchObjectDetection() {
+        compose.onNodeWithTag("remove_auto").assertIsSelected()
+        compose.onNodeWithTag("remove_manual").performClick()
         compose.onNodeWithTag("remove_auto").assertIsNotSelected()
+        compose.onNodeWithTag("remove_manual").assertIsSelected()
         val left = point(.3f)
         compose.onNodeWithTag("editor_canvas").performTouchInput { click(left) }
         assertFalse(compose.onNodeWithTag("photo_editor").fetchSemanticsNode().config[PhotoDetectingKey])

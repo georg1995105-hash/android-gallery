@@ -1,6 +1,7 @@
 package io.personal.gallery.core.edit
 
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -57,15 +58,17 @@ object InpaintGrain {
     }
 
     /** Добавляет зерно [sigma] (по каналам) в пиксели [pixels] (ширина [w]), где [inside]; [left]/[top] — сдвиг плитки. */
-    fun apply(pixels: IntArray, w: Int, inside: (Int) -> Boolean, sigma: FloatArray, left: Int, top: Int, seed: Int) {
-        if (sigma.all { it < 0.5f }) return
+    fun apply(pixels: IntArray, w: Int, inside: (Int) -> Boolean, sigma: FloatArray, left: Int, top: Int, seed: Int,
+        amount: Float = 1f) {
+        val gain = if (amount.isFinite()) amount.coerceIn(0f, 2f) else 1f
+        if (gain == 0f || sigma.all { it < 0.5f }) return
         for (i in pixels.indices) {
             if (!inside(i)) continue
             val n = noise(left + i % w, top + i / w, seed)
             val p = pixels[i]
-            val r = (((p shr 16) and 255) + n * sigma[0].coerceAtMost(MAX_SIGMA) * SHARE).toInt().coerceIn(0, 255)
-            val g = (((p shr 8) and 255) + n * sigma[1].coerceAtMost(MAX_SIGMA) * SHARE).toInt().coerceIn(0, 255)
-            val b = ((p and 255) + n * sigma[2].coerceAtMost(MAX_SIGMA) * SHARE).toInt().coerceIn(0, 255)
+            val r = (((p shr 16) and 255) + n * sigma[0].coerceIn(0f, MAX_SIGMA) * SHARE * gain).roundToInt().coerceIn(0, 255)
+            val g = (((p shr 8) and 255) + n * sigma[1].coerceIn(0f, MAX_SIGMA) * SHARE * gain).roundToInt().coerceIn(0, 255)
+            val b = ((p and 255) + n * sigma[2].coerceIn(0f, MAX_SIGMA) * SHARE * gain).roundToInt().coerceIn(0, 255)
             pixels[i] = (p and -0x1000000) or (r shl 16) or (g shl 8) or b
         }
     }

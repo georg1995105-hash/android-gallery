@@ -3,6 +3,7 @@ package io.personal.gallery
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.personal.gallery.core.edit.MaskStroke
@@ -22,6 +23,60 @@ import kotlin.math.abs
 class FlatEraserTest {
     private val folder = "Pictures/FlatEraserTest/"
     @After fun cleanup() = deleteFolder(folder)
+
+    @Test fun twoLineUrlInNarrowColourCapsuleHasNoDarkGhostAndKeepsItsBorder() {
+        for ((name,colour) in listOf("blue" to 0xff2f3945.toInt(), "green" to 0xff1e5037.toInt(), "warm" to 0xffe0d8cd.toInt())) {
+            val original = Bitmap.createBitmap(600,400,Bitmap.Config.ARGB_8888)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val r = (colour ushr 16) and 255; val g = (colour ushr 8) and 255; val b = colour and 255
+            Canvas(original).apply {
+                drawColor(android.graphics.Color.rgb(r-18,g-18,b-18))
+                p.color = if (r > 200) 0xff20252b.toInt() else 0xffe0e4e9.toInt()
+                p.textSize = 28f
+                drawText("Open link",40f,80f,p)
+                p.color = colour
+                drawRoundRect(RectF(20f,130f,580f,230f),50f,50f,p)
+                p.color = if (r > 200) 0xff20252b.toInt() else 0xffe0e4e9.toInt()
+                p.textSize = 22f
+                drawText("https://example.test/my/page",85f,164f,p)
+                drawText("/id123456789",205f,202f,p)
+                p.textSize = 25f
+                drawText("Copy          Cancel          Open",40f,310f,p)
+            }
+            val bytes = ByteArrayOutputStream().also { original.compress(Bitmap.CompressFormat.JPEG,60,it) }.toByteArray()
+            val (item,uri) = publishFixture(bytes,"capsule_${name}_${System.nanoTime()}.jpg","image/jpeg",folder,600,400)
+            val source = PhotoRenderer.loadPreview(testContext,uri,item.mimeType)
+            val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+            val selection = MaskStroke(listOf(NPoint(70/600f,136/400f),NPoint(530/600f,136/400f),
+                NPoint(530/600f,224/400f),NPoint(70/600f,224/400f)),1/600f,false,fill=true,exact=true)
+            LamaInpainter(testContext).use { model ->
+                val result = ObjectRemover.remove(testContext,uri,source,emptyList(),emptyMap(),listOf(selection),model)
+                assertEquals("$name capsule invoked a neural guess",0L,result.modelMs)
+                assertFalse("$name capsule blends the old letters back",result.annotation.feather)
+                val out = PhotoRenderer.composite(decoded.copy(Bitmap.Config.ARGB_8888,true),listOf(result.annotation),600,400,
+                    scale=1f,patches=mapOf(result.annotation.patchKey to result.patch))
+                var maximum = 0
+                for (y in 0 until 400) for (x in 0 until 600) {
+                    if (x < 69 || x > 531 || y < 135 || y > 225) {
+                        assertEquals("$name changed unselected $x,$y",decoded.getPixel(x,y),out.getPixel(x,y))
+                    }
+                    if (x in 85..515 && y in 143..217) {
+                        val c = out.getPixel(x,y)
+                        maximum = maxOf(maximum,abs(((c ushr 16) and 255)-r),abs(((c ushr 8) and 255)-g),abs((c and 255)-b))
+                    }
+                }
+                Log.i("FlatEraserTest","$name capsule: max error $maximum/255, model ${result.modelMs} ms")
+                assertTrue("$name capsule left a text ghost: $maximum",maximum <= 5)
+                val sheet = Bitmap.createBitmap(1200,400,Bitmap.Config.ARGB_8888)
+                Canvas(sheet).apply {drawBitmap(decoded,0f,0f,null);drawBitmap(out,600f,0f,null)}
+                saveQualityEvidence("capsule_$name.png",sheet)
+                logShot("capsule_$name",sheet,maxWidth=800)
+                result.patch.recycle();out.recycle();sheet.recycle()
+            }
+            assertArrayEquals(bytes,testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+            original.recycle();decoded.recycle();source.preview.recycle()
+        }
+    }
 
     @Test fun jpegCardDoesNotNeedModelLoadingOrHallucinatedReplacement() {
         val card = Bitmap.createBitmap(600,400,Bitmap.Config.ARGB_8888)

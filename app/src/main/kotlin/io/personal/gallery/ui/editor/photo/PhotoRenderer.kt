@@ -225,7 +225,7 @@ object PhotoRenderer {
         val side = regionSide(a.region, srcW, srcH)
         val feather = InpaintMath.featherPx(side)
         // Зерно фото вокруг (края области — там объекта нет): заливка не должна быть глаже снимка.
-        val grain = grainAround(out, c)
+        val grain = if (a.grainAmount > 0f) grainAround(out, c) else FloatArray(3)
         val seed = a.patchKey.hashCode()
 
         // Bounded tiles: a large mask must not allocate another full-resolution region.
@@ -262,7 +262,7 @@ object PhotoRenderer {
                     layer.getPixels(px, 0, area.width(), 0, 0, area.width(), area.height())
                     InpaintGrain.apply(px, area.width(), { i ->
                         (holeBytes.get((i / area.width()) * hard.rowBytes + i % area.width()).toInt() and 255) != 0
-                    }, grain, area.left, area.top, seed)
+                    }, grain, area.left, area.top, seed, a.grainAmount)
                     layer.setPixels(px, 0, area.width(), 0, 0, area.width(), area.height())
                 }
                 // ALPHA_8 is a coverage mask in Canvas, not an RGBA source image:
