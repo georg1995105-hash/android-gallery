@@ -87,11 +87,6 @@ object ObjectRemover {
         val half = selectionHalfThickness(strokes, region, srcW, srcH)
         var spread = minOf(InpaintMath.spreadPx(side), maxOf(1.5f, half * 0.35f))
         var grow = minOf(InpaintMath.dilationPx(side), maxOf(3f, half * 0.75f))
-        // Сглаженный светлый край белых значков и цифр поверх видео шире запаса: его ширина прибавляется к запасу
-        // дыры и к полосе наложения (простым числом — без лишних контуров, наложение не дорожает).
-        val edge = edgePx(input!!, strokes, region, srcW, srcH, grow)
-        grow += edge
-        spread += edge
         var margin = emptyList<MaskStroke>()
         var guard = emptyList<MaskStroke>()
         val patch = try {
@@ -101,6 +96,14 @@ object ObjectRemover {
             val margins = margin(input!!, strokes, region, srcW, srcH, grow, spread)
             margin = margins.halo
             guard = margins.guard
+            // Сглаженный светлый край белых значков и цифр поверх видео шире запаса: его ширина прибавляется к дыре
+            // и полосе наложения простым числом (без лишних контуров — наложение не дорожает). Только без «защиты»
+            // чужих деталей рядом: её контуры растут на тот же запас и выели бы дыру (белые пятна на эмуляторе).
+            if (guard.isEmpty()) {
+                val edge = edgePx(input!!, strokes, region, srcW, srcH, grow)
+                grow += edge
+                spread += edge
+            }
             val used = margins.model + strokes + guard
             mask = PhotoRenderer.maskBitmap(used, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, grow)
             if (cloud != null) {
