@@ -75,14 +75,34 @@ class PatchToneTest {
                 mean(d.bitmap, Rect(((inside.left - d.region.left) * k).toInt(), ((inside.top - d.region.top) * k).toInt(),
                     ((inside.right - d.region.left) * k).toInt(), ((inside.bottom - d.region.top) * k).toInt()))
             }
-            Log.i("PatchToneTest", "background ${bg.toList()}, patch ${patchTone.toList()} (${result.patch.width}x${result.patch.height}, " +
+            val info = "background ${bg.toList()}, patch ${patchTone.toList()} (${result.patch.width}x${result.patch.height}, " +
                 "region $r, feather ${a.feather}, spread ${a.spread}, margin ${a.margin.size}, model ${result.modelMs} ms), " +
-                "composite ${fullTone.toList()}, without texture ${flatTone.toList()}, zoomed ${detailTone?.toList()}")
+                "composite ${fullTone.toList()}, without texture ${flatTone.toList()}, zoomed ${detailTone?.toList()}"
+            Log.i("PatchToneTest", info)
             for (tone in listOfNotNull(patchTone, fullTone, flatTone, detailTone)) {
-                for (c in 0..2) assertTrue("Fill tone ${tone.toList()} differs from background ${bg.toList()}", abs(tone[c] - bg[c]) <= 4)
+                for (c in 0..2) assertTrue("Fill tone ${tone.toList()} differs: $info", abs(tone[c] - bg[c]) <= 4)
             }
             detail?.bitmap?.recycle(); full.recycle(); flat.recycle(); result.patch.recycle()
         }
         decoded.recycle(); source.preview.recycle()
+    }
+
+    /** The model itself on this device: a 512 window of fine noise with a band hole keeps its tone. */
+    @Test fun modelKeepsToneOnNoise() {
+        val random = Random(9)
+        val px = IntArray(512 * 512) { val v = 200 + random.nextInt(-6, 7); Color.rgb(v, v, v - 10) }
+        val image = Bitmap.createBitmap(px, 512, 512, Bitmap.Config.ARGB_8888)
+        val bytes = java.nio.ByteBuffer.allocate(512 * 512)
+        for (y in 196 until 316) for (x in 100 until 412) bytes.put(y * 512 + x, 255.toByte())
+        val mask = Bitmap.createBitmap(512, 512, Bitmap.Config.ALPHA_8).also { it.copyPixelsFromBuffer(bytes) }
+        LamaInpainter(testContext).use { model ->
+            val out = model.inpaint(image, mask)
+            val fill = mean(out, Rect(110, 206, 402, 306))
+            val info = "model on noise: fill ${fill.toList()}, surface ${model.lastSurfaceComplete}, ${model.lastRunMs} ms"
+            Log.i("PatchToneTest", info)
+            assertTrue(info, abs(fill[0] - 200) <= 4 && abs(fill[2] - 190) <= 4)
+            out.recycle()
+        }
+        image.recycle(); mask.recycle()
     }
 }
