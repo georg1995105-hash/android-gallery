@@ -125,7 +125,9 @@ class ZoomedEraserUiTest {
             canvas.performTouchInput { click(center) }
             compose.waitUntil(180_000) { state().maskStrokes.any { it.fill } }
             val selected = state().maskStrokes.filter { it.fill }.flatMap { it.points }
-            assertTrue("Selection must include the whole object beyond the zoomed fragment", selected.minOf { it.x } < .38f && selected.maxOf { it.x } > .62f)
+            assertTrue("Selection must include the whole object beyond the zoomed fragment: " +
+                "${selected.minOf { it.x }}..${selected.maxOf { it.x }}, ${selected.minOf { it.y }}..${selected.maxOf { it.y }}",
+                selected.minOf { it.x } < .38f && selected.maxOf { it.x } > .62f)
         } else canvas.performTouchInput {
             val from = center + Offset(-width * .2f, 0f)
             val to = center + Offset(width * .2f, 0f)

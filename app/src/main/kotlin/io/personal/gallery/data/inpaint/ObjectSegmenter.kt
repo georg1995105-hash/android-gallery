@@ -212,6 +212,7 @@ class ObjectSegmenter(private val context: Context, private val recycleImages: B
         image: () -> Bitmap,
         stroke: MaskStroke,
         larger: List<MaskStroke>? = null,
+        maxFraction: Float = ObjectMask.MAX_FRACTION,
         isCancelled: () -> Boolean = { false },
     ): List<MaskStroke> =
         synchronized(workLock) {
@@ -224,9 +225,9 @@ class ObjectSegmenter(private val context: Context, private val recycleImages: B
             val h = frameH
             val seed = ObjectMask.rasterize(stroke, w, h)
             val selected = if (ObjectMask.isTap(stroke, w, h)) {
-                tapObject(dec, environment, stroke, seed, w, h, larger)
+                tapObject(dec, environment, stroke, seed, w, h, larger, maxFraction)
             } else {
-                strokeObject(dec, environment, stroke, seed, w, h, isCancelled)
+                strokeObject(dec, environment, stroke, seed, w, h, maxFraction, isCancelled)
             }
             if (isCancelled()) throw InpaintException("Отменено")
             if (selected.none { it }) return@synchronized emptyList()
@@ -247,16 +248,17 @@ class ObjectSegmenter(private val context: Context, private val recycleImages: B
         w: Int,
         h: Int,
         larger: List<MaskStroke>?,
+        maxFraction: Float,
     ): BooleanArray {
         val decoded = decode(dec, environment, ObjectMask.prompt(stroke, w, h), w, h, keepLogits = true)
-        val options = decoded.tapOptions().map { ObjectMask.select(decoded.masks[it], seed, w, h) }
+        val options = decoded.tapOptions().map { ObjectMask.select(decoded.masks[it], seed, w, h, maxFraction) }
         val scores = decoded.tapOptions().map { decoded.scores[it] }.toFloatArray()
         val areas = options.map { m -> m.count { it } }.toIntArray()
         // Устойчивость варианта: доля уверенных пикселей (логит > 1) в его широкой маске (логит > −1).
         val stability = decoded.tapOptions().mapIndexed { k, m ->
             if (areas[k] == 0) 0f else {
                 val logits = decoded.logits!![m]
-                val wide = ObjectMask.select(BooleanArray(w * h) { logits[it] > -1f }, seed, w, h)
+                val wide = ObjectMask.select(BooleanArray(w * h) { logits[it] > -1f }, seed, w, h, maxFraction)
                 var all = 0
                 var sure = 0
                 for (i in wide.indices) if (wide[i]) { all++; if (logits[i] > 1f) sure++ }
@@ -279,12 +281,13 @@ class ObjectSegmenter(private val context: Context, private val recycleImages: B
         seed: BooleanArray,
         w: Int,
         h: Int,
+        maxFraction: Float,
         isCancelled: () -> Boolean,
     ): BooleanArray {
         // Если шире модель выделила уже фон (select его отбросил) или другой объект (прежний не вошёл в новую
         // маску), остаётся последний найденный объект.
         var box = ObjectMask.box(stroke, w, h)
-        var selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, box), w, h).strokeMask(), seed, w, h)
+        var selected = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, box), w, h).strokeMask(), seed, w, h, maxFraction)
         var widened = 0
         while (widened < ObjectMask.MAX_WIDEN) {
             val (horizontal, vertical) = ObjectMask.clippedAxes(selected, w, h, box)
@@ -292,7 +295,7 @@ class ObjectSegmenter(private val context: Context, private val recycleImages: B
             if (isCancelled()) throw InpaintException("Отменено")
             widened++
             val wider = ObjectMask.widen(box, horizontal, vertical, w, h)
-            val found = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, wider), w, h).strokeMask(), seed, w, h)
+            val found = ObjectMask.select(decode(dec, environment, ObjectMask.prompt(stroke, w, h, wider), w, h).strokeMask(), seed, w, h, maxFraction)
             if (found.none { it } || !ObjectMask.continues(selected, found)) break
             selected = found
             box = wider

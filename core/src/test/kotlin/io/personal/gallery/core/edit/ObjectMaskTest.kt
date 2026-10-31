@@ -200,6 +200,12 @@ class ObjectMaskTest {
         // The same object fills 64% of a zoomed fragment, but only 16% of the full photo.
         val cropped = BooleanArray(w * w) { i -> i % w in 10..89 && i / w in 10..89 }
         assertTrue(ObjectMask.select(cropped, seed, w, w).none { it })
+        assertEquals(6400, ObjectMask.select(cropped, seed, w, w,
+            ObjectMask.maxFraction(NRect(.25f, .25f, .75f, .75f))).count { it })
+        assertEquals(.5f, ObjectMask.maxFraction(NRect.FULL), 1e-6f)
+        val wholeFragment = ObjectMask.select(BooleanArray(w * w) { true }, seed, w, w, 1f)
+        assertTrue(ObjectMask.needsFullFrame(ObjectMask.outlines(wholeFragment, w, w)
+            .map { MaskStroke(it, .001f, false, fill = true) }))
         assertTrue(ObjectMask.needsFullFrame(emptyList()))
         val full = BooleanArray(w * w) { i -> i % w in 30..69 && i / w in 30..69 }
         val selected = ObjectMask.select(full, seed, w, w)

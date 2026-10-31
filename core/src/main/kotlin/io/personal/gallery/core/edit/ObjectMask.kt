@@ -45,6 +45,9 @@ object ObjectMask {
     /** Маска шире этой доли кадра — модель выделила фон, а не объект: результат не используется. */
     const val MAX_FRACTION = 0.5f
 
+    /** The 50% background limit is measured against the whole photo, also when SAM sees a zoomed fragment. */
+    fun maxFraction(region: NRect): Float = (MAX_FRACTION / (region.width * region.height)).coerceAtMost(1f)
+
     /** A fragment needs the full photo's context if no object fits or its contour reaches the crop edge. */
     fun needsFullFrame(local: List<MaskStroke>): Boolean = local.isEmpty() || local.any { stroke ->
         stroke.points.any { it.x <= .01f || it.x >= .99f || it.y <= .01f || it.y >= .99f }
@@ -228,9 +231,9 @@ object ObjectMask {
      * Маска модели → только области, которых касается мазок [seed] (с запасом в 3 пикселя), с заполненными дырами.
      * Пустой результат — модель ничего не нашла под мазком или выделила почти весь кадр (фон).
      */
-    fun select(mask: BooleanArray, seed: BooleanArray, w: Int, h: Int): BooleanArray {
+    fun select(mask: BooleanArray, seed: BooleanArray, w: Int, h: Int, maxFraction: Float = MAX_FRACTION): BooleanArray {
         val area = mask.count { it }
-        if (area == 0 || area > w * h * MAX_FRACTION) return BooleanArray(w * h)
+        if (area == 0 || area > w * h * maxFraction) return BooleanArray(w * h)
         val (labels, _) = label(mask, w, h)
         val keep = HashSet<Int>()
         for (i in seed.indices) {

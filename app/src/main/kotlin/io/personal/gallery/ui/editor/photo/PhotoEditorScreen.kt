@@ -486,7 +486,8 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                             } else {
                                 val local = segmenter.detect(frameKey, { detectionFrame(src, inpaints, region) },
                                     ObjectMask.toRegion(prompt, region, src.srcWidth, src.srcHeight),
-                                    previous?.map { ObjectMask.toRegion(it, region, src.srcWidth, src.srcHeight) }) { !operation.isActive }
+                                    previous?.map { ObjectMask.toRegion(it, region, src.srcWidth, src.srcHeight) },
+                                    maxFraction = ObjectMask.maxFraction(region)) { !operation.isActive }
                                 // A zoomed object can occupy most of the fragment: SAM's background
                                 // rejection then drops it, or the fragment cuts off its contour.
                                 // Retry with the full photo's context before falling back to the brush.
