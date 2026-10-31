@@ -13,6 +13,10 @@ on:
         type: choice
         options: [both, phone, tablet]
         default: both
+      animations:
+        description: 'Оставить системные анимации включёнными для проверки запуска/переходов'
+        type: boolean
+        default: false
       publish_evidence:
         description: 'Выложить картинки проверки (витрина ластика) в ветку emulator-evidence'
         required: false
@@ -81,7 +85,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: ${{ matrix.profile }}
-          disable-animations: true
+          disable-animations: ${{ !inputs.animations }}
           cores: 4
           ram-size: 4096M
           disk-size: 4096M

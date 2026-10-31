@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -108,6 +109,7 @@ class StartupUiTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 assertTrue("First frame is waiting for the blocked library", firstDraw.await(5, TimeUnit.SECONDS))
+                scenario.onActivity { assertEquals("No extra gallery window slide", 0, it.window.attributes.windowAnimations) }
                 assertFalse(container.media.library.value.loaded)
                 compose.onNodeWithTag("library_loading").assertIsDisplayed()
                 compose.onNodeWithTag("tab_folders").performClick().assertIsSelected()
