@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
 import io.personal.gallery.core.FolderInfo
 import io.personal.gallery.core.Folders
 import io.personal.gallery.core.GridModel
@@ -69,12 +70,37 @@ class MediaRepository(
     @Volatile private var lastStamp: String? = null
     private var observing = false
     private var accessInitialized = false
+    private val observerRequests = Channel<Boolean>(Channel.CONFLATED)
 
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = requestRefresh(immediate = false)
     }
 
     init {
+        // Vivo/other providers may take time to answer Binder calls. Never register/unregister
+        // on the activity thread; serialize lifecycle requests so a quick stop/start cannot race.
+        scope.launch(Dispatchers.IO) {
+            var registered = false
+            for (wanted in observerRequests) {
+                if (wanted == registered) continue
+                try {
+                    if (wanted) {
+                        listOf(
+                            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                        ).forEach { resolver.registerContentObserver(it, true, observer) }
+                    } else resolver.unregisterContentObserver(observer)
+                    registered = wanted
+                } catch (e: RuntimeException) {
+                    // Also remove registrations made before a later URI failed.
+                    runCatching { resolver.unregisterContentObserver(observer) }
+                    registered = false
+                    Log.w("MediaRepository", "Could not update MediaStore observation", e)
+                }
+                if (wanted) refreshIfChanged()
+            }
+        }
         scope.launch {
             favorites.load()
             for (immediate in requests) {
@@ -114,18 +140,13 @@ class MediaRepository(
     fun startObserving() {
         if (observing) return
         observing = true
-        listOf(
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
-            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
-            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
-        ).forEach { resolver.registerContentObserver(it, true, observer) }
-        refreshIfChanged()
+        observerRequests.trySend(true)
     }
 
     fun stopObserving() {
         if (!observing) return
         observing = false
-        resolver.unregisterContentObserver(observer)
+        observerRequests.trySend(false)
     }
 
     private suspend fun load() {

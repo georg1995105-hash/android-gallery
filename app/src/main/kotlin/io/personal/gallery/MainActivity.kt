@@ -6,7 +6,6 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -38,16 +37,6 @@ class MainActivity : ComponentActivity() {
         // Кнопки громкости управляют звуком медиа, а не звонком.
         volumeControlStream = AudioManager.STREAM_MUSIC
         updateAccess()
-        // Keep Android's launch window until Compose has applied the first usable screen.
-        // Otherwise the splash disappears into an empty graphite frame and a loading spinner.
-        var contentReady = false
-        val decor = window.decorView
-        decor.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                if (contentReady) decor.viewTreeObserver.removeOnPreDrawListener(this)
-                return contentReady
-            }
-        })
         // Автоматически спрашиваем только при самом первом запуске; дальше — по кнопке, без навязчивых циклов.
         if (Permissions.current(this) == MediaAccess.NONE && !container.settings.permissionAskedOnce) {
             container.settings.permissionAskedOnce = true
@@ -59,7 +48,6 @@ class MainActivity : ComponentActivity() {
                     container = container,
                     canAskPermission = canAskPermission,
                     onRequestAccess = ::requestAccess,
-                    onReady = { contentReady = true },
                 )
             }
         }

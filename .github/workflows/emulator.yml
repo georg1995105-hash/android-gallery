@@ -8,6 +8,11 @@ on:
         description: 'Классы/методы через запятую (io.personal.gallery.Класс#метод). Пусто — все тесты.'
         required: false
         default: ''
+      device:
+        description: 'Профиль: для жестов/запуска достаточно телефона; оба — для различий вёрстки'
+        type: choice
+        options: [both, phone, tablet]
+        default: both
       publish_evidence:
         description: 'Выложить картинки проверки (витрина ластика) в ветку emulator-evidence'
         required: false
@@ -29,11 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: phone
-            profile: pixel_6
-          - name: tablet
-            profile: pixel_tablet
+        include: ${{ fromJSON(inputs.device == 'phone' && '[{"name":"phone","profile":"pixel_6"}]' || inputs.device == 'tablet' && '[{"name":"tablet","profile":"pixel_tablet"}]' || '[{"name":"phone","profile":"pixel_6"},{"name":"tablet","profile":"pixel_tablet"}]') }}
     steps:
       - uses: actions/checkout@v5
 

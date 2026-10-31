@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
@@ -31,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.personal.gallery.core.GridProfile
 import io.personal.gallery.core.MediaItem
@@ -151,10 +154,14 @@ fun MediaCollectionScreen(
         header()
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                !library.loaded -> CircularProgressIndicator(
-                    color = GalleryColors.Accent,
-                    modifier = Modifier.align(Alignment.Center),
-                )
+                !library.loaded -> Column(
+                    modifier = Modifier.align(Alignment.Center).testTag("library_loading"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(color = GalleryColors.Accent)
+                    Text("Загружаем фотографии…", color = GalleryColors.SecondaryText,
+                        modifier = Modifier.padding(top = 12.dp))
+                }
                 model.isEmpty -> empty()
                 else -> MediaGrid(
                     model = model,
