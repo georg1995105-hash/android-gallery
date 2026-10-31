@@ -135,6 +135,7 @@ class LamaInpainter(private val context: Context) : Closeable {
         hole.copyPixelsToBuffer(alpha)
         // Мелкие детали рядом с дырой на ровной поверхности (буквы у QR-кода) модель иначе продолжает в дыру.
         val selected = BooleanArray(plane) { (alpha.get(it).toInt() and 0xFF) > 127 }
+        if (selected.none { it }) throw InpaintException("Выделение пустое — выделите объект ещё раз")
         val surfaceSelected = surfaceHole?.let { visible ->
             require(visible.width == SIZE && visible.height == SIZE && visible.config == Bitmap.Config.ALPHA_8)
             val bytes = ByteBuffer.allocate(visible.rowBytes * SIZE).also { visible.copyPixelsToBuffer(it) }

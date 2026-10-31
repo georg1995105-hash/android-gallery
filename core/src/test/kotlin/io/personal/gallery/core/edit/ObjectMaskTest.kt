@@ -8,6 +8,36 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 class ObjectMaskTest {
+    private fun assertBoundariesKeepMask(mask: BooleanArray, w: Int, h: Int) {
+        val paths = ObjectMask.boundaries(mask, w, h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val p = NPoint((x + .5f) / w, (y + .5f) / h)
+            assertEquals("cell $x,$y", mask[y * w + x], paths.count { ObjectMask.contains(it, p) } % 2 == 1)
+        }
+    }
+
+    @Test fun protectionContoursPreserveEnclosedSelectionAndNestedIslands() {
+        val w = 32
+        val mask = BooleanArray(w * w) { i ->
+            val x = i % w; val y = i / w
+            (x in 2..29 && y in 2..29 && !(x in 6..25 && y in 6..25)) || (x in 12..19 && y in 12..19)
+        }
+        // The old outer-only representation erases a selected object inside the frame.
+        val old = ObjectMask.fill(ObjectMask.outlines(mask, w, w), w, w)
+        assertTrue(old[8 * w + 8])
+        assertTrue(!mask[8 * w + 8])
+        assertBoundariesKeepMask(mask, w, w)
+    }
+
+    @Test fun protectionContoursKeepDiagonalContactsEdgesAndSingleCells() {
+        val w = 13; val h = 11
+        assertBoundariesKeepMask(BooleanArray(w * h) { i -> (i % w + i / w) % 2 == 0 }, w, h)
+        assertBoundariesKeepMask(BooleanArray(w * h) { true }, w, h)
+        assertBoundariesKeepMask(BooleanArray(w * h), w, h)
+        val random = kotlin.random.Random(51)
+        repeat(20) { assertBoundariesKeepMask(BooleanArray(w * h) { random.nextBoolean() }, w, h) }
+    }
+
     private fun disc(w: Int, h: Int, cx: Float, cy: Float, r: Float, into: BooleanArray = BooleanArray(w * h)): BooleanArray {
         for (y in 0 until h) for (x in 0 until w) if (hypot(x + 0.5f - cx, y + 0.5f - cy) <= r) into[y * w + x] = true
         return into

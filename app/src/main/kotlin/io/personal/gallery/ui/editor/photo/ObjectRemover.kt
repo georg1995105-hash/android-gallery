@@ -96,8 +96,8 @@ object ObjectRemover {
             val margins = margin(input!!, strokes, region, srcW, srcH, grow, spread)
             margin = margins.halo
             guard = margins.guard
-            val used = margins.model + strokes + guard
-            mask = PhotoRenderer.maskBitmap(used, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, grow)
+            val used = margins.model + strokes
+            mask = PhotoRenderer.maskBitmap(used, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, grow, guard)
             if (cloud != null) {
                 input?.recycle(); input = null
                 return removeCloud(context, uri, source, previous, patches, strokes, margin, guard, spread,
@@ -109,7 +109,7 @@ object ObjectRemover {
                 return removeTiled(context, uri, source, previous, patches, strokes, margins.model, margin, guard, spread,
                     grow, plan, box, inpainter, started, isCancelled)
             }
-            coverMask = PhotoRenderer.maskBitmap(margin + strokes + guard, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, spread)
+            coverMask = PhotoRenderer.maskBitmap(margin + strokes, region, srcW, srcH, LamaInpainter.SIZE, LamaInpainter.SIZE, spread, guard)
             val size = LamaInpainter.SIZE
             val before = IntArray(size * size).also { input!!.getPixels(it, 0, size, 0, 0, size, size) }
             val out = inpainter.inpaint(input!!, mask!!, isCancelled, surfaceHole = coverMask)
@@ -187,8 +187,9 @@ object ObjectRemover {
         var result: Bitmap? = null
         var done = false
         try {
-            val holeBitmap = PhotoRenderer.maskBitmap(margin + strokes + guard, region, srcW, srcH, cw, ch, grow)
+            val holeBitmap = PhotoRenderer.maskBitmap(margin + strokes, region, srcW, srcH, cw, ch, grow, guard)
             val hole = try { cells(holeBitmap, cw, ch) } finally { holeBitmap.recycle() }
+            if (hole.none { it }) throw InpaintException("Выделение пустое — выделите объект ещё раз")
             val maskPixels = IntArray(cw * ch) { if (hole[it]) -1 else -0x1000000 }
             val mask = Bitmap.createBitmap(maskPixels, cw, ch, Bitmap.Config.ARGB_8888)
             val cloudStarted = System.nanoTime()
@@ -322,8 +323,9 @@ object ObjectRemover {
         }
         var done = false
         try {
-            val holeBitmap = PhotoRenderer.maskBitmap(modelMargin + strokes + guard, region, srcW, srcH, cw, ch, grow)
+            val holeBitmap = PhotoRenderer.maskBitmap(modelMargin + strokes, region, srcW, srcH, cw, ch, grow, guard)
             val hole = try { cells(holeBitmap, cw, ch) } finally { holeBitmap.recycle() }
+            if (hole.none { it }) throw InpaintException("Выделение пустое — выделите объект ещё раз")
             val todo = hole.copyOf()
             val pixels = IntArray(cw * ch)
             canvas.getPixels(pixels, 0, cw, 0, 0, cw, ch)
@@ -429,7 +431,10 @@ object ObjectRemover {
         val regionSide = maxOf(region.width * srcW, region.height * srcH)
         val rim = 2 * spread * size / regionSide
         val halo = outlines(InpaintMargin.grow(pixels, hole, size, blocked, halo = minOf(InpaintMargin.HALO, rim / side), flatReach = 0f))
-        val guard = if (foreign.none { it }) emptyList() else polygons(foreign, true)
+        val guard = ObjectMask.boundaries(foreign, size, size).map { outline ->
+            MaskStroke(outline.map { NPoint(region.left + it.x * region.width, region.top + it.y * region.height) },
+                0f, erase = true, fill = true, exact = true)
+        }
         return Margins(model, halo, guard)
     }
 

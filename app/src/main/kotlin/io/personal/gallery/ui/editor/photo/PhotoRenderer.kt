@@ -215,7 +215,8 @@ object PhotoRenderer {
         maskBitmap(strokes, region, srcW, srcH, size, size, InpaintMath.dilationPx(regionSide(region, srcW, srcH)))
 
     /** Mask of [region] drawn at [width]×[height], ordinary strokes grown by [grow] source pixels. */
-    fun maskBitmap(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, width: Int, height: Int, grow: Float): Bitmap {
+    fun maskBitmap(strokes: List<MaskStroke>, region: NRect, srcW: Int, srcH: Int, width: Int, height: Int, grow: Float,
+        guard: List<MaskStroke> = emptyList()): Bitmap {
         val mask = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8)
         val left = region.left * srcW
         val top = region.top * srcH
@@ -224,7 +225,24 @@ object PhotoRenderer {
             postScale(width / (region.width * srcW), height / (region.height * srcH))
         }
         drawMaskStrokes(Canvas(mask), strokes, srcW, srcH, m, 1f, grow, 0f)
+        clearProtected(Canvas(mask), guard, srcW, srcH, m)
         return mask
+    }
+
+    /** Protection is one mask with holes, not a union of filled outer contours. */
+    private fun clearProtected(canvas: Canvas, guard: List<MaskStroke>, srcW: Int, srcH: Int, transform: Matrix) {
+        if (guard.isEmpty()) return
+        val path = Path().apply {
+            fillType = Path.FillType.EVEN_ODD
+            for (stroke in guard) {
+                if (stroke.points.size < 3) continue
+                moveTo(stroke.points[0].x * srcW, stroke.points[0].y * srcH)
+                for (p in stroke.points.drop(1)) lineTo(p.x * srcW, p.y * srcH)
+                close()
+            }
+            transform(transform)
+        }
+        canvas.drawPath(path, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
     }
 
     /**
@@ -280,7 +298,7 @@ object PhotoRenderer {
                     val cv = Canvas(it)
                     drawMaskStrokes(cv, a.margin, srcW, srcH, local, scale, 0f, 0f, antiAlias = false)
                     drawMaskStrokes(cv, a.strokes, srcW, srcH, local, scale, a.spread, 0f, antiAlias = false)
-                    drawMaskStrokes(cv, a.guard, srcW, srcH, local, scale, 0f, 0f, antiAlias = false)
+                    clearProtected(cv, a.guard, srcW, srcH, local)
                 }
                 val offset = IntArray(2)
                 mask = replaced.extractAlpha(Paint().apply {

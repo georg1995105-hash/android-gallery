@@ -401,6 +401,50 @@ object ObjectMask {
         return result
     }
 
+    /** Exact cell-edge contours, including holes. Draw all paths together with EVEN_ODD fill.
+     * Unlike [outlines], this preserves empty regions enclosed by a protected detail. */
+    fun boundaries(mask: BooleanArray, w: Int, h: Int): List<List<NPoint>> {
+        require(mask.size == w * h)
+        val stride = w + 1
+        val edges = IntArray(stride * (h + 1))
+        for (y in 0 until h) for (x in 0 until w) {
+            if (!mask[y * w + x]) continue
+            val v = y * stride + x
+            if (y == 0 || !mask[(y - 1) * w + x]) edges[v] = edges[v] or 1 // right
+            if (x + 1 == w || !mask[y * w + x + 1]) edges[v + 1] = edges[v + 1] or 2 // down
+            if (y + 1 == h || !mask[(y + 1) * w + x]) edges[v + stride + 1] = edges[v + stride + 1] or 4 // left
+            if (x == 0 || !mask[y * w + x - 1]) edges[v + stride] = edges[v + stride] or 8 // up
+        }
+        val delta = intArrayOf(1, stride, -1, -stride)
+        val result = ArrayList<List<NPoint>>()
+        for (start in edges.indices) while (edges[start] != 0) {
+            val vertices = ArrayList<Int>()
+            var v = start
+            var direction = Integer.numberOfTrailingZeros(edges[v])
+            do {
+                vertices += v
+                edges[v] = edges[v] and (1 shl direction).inv()
+                v += delta[direction]
+                if (v == start) break
+                // At a diagonal contact keep each cell's boundary on its right.
+                val right = (direction + 1) % 4
+                direction = when {
+                    edges[v] and (1 shl right) != 0 -> right
+                    edges[v] and (1 shl direction) != 0 -> direction
+                    else -> (direction + 3) % 4
+                }
+            } while (true)
+            // Keep corners only, without moving an edge by even a fraction of a pixel.
+            val corners = vertices.indices.filter { i ->
+                val prev = vertices[(i + vertices.size - 1) % vertices.size]
+                val next = vertices[(i + 1) % vertices.size]
+                vertices[i] - prev != next - vertices[i]
+            }
+            result += corners.map { i -> NPoint((vertices[i] % stride).toFloat() / w, (vertices[i] / stride).toFloat() / h) }
+        }
+        return result
+    }
+
     // По часовой стрелке, начиная с запада (y вниз).
     private val DX = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
     private val DY = intArrayOf(0, -1, -1, -1, 0, 1, 1, 1)
