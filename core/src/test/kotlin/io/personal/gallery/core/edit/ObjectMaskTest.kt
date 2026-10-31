@@ -192,4 +192,21 @@ class ObjectMaskTest {
         assertEquals(stroke.points[1].y, back.points[1].y, 1e-5f)
         assertEquals(stroke.width, back.width, 1e-6f)
     }
+
+    @Test
+    fun zoomedObjectRejectedAsBackgroundNeedsFullPhotoContext() {
+        val w = 100
+        val seed = BooleanArray(w * w).apply { this[50 * w + 50] = true }
+        // The same object fills 64% of a zoomed fragment, but only 16% of the full photo.
+        val cropped = BooleanArray(w * w) { i -> i % w in 10..89 && i / w in 10..89 }
+        assertTrue(ObjectMask.select(cropped, seed, w, w).none { it })
+        assertTrue(ObjectMask.needsFullFrame(emptyList()))
+        val full = BooleanArray(w * w) { i -> i % w in 30..69 && i / w in 30..69 }
+        val selected = ObjectMask.select(full, seed, w, w)
+        assertEquals(1600, selected.count { it })
+        val outlines = ObjectMask.outlines(selected, w, w).map { MaskStroke(it, .001f, false, fill = true) }
+        assertTrue(!ObjectMask.needsFullFrame(outlines))
+        val clipped = MaskStroke(listOf(NPoint(0f, .4f), NPoint(.8f, .4f), NPoint(.4f, .8f)), .001f, false, fill = true)
+        assertTrue(ObjectMask.needsFullFrame(listOf(clipped)))
+    }
 }

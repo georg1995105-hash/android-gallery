@@ -68,6 +68,7 @@ class MediaRepository(
     private val requests = Channel<Boolean>(Channel.CONFLATED)
     @Volatile private var lastStamp: String? = null
     private var observing = false
+    private var accessInitialized = false
 
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = requestRefresh(immediate = false)
@@ -88,7 +89,8 @@ class MediaRepository(
     }
 
     fun setAccess(access: MediaAccess) {
-        if (_access.value == access && _library.value.loaded) return
+        if (accessInitialized && _access.value == access) return
+        accessInitialized = true
         _access.value = access
         lastStamp = null
         requestRefresh(immediate = true)
@@ -100,6 +102,9 @@ class MediaRepository(
 
     /** Вызов при возврате в приложение: перезагрузка только если MediaStore изменился. */
     fun refreshIfChanged() {
+        // onCreate already queued the initial load. onStart must not queue it a second time
+        // while lastStamp is still null and the first query is running.
+        if (!_library.value.loaded) return
         scope.launch {
             val stamp = runCatching { MediaStoreSource.stamp(appContext) }.getOrNull()
             if (stamp == null || stamp != lastStamp) requestRefresh(immediate = true)

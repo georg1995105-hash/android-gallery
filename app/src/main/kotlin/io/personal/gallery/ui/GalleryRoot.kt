@@ -77,6 +77,7 @@ fun GalleryRoot(
     container: AppContainer,
     canAskPermission: Boolean,
     onRequestAccess: () -> Unit,
+    onReady: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val launcher = rememberSystemRequestLauncher()
@@ -105,6 +106,9 @@ fun GalleryRoot(
 
         // Индекс поиска дополняется новыми снимками, только если поиском уже пользовались, и не сразу после запуска.
         val libraryNow by container.media.library.collectAsStateWithLifecycle()
+        androidx.compose.runtime.SideEffect {
+            if (access == MediaAccess.NONE || libraryNow.loaded) onReady()
+        }
         LaunchedEffect(libraryNow.loaded, libraryNow.items) {
             if (!libraryNow.loaded) return@LaunchedEffect
             kotlinx.coroutines.delay(15_000)

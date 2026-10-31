@@ -15,9 +15,12 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import io.personal.gallery.core.edit.Annotation
@@ -77,20 +80,27 @@ class ZoomedEraserUiTest {
         return sum / n
     }
 
-    @Test fun removalWhileZoomedIsVisibleInTheZoomedView() {
+    @Test fun removalWhileZoomedIsVisibleInTheZoomedView() = checkRemoval(auto = false)
+
+    @Test fun largeAutoSelectedObjectWhileZoomedIsActuallyRemoved() = checkRemoval(auto = true)
+
+    private fun checkRemoval(auto: Boolean) {
         val w = 3000
         val h = 2000
         val random = Random(9)
         val px = IntArray(w * h) { val v = 200 + random.nextInt(-6, 7); Color.rgb(v, v, v - 10) }
         val image = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
-        Canvas(image).drawRect(w / 2f - 60, h / 2f - 30, w / 2f + 60, h / 2f + 30, Paint().apply { color = Color.rgb(25, 25, 30) })
+        val halfW = if (auto) 600f else 60f
+        val halfH = if (auto) 500f else 30f
+        Canvas(image).drawRect(w / 2f - halfW, h / 2f - halfH, w / 2f + halfW, h / 2f + halfH,
+            Paint().apply { color = Color.rgb(25, 25, 30) })
         val bytes = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
         image.recycle()
         val (item, _) = publishFixture(bytes, "zoomed_${System.nanoTime()}.jpg", "image/jpeg", folder, w, h)
         compose.setContent { EditorHost { PhotoEditorScreen(item) {} } }
         waitRendered(PhotoEditState())
         compose.onNodeWithTag("tool_Убрать").performScrollTo().performClick()
-        compose.manualMask()
+        if (!auto) compose.manualMask()
         val canvas = compose.onNodeWithTag("editor_canvas")
         canvas.performTouchInput {
             val d = minOf(width, height) / 10f
@@ -109,7 +119,14 @@ class ZoomedEraserUiTest {
         val before = centreLevel(12)
         assertTrue("Fixture object is not visible in the zoomed view: $before", before < 90)
 
-        canvas.performTouchInput {
+        if (auto) {
+            // Let the debounced visible-region request catch up with the final pinch position.
+            compose.mainClock.advanceTimeBy(500)
+            canvas.performTouchInput { click(center) }
+            compose.waitUntil(180_000) { state().maskStrokes.any { it.fill } }
+            val selected = state().maskStrokes.filter { it.fill }.flatMap { it.points }
+            assertTrue("Selection must include the whole object beyond the zoomed fragment", selected.minOf { it.x } < .38f && selected.maxOf { it.x } > .62f)
+        } else canvas.performTouchInput {
             val from = center + Offset(-width * .2f, 0f)
             val to = center + Offset(width * .2f, 0f)
             down(from)
@@ -133,5 +150,15 @@ class ZoomedEraserUiTest {
             Bitmap.createBitmap(IntArray(map.width * map.height) { i -> map[i % map.width, i / map.width].toArgb() },
                 map.width, map.height, Bitmap.Config.ARGB_8888)
         })
+        // Undo restores the object in the high-resolution layer; redo removes it again.
+        compose.onNodeWithTag("editor_undo").performClick()
+        waitRendered(PhotoEditState())
+        compose.waitUntil(30_000) { centreLevel(12) < 90 }
+        compose.onNodeWithTag("editor_redo").performClick()
+        waitRendered(removed)
+        compose.waitUntil(30_000) { centreLevel(12) > 150 }
+        compose.activity.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Выйти без сохранения?").assertIsDisplayed()
     }
 }

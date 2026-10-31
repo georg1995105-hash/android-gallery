@@ -45,6 +45,11 @@ object ObjectMask {
     /** Маска шире этой доли кадра — модель выделила фон, а не объект: результат не используется. */
     const val MAX_FRACTION = 0.5f
 
+    /** A fragment needs the full photo's context if no object fits or its contour reaches the crop edge. */
+    fun needsFullFrame(local: List<MaskStroke>): Boolean = local.isEmpty() || local.any { stroke ->
+        stroke.points.any { it.x <= .01f || it.x >= .99f || it.y <= .01f || it.y >= .99f }
+    }
+
     /** Длинная сторона кадра, на которой работает модель. */
     const val MODEL_SIDE = 1024
 
