@@ -431,7 +431,15 @@ object ObjectRemover {
         val regionSide = maxOf(region.width * srcW, region.height * srcH)
         val rim = 2 * spread * size / regionSide
         val halo = outlines(InpaintMargin.grow(pixels, hole, size, blocked, halo = minOf(InpaintMargin.HALO, rim / side), flatReach = 0f))
-        val guard = ObjectMask.boundaries(foreign, size, size).map { outline ->
+        // Preserve the previous coverage of letters and their small counters. Only a hole containing
+        // the user's selection is reopened: a surrounding mirror/frame must not cancel the object.
+        val protection = if (foreign.none { it }) foreign else {
+            val legacy = PhotoRenderer.maskBitmap(polygons(foreign, true).map { it.copy(erase = false) },
+                region, srcW, srcH, size, size, 0f)
+            val protected = try { cells(legacy, size, size) } finally { legacy.recycle() }
+            ObjectMask.preserveSelectedHoles(protected, foreign, selection, size, size)
+        }
+        val guard = ObjectMask.boundaries(protection, size, size).map { outline ->
             MaskStroke(outline.map { NPoint(region.left + it.x * region.width, region.top + it.y * region.height) },
                 0f, erase = true, fill = true, exact = true)
         }

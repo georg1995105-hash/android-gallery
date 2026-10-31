@@ -65,7 +65,9 @@ class EraserGuardTest {
             drawRect(500f, 350f, 700f, 550f, paint)
             paint.color = Color.rgb(15, 25, 35)
             paint.style = Paint.Style.STROKE; paint.strokeWidth = 3f
-            drawRect(495f, 345f, 705f, 555f, paint)
+            drawRect(420f, 270f, 780f, 630f, paint)
+            // A branch reaches the dilation zone without touching the selected object.
+            drawLine(420f, 450f, 493f, 450f, paint)
         }
         val bytes = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         val (item, uri) = publishFixture(bytes, "guard_${System.nanoTime()}.png", "image/png", folder, w, h)
@@ -85,7 +87,7 @@ class EraserGuardTest {
                 assertTrue("Object still present in full-resolution output", Color.green(full.getPixel(600, 450)) > 150)
                 assertNotNull("Zoomed detail must be exercised", detail)
                 assertTrue("Object still present in zoomed detail", Color.green(detail!!.bitmap.getPixel(detail.bitmap.width/2, detail.bitmap.height/2)) > 150)
-                assertEquals("Protected frame must stay exact", image.getPixel(495, 450), full.getPixel(495, 450))
+                assertEquals("Protected frame must stay exact", image.getPixel(420, 450), full.getPixel(420, 450))
                 assertArrayEquals("Original must stay byte-identical", bytes, testContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
                 Log.i("EraserGuardTest", "protected contours ${result.annotation.guard.size}, centre ${Color.green(image.getPixel(600,450))} -> ${Color.green(full.getPixel(600,450))}")
                 logShot("protected_frame_removed", full)

@@ -38,6 +38,22 @@ class ObjectMaskTest {
         repeat(20) { assertBoundariesKeepMask(BooleanArray(w * h) { random.nextBoolean() }, w, h) }
     }
 
+    @Test fun reopenOnlySelectedHoleWhileKeepingNeighbouringLetterCountersProtected() {
+        val w = 48; val h = 24
+        val foreign = BooleanArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            (x in 2..21 && y in 2..21 && !(x in 5..18 && y in 5..18)) ||
+                (x in 28..43 && y in 4..19 && !(x in 32..39 && y in 8..15))
+        }
+        val old = ObjectMask.fill(ObjectMask.outlines(foreign, w, h), w, h)
+        val selected = BooleanArray(w * h) { i -> i % w in 8..15 && i / w in 8..15 }
+        val safe = ObjectMask.preserveSelectedHoles(old, foreign, selected, w, h)
+        assertTrue("Selected object inside frame must stay erasable", selected.indices.none { selected[it] && safe[it] })
+        assertTrue("Background inside frame must stay available for the object's margin", !safe[6*w+6])
+        assertTrue("Counter of an unselected letter remains protected", safe[10*w+35])
+        assertTrue("Frame remains protected", safe[3*w+10])
+    }
+
     private fun disc(w: Int, h: Int, cx: Float, cy: Float, r: Float, into: BooleanArray = BooleanArray(w * h)): BooleanArray {
         for (y in 0 until h) for (x in 0 until w) if (hypot(x + 0.5f - cx, y + 0.5f - cy) <= r) into[y * w + x] = true
         return into

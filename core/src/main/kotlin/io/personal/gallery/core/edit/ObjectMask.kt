@@ -401,6 +401,38 @@ object ObjectMask {
         return result
     }
 
+    /** Keep the established protection of small counters in letters, but reopen enclosed background
+     * regions that contain the user's selection. A surrounding frame must not protect its contents. */
+    fun preserveSelectedHoles(protection: BooleanArray, foreign: BooleanArray, selection: BooleanArray, w: Int, h: Int): BooleanArray {
+        val n = w * h
+        require(protection.size == n && foreign.size == n && selection.size == n)
+        val result = protection.copyOf()
+        val seen = BooleanArray(n)
+        val queue = IntArray(n)
+        for (seed in 0 until n) {
+            if (!selection[seed] || foreign[seed] || seen[seed]) continue
+            var head = 0; var tail = 1
+            queue[0] = seed; seen[seed] = true
+            var border = false
+            while (head < tail) {
+                val i = queue[head++]
+                val x = i % w; val y = i / w
+                if (x == 0 || y == 0 || x == w - 1 || y == h - 1) border = true
+                fun visit(j: Int) {
+                    if (!seen[j] && !foreign[j]) { seen[j] = true; queue[tail++] = j }
+                }
+                if (x > 0) visit(i - 1)
+                if (x + 1 < w) visit(i + 1)
+                if (y > 0) visit(i - w)
+                if (y + 1 < h) visit(i + w)
+            }
+            if (!border) for (k in 0 until tail) result[queue[k]] = false
+        }
+        // Automatic protection never takes precedence over an explicit selection.
+        for (i in 0 until n) if (selection[i]) result[i] = false
+        return result
+    }
+
     /** Exact cell-edge contours, including holes. Draw all paths together with EVEN_ODD fill.
      * Unlike [outlines], this preserves empty regions enclosed by a protected detail. */
     fun boundaries(mask: BooleanArray, w: Int, h: Int): List<List<NPoint>> {
