@@ -27,6 +27,15 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
     steps:
+      - name: Validate test release tag
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z._-]*$ ]]; then
+            echo 'Test releases require a v-prefixed version tag; personal stable tags are reserved.' >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@v5
 
       - uses: actions/setup-java@v5
