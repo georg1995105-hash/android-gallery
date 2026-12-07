@@ -3,6 +3,11 @@ name: Personal APK (owner key required)
 # Никогда не запускается из PR/push. Environment должен разрешать только main.
 on:
   workflow_dispatch:
+    inputs:
+      publish_stable:
+        description: 'Publish the verified personal APK as a public stable GitHub Release'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -85,3 +90,58 @@ jobs:
             certificate-sha256.txt
           if-no-files-found: error
           retention-days: 30
+
+  publish-stable:
+    if: inputs.publish_stable && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the verified owner APK from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: gallery-personal-${{ github.run_number }}
+      - name: Verify artifact and generate stable release metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c apk-sha256.txt
+          APK="gallery-personal-${GITHUB_RUN_NUMBER}.apk"
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)
+          "$AAPT2" dump badging "$APK" > badging.txt
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+          run = int(os.environ["GITHUB_RUN_NUMBER"])
+          apk = Path(f"gallery-personal-{run}.apk")
+          badging = Path("badging.txt").read_text()
+          match = re.search(r"^package: name='io\.personal\.gallery' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
+          if not match or int(match[1]) != 1_000_000 + run or match[2] != f"0.1.{run}":
+              raise SystemExit("Unexpected package or version in verified APK")
+          tag = f"personal-v{match[2]}"
+          apk.rename("gallery-stable.apk")
+          apk = Path("gallery-stable.apk")
+          sha = hashlib.file_digest(apk.open("rb"), "sha256").hexdigest()
+          manifest = {
+              "versionCode": int(match[1]),
+              "versionName": match[2],
+              "apkUrl": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/{apk.name}",
+              "sha256": sha,
+              "size": apk.stat().st_size,
+              "notes": "Owner-signed stable Gallery build."
+          }
+          Path("ota.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          Path("SHA256SUMS.txt").write_text(f"{sha}  {apk.name}\n")
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"STABLE_TAG={tag}\n")
+          PY
+      - name: Publish stable release (never the test-signed APK)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$STABLE_TAG" gallery-stable.apk ota.json SHA256SUMS.txt certificate-sha256.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Gallery ${STABLE_TAG#personal-v}" \
+            --notes "Owner-signed release APK (arm64-v8a). Core tests and APK signature verification passed. Device testing is not implied."
