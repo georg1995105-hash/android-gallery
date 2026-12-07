@@ -141,6 +141,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          # An old rerun must never move the latest channel backwards.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          while IFS= read -r tag; do
+            if [[ "$tag" =~ ^personal-v0\.1\.([0-9]+)$ ]] && (( 10#${BASH_REMATCH[1]} >= GITHUB_RUN_NUMBER )); then
+              echo "Refusing to replace or downgrade stable release $tag" >&2
+              exit 1
+            fi
+          done <<< "$tags"
           gh release create "$STABLE_TAG" gallery-stable.apk ota.json SHA256SUMS.txt certificate-sha256.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Gallery ${STABLE_TAG#personal-v}" \
