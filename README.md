@@ -41,7 +41,26 @@ APK собирается в GitHub Actions (`.github/workflows/ci.yml`) и пр�
 Обычный CI использует **тестовый** ключ `signing/test-signing.jks` (пароль `gallery-test`); он не секретен.
 Debug-сборка для эмулятора имеет отдельный пакет `io.personal.gallery.debug`.
 
-Владелец устанавливает только артефакты `gallery-personal-N` из ручного workflow `personal-apk.yml` на `main`.
-Постоянный личный ключ уже настроен в окружении GitHub `personal-signing`; workflow проверяет отпечаток
-сертификата и не подставляет тестовый ключ. Личный APK обновляется поверх прежнего личного APK без удаления
-приложения и переноса данных. [Политика подписи и справка о первоначальной настройке](signing/PERSONAL_SIGNING.md).
+Владелец устанавливает только **личный APK**, подписанный постоянным ключом (пакет `io.personal.gallery`).
+Постоянный личный ключ настроен в окружении GitHub `personal-signing`; workflow проверяет отпечаток
+сертификата и не подставляет тестовый ключ. Для обновления поверх предыдущей личной версии
+требуются та же подпись и больший versionCode; тестовую версию нельзя считать совместимой.
+[Политика подписи и справка о первоначальной настройке](signing/PERSONAL_SIGNING.md).
+
+## Стабильный канал
+
+- [Скачать актуальный стабильный APK (arm64-v8a)](https://github.com/georg1995105-hash/android-gallery/releases/latest/download/gallery-stable.apk).
+- [Стабильные релизы](https://github.com/georg1995105-hash/android-gallery/releases/latest) · [OTA-манифест](https://github.com/georg1995105-hash/android-gallery/releases/latest/download/ota.json) · [SHA-256](https://github.com/georg1995105-hash/android-gallery/releases/latest/download/SHA256SUMS.txt).
+- Манифест предназначен для внешнего менеджера обновлений, например Phantom Center. Отдельная встроенная OTA-установка в Галерее не подтверждена.
+
+Источник кода — `main`. Ручной workflow `personal-apk.yml` на `main` собирает личный APK
+и проверяет модульные тесты и подпись; публикация стабильного Release разрешена только с
+`publish_stable=true` после успешной проверки. Обычные CI-артефакты и pre-release с моделями
+не являются стабильным каналом. Не заменять байты опубликованного APK и не менять ключ.
+
+На 10.12.2026 последний стабильный выпуск — [0.1.31](https://github.com/georg1995105-hash/android-gallery/releases/tag/personal-v0.1.31):
+[проверка и публикация](https://github.com/georg1995105-hash/android-gallery/actions/runs/47798774643) успешны
+(модульные тесты, SHA-256, подпись), но этот запуск не проверял обновление владельческого APK
+с сохранением данных на реальном устройстве или Android 17. До следующего стабильного выпуска
+нужна проверка точного подписанного APK и предыдущей версии на изолированном устройстве.
+
