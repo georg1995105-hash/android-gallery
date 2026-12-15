@@ -1,0 +1,45 @@
+name: Gallery private-build search QA
+on:
+  push:
+    branches: ['qa/gallery-private-search-20261215']
+permissions:
+  contents: read
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Select runner JDK 17 and enable KVM
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          sudo chmod 0666 /dev/kvm
+      - name: Build with the verified TinyCLIP and existing OCR models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/models/fetch_smart.sh
+          ./gradlew --no-daemon -PgallerySigning=test :core:test :app:assembleDebug :app:assembleDebugAndroidTest
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -Fx assets/licenses/MODELS.txt
+      - name: Android 16 — photo meaning, Russian OCR and incremental index
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: ./gradlew --no-daemon -PgallerySigning=test -Pandroid.testInstrumentationRunnerArguments.class=io.personal.gallery.SearchTest :app:connectedDebugAndroidTest
+      - name: Verify both search tests executed without skips
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          tests = [t for path in pathlib.Path("app/build/outputs/androidTest-results/connected").rglob("*.xml")
+                   for t in ET.parse(path).iter("testcase") if t.get("classname") == "io.personal.gallery.SearchTest"]
+          for t in tests: print(t.get("name"))
+          assert len(tests) == 2 and all(not list(t.iter("skipped")) and not list(t.iter("failure")) and not list(t.iter("error")) for t in tests)
+          PY
