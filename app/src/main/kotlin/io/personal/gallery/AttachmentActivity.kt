@@ -7,6 +7,7 @@ import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -60,7 +61,7 @@ class AttachmentActivity : ComponentActivity() {
         internal fun forDocument(context: Context, uri: Uri): Intent =
             Intent(context, AttachmentActivity::class.java)
                 .setAction(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "image/*")
+                .setData(uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
@@ -72,6 +73,7 @@ class AttachmentActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+        volumeControlStream = AudioManager.STREAM_MUSIC
         request = intent
         setContent {
             GalleryTheme {
@@ -92,7 +94,8 @@ class AttachmentActivity : ComponentActivity() {
 
 private sealed interface Preview {
     data object Loading : Preview
-    data class Ready(val bitmap: Bitmap) : Preview
+    data class Photo(val bitmap: Bitmap) : Preview
+    data class Video(val uri: Uri) : Preview
     data class Failed(val message: String) : Preview
 }
 
@@ -106,12 +109,13 @@ private fun AttachmentPreview(request: Intent, close: () -> Unit) {
     Box(Modifier.fillMaxSize().background(GalleryColors.ViewerBackground), contentAlignment = Alignment.Center) {
         when (val state = preview) {
             Preview.Loading -> CircularProgressIndicator()
-            is Preview.Ready -> ZoomableAsyncImage(
+            is Preview.Photo -> ZoomableAsyncImage(
                 model = state.bitmap,
                 contentDescription = "Открытое фото",
                 modifier = Modifier.fillMaxSize().testTag("attachment_photo"),
                 onClick = { controls = !controls },
             )
+            is Preview.Video -> AttachmentVideo(state.uri)
             is Preview.Failed -> Text(
                 state.message,
                 modifier = Modifier.safeDrawingPadding().padding(32.dp).testTag("attachment_error"),
@@ -122,7 +126,9 @@ private fun AttachmentPreview(request: Intent, close: () -> Unit) {
         if (controls) {
             IconButton(
                 onClick = close,
-                modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp)
+                modifier = Modifier.align(
+                    if (preview is Preview.Video) Alignment.TopStart else Alignment.BottomCenter,
+                ).safeDrawingPadding().padding(16.dp)
                     .background(GalleryColors.Surface.copy(alpha = 0.9f), CircleShape),
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = GalleryColors.PrimaryText)
@@ -141,12 +147,12 @@ internal fun Intent.attachmentUri(): Uri? {
     return uri?.takeIf { it.scheme == "content" && !it.authority.isNullOrBlank() }
 }
 
+private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mov", "3gp", "3g2", "mkv", "webm")
 private const val MAX_FILE_BYTES = 96L * 1024 * 1024
 private const val MAX_STREAM_BYTES = 24 * 1024 * 1024
 
 private fun loadPreview(context: Context, request: Intent): Preview {
-    val denied = Preview.Failed("Нет доступа к фото. Откройте его заново из исходного приложения.")
-    val tooLarge = Preview.Failed("Фото слишком большое для просмотра.")
+    val denied = Preview.Failed("Нет доступа к файлу. Откройте его заново из исходного приложения.")
     return try {
         val uri = request.attachmentUri() ?: return denied
         // Внешний провайдер должен выдать доступ именно к URI. Для системного MediaStore
@@ -155,6 +161,35 @@ private fun loadPreview(context: Context, request: Intent): Preview {
         val hasGrant = context.checkUriPermission(uri, Process.myPid(), Process.myUid(), read) ==
             PackageManager.PERMISSION_GRANTED
         if (!hasGrant && !(uri.authority == MediaStore.AUTHORITY && request.flags and read != 0)) return denied
+        val mime = request.type?.lowercase()
+        val providerMime = context.contentResolver.getType(uri)?.lowercase()
+        val isTypedVideo = mime?.startsWith("video/") == true ||
+            (mime?.startsWith("image/") != true && providerMime?.startsWith("video/") == true)
+        val isTypedImage = mime?.startsWith("image/") == true ||
+            (mime?.startsWith("video/") != true && providerMime?.startsWith("image/") == true)
+        val isNamedVideo = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase() in VIDEO_EXTENSIONS
+
+        when {
+            isTypedVideo || (!isTypedImage && isNamedVideo) -> Preview.Video(uri)
+            isTypedImage -> loadPhoto(context, uri, denied)
+            else -> {
+                // URI непрозрачен, а MIME общий. Проверяем байты фото или пробуем локальный видеофайл.
+                val photo = loadPhoto(context, uri, denied)
+                if (photo is Preview.Photo || photo == denied) photo else Preview.Video(uri)
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: SecurityException) {
+        denied
+    } catch (_: RuntimeException) {
+        Preview.Failed("Не удалось открыть файл. Повторите попытку из исходного приложения.")
+    }
+}
+
+private fun loadPhoto(context: Context, uri: Uri, denied: Preview.Failed): Preview {
+    val tooLarge = Preview.Failed("Фото слишком большое для просмотра.")
+    return try {
         val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r") ?: return denied
         descriptor.use { file ->
             val size = file.parcelFileDescriptor.statSize
@@ -180,7 +215,7 @@ private fun loadPreview(context: Context, request: Intent): Preview {
                     )
                 }
             }
-            Preview.Ready(bitmap)
+            Preview.Photo(bitmap)
         }
     } catch (e: CancellationException) {
         throw e
