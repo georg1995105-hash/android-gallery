@@ -17,6 +17,7 @@
   "concepts": 188,
   "logit_scale": 50.00431442260742,
   "top_k": 2,
-  "min_prob": 0.2
+  "min_prob": 0.2,
+  "relaxed_min_prob": 0.05
  }
 }

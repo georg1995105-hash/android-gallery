@@ -56,7 +56,7 @@ def scalar_scale(model_path, text_out, image_out, input_names):
         raise RuntimeError("Implausible logit scale")
     return scale
 
-def generate(bundle, concept_file, output, label, sha, top_k, min_prob):
+def generate(bundle, concept_file, output, label, sha, top_k, min_prob, relaxed_min_prob):
     model_path = bundle / "model.onnx"
     with model_path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
@@ -87,7 +87,7 @@ def generate(bundle, concept_file, output, label, sha, top_k, min_prob):
     meta = {"clip": {"model": label, "pretrained": "TinyCLIP", "size": 224,
                      "mean": preproc["image_mean"], "std": preproc["image_std"],
                      "dim": int(bank.shape[1]), "concepts": len(labels), "logit_scale": scale,
-                     "top_k": top_k, "min_prob": min_prob}}
+                     "top_k": top_k, "min_prob": min_prob, "relaxed_min_prob": relaxed_min_prob}}
     (output / "smart_meta.json").write_text(json.dumps(meta, indent=1) + "\n")
     image_session = sess(image_path)
     result = image_session.run(None, {"pixel_values": np.zeros((1, 3, 224, 224), dtype=np.float32)})[0]
@@ -107,8 +107,9 @@ def main():
     parser.add_argument("--sha", required=True)
     parser.add_argument("--top-k", type=int, default=2)
     parser.add_argument("--min-prob", type=float, default=0.20)
+    parser.add_argument("--relaxed-min-prob", type=float, default=0.05)
     a = parser.parse_args()
-    generate(a.bundle, a.concept_file, a.output, a.label, a.sha, a.top_k, a.min_prob)
+    generate(a.bundle, a.concept_file, a.output, a.label, a.sha, a.top_k, a.min_prob, a.relaxed_min_prob)
 
 if __name__ == "__main__":
     main()

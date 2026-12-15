@@ -106,7 +106,7 @@ class SearchIndexer(context: Context) {
 
     suspend fun search(query: String): List<SmartQuery.Hit> = withContext(kotlinx.coroutines.Dispatchers.Default) {
         ensureLoaded()
-        SmartQuery.search(query, entries.values, vocabulary, meta.topK, meta.minProb)
+        SmartQuery.search(query, entries.values, vocabulary, meta.topK, meta.minProb, meta.relaxedMinProb)
     }
 
     private suspend fun run(items: List<MediaItem>) {

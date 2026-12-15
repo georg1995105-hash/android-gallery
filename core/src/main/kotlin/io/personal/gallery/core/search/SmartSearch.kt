@@ -262,11 +262,14 @@ object SmartQuery {
 
     /**
      * Сначала строгое правило ([topK], [minProb]); если по содержимому и тексту ничего не нашлось — мягкое
-     * (среди трёх лучших понятий, вероятность от 0,08): лучше показать похожие снимки, чем пустой экран.
+     * (среди трёх лучших понятий, порог зависит от модели): лучше показать похожие снимки, чем пустой экран.
      */
-    fun search(query: String, entries: Collection<SearchEntry>, vocabulary: ConceptVocabulary, topK: Int, minProb: Float): List<Hit> {
+    fun search(
+        query: String, entries: Collection<SearchEntry>, vocabulary: ConceptVocabulary, topK: Int, minProb: Float,
+        relaxedMinProb: Float = 0.08f,
+    ): List<Hit> {
         val strict = search(query, entries, vocabulary, topK, minProb, relaxed = false)
-        return strict.ifEmpty { search(query, entries, vocabulary, max(topK, 3), min(minProb, 0.08f), relaxed = true) }
+        return strict.ifEmpty { search(query, entries, vocabulary, max(topK, 3), min(minProb, relaxedMinProb), relaxed = true) }
     }
 
     private fun search(query: String, entries: Collection<SearchEntry>, vocabulary: ConceptVocabulary, topK: Int, minProb: Float,

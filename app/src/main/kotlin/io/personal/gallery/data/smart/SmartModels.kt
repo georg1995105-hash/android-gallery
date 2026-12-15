@@ -69,13 +69,20 @@ object SmartAssets {
     }
 
     /** Параметры CLIP из smart_meta.json (размер входа, нормализация, правило понятий). */
-    class ClipMeta(val size: Int, val mean: FloatArray, val std: FloatArray, val dim: Int, val logitScale: Float, val topK: Int, val minProb: Float, val key: String)
+    class ClipMeta(
+        val size: Int, val mean: FloatArray, val std: FloatArray, val dim: Int, val logitScale: Float,
+        val topK: Int, val minProb: Float, val relaxedMinProb: Float, val key: String,
+    )
 
     fun clipMeta(context: Context): ClipMeta {
         val clip = JSONObject(text(context, META)).getJSONObject("clip")
         fun arr(name: String) = clip.getJSONArray(name).let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } }
-        return ClipMeta(clip.getInt("size"), arr("mean"), arr("std"), clip.getInt("dim"), clip.getDouble("logit_scale").toFloat(),
-            clip.getInt("top_k"), clip.getDouble("min_prob").toFloat(), "${clip.getString("model")}/${clip.getInt("concepts")}")
+        val relaxedMinProb = clip.optDouble("relaxed_min_prob", 0.08).toFloat().takeIf { it > 0f && it <= 1f } ?: 0.08f
+        return ClipMeta(
+            clip.getInt("size"), arr("mean"), arr("std"), clip.getInt("dim"), clip.getDouble("logit_scale").toFloat(),
+            clip.getInt("top_k"), clip.getDouble("min_prob").toFloat(), relaxedMinProb,
+            "${clip.getString("model")}/${clip.getInt("concepts")}",
+        )
     }
 
     /**

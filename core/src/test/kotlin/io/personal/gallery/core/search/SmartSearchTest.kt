@@ -79,6 +79,16 @@ class SmartSearchTest {
         assertTrue(text.single().byText)
     }
 
+    @Test fun modelMayLowerRelaxedThresholdWithoutChangingStrictSearch() {
+        fun cat(id: Long, score: Float) = SearchEntry(id, 1, 1, ByteArray(4), 1f, intArrayOf(0), floatArrayOf(score), "")
+        val weak = cat(1L, 0.052f)
+        val noise = cat(2L, 0.04f)
+        val strong = cat(3L, 0.4f)
+        assertTrue(SmartQuery.search("кошка", listOf(weak, noise), vocabulary, 2, 0.2f).isEmpty())
+        assertEquals(listOf(1L), SmartQuery.search("кошка", listOf(weak, noise), vocabulary, 2, 0.2f, 0.05f).map { it.id })
+        assertEquals(listOf(3L), SmartQuery.search("кошка", listOf(weak, noise, strong), vocabulary, 2, 0.2f, 0.05f).map { it.id })
+    }
+
     @Test fun indexRoundTripAndVersionGuard() {
         val (q, scale) = SearchEntry.quantize(floatArrayOf(0.5f, -0.25f, 0f, 0.1f))
         val e = SearchEntry(7, 123, 456, q, scale, intArrayOf(3, 1), floatArrayOf(0.7f, 0.2f), "Счёт 1452")
