@@ -8,6 +8,10 @@ on:
         description: 'Publish the verified personal APK as a public stable GitHub Release'
         type: boolean
         default: false
+      private_recipient_certificate:
+        description: 'Optional: base64 DER public certificate for encrypted APK delivery only'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -37,14 +41,21 @@ jobs:
       - name: Check signing policy (no private key)
         run: python3 -m unittest discover -s tools/signing -p 'test_*.py'
 
-      - name: Import and verify owner-provided key
+      - name: Validate private delivery settings
+        if: inputs.private_recipient_certificate != ''
         env:
-          GALLERY_KEYSTORE_B64: ${{ secrets.GALLERY_KEYSTORE_B64 }}
-          GALLERY_STORE_PASSWORD: ${{ secrets.GALLERY_STORE_PASSWORD }}
-          GALLERY_KEY_ALIAS: ${{ secrets.GALLERY_KEY_ALIAS }}
-          GALLERY_KEY_PASSWORD: ${{ secrets.GALLERY_KEY_PASSWORD }}
-          GALLERY_CERT_SHA256: ${{ vars.GALLERY_CERT_SHA256 }}
-        run: python3 tools/signing/prepare_personal_key.py
+          PRIVATE_CERT: ${{ inputs.private_recipient_certificate }}
+          PUBLISH_STABLE: ${{ inputs.publish_stable }}
+        run: |
+          set -euo pipefail
+          test "$PUBLISH_STABLE" = "false"
+          umask 077
+          printf '%s' "$PRIVATE_CERT" | base64 --decode > "$RUNNER_TEMP/gallery-recipient.der"
+          openssl x509 -inform DER -in "$RUNNER_TEMP/gallery-recipient.der" \
+            -checkend 0 -out "$RUNNER_TEMP/gallery-recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/gallery-recipient.pem" -noout -fingerprint -sha256
+          printf 'probe' | openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            "$RUNNER_TEMP/gallery-recipient.pem" > /dev/null
 
       - name: Fetch inpainting model (LaMa, float16 weights, SHA-256 verified)
         env:
@@ -61,6 +72,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tools/models/fetch_smart.sh
 
+      - name: Import and verify owner-provided key
+        env:
+          GALLERY_KEYSTORE_B64: ${{ secrets.GALLERY_KEYSTORE_B64 }}
+          GALLERY_STORE_PASSWORD: ${{ secrets.GALLERY_STORE_PASSWORD }}
+          GALLERY_KEY_ALIAS: ${{ secrets.GALLERY_KEY_ALIAS }}
+          GALLERY_KEY_PASSWORD: ${{ secrets.GALLERY_KEY_PASSWORD }}
+          GALLERY_CERT_SHA256: ${{ vars.GALLERY_CERT_SHA256 }}
+        run: python3 tools/signing/prepare_personal_key.py
+
       - name: Build with the personal key (no fallback)
         env:
           GALLERY_STORE_PASSWORD: ${{ secrets.GALLERY_STORE_PASSWORD }}
@@ -76,11 +96,33 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "gallery-personal-${GITHUB_RUN_NUMBER}.apk"
           sha256sum "gallery-personal-${GITHUB_RUN_NUMBER}.apk" > apk-sha256.txt
 
+      - name: Seal the verified APK for private delivery
+        if: inputs.private_recipient_certificate != ''
+        run: |
+          set -euo pipefail
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "gallery-personal-${GITHUB_RUN_NUMBER}.apk" -out "gallery-personal-${GITHUB_RUN_NUMBER}.apk.cms" \
+            "$RUNNER_TEMP/gallery-recipient.pem"
+          rm -- "gallery-personal-${GITHUB_RUN_NUMBER}.apk"
+
       - name: Remove private signing material
         if: always()
-        run: rm -f "$RUNNER_TEMP/gallery-personal.jks"
+        run: rm -f "$RUNNER_TEMP/gallery-personal.jks" "$RUNNER_TEMP/gallery-recipient.der" "$RUNNER_TEMP/gallery-recipient.pem"
+
+      - name: Upload the encrypted APK and public fingerprints
+        if: inputs.private_recipient_certificate != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gallery-private-${{ github.run_number }}
+          path: |
+            gallery-personal-${{ github.run_number }}.apk.cms
+            apk-sha256.txt
+            certificate-sha256.txt
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Upload only the verified APK and public fingerprints
+        if: inputs.private_recipient_certificate == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gallery-personal-${{ github.run_number }}
@@ -92,7 +134,7 @@ jobs:
           retention-days: 30
 
   publish-stable:
-    if: inputs.publish_stable && github.ref == 'refs/heads/main'
+    if: inputs.private_recipient_certificate == '' && inputs.publish_stable && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

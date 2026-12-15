@@ -1,0 +1,22 @@
+{
+ "clip": {
+  "model": "TinyCLIP-ViT-40M-32-Text-19M-LAION400M@737108a1-uint8",
+  "pretrained": "TinyCLIP",
+  "size": 224,
+  "mean": [
+   0.48145466,
+   0.4578275,
+   0.40821073
+  ],
+  "std": [
+   0.26862954,
+   0.26130258,
+   0.27577711
+  ],
+  "dim": 512,
+  "concepts": 188,
+  "logit_scale": 50.00431442260742,
+  "top_k": 2,
+  "min_prob": 0.2
+ }
+}

@@ -1,0 +1,43 @@
+Third-party models included in Gallery
+======================================
+
+Big-LaMa: Resolution-robust Large Mask Inpainting with Fourier Convolutions
+    Copyright the authors of LaMa; ONNX export by Carve.
+    Source: https://github.com/saic-mdal/lama
+    ONNX export: https://huggingface.co/Carve/LaMa-ONNX/tree/c3c0c9e468934d62e79c329e35d82dd09ff8c444
+    License: Apache License 2.0 (Apache-2.0.txt).
+    Gallery repacks the ONNX initializer weights in half precision and keeps float32 inference.
+
+SAM 2.1 Hiera Small
+    Copyright (c) Meta Platforms, Inc. and affiliates.
+    Source: https://github.com/facebookresearch/sam2
+    License: Apache License 2.0 (Apache-2.0.txt).
+    Gallery uses converted ONNX encoder/decoder files.
+
+VitTrack
+    Source: https://github.com/opencv/opencv_zoo/tree/main/models/object_tracking_vittrack
+    License: Apache License 2.0 (Apache-2.0.txt).
+
+PP-OCRv5 mobile detector and East Slavic mobile recognizer
+    Copyright the PaddlePaddle and PaddleOCR authors.
+    Sources: https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det
+             https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec
+    License: Apache License 2.0 (Apache-2.0.txt).
+    Gallery uses ONNX conversions and the East Slavic model dictionary.
+
+2xNomosUni_span_multijpg_ldl and 4xNomosUni_span_multijpg
+    Author: Philip Hofmann.
+    Sources: https://github.com/Phhofm/models/releases/tag/2xNomosUni_span_multijpg_ldl
+             https://github.com/Phhofm/models/releases/tag/4xNomosUni_span_multijpg
+    License: Creative Commons Attribution 4.0 International.
+    https://creativecommons.org/licenses/by/4.0/legalcode
+    Gallery converts the original weights to fixed-tile ONNX graphs for local use.
+
+TinyCLIP-ViT-40M-32-Text-19M-LAION400M
+    Copyright (c) Microsoft Corporation. Model by Kan Wu et al.
+    Source: https://huggingface.co/wkcn/TinyCLIP-ViT-40M-32-Text-19M-LAION400M
+    Source code/license: https://github.com/microsoft/Cream/tree/main/TinyCLIP
+    Quantized ONNX conversion by onnx-community:
+    https://huggingface.co/onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX/tree/737108a175dc6c043d9e64cf738baa91a272f7cb
+    License: MIT (TinyCLIP-MIT.txt).
+    Gallery isolates the vision tower and generates a new label bank using the matching text tower.

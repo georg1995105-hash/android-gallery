@@ -182,9 +182,13 @@ class SearchIndexer(context: Context) {
         if (!file.exists()) return
         val read = runCatching { DataInputStream(file.inputStream().buffered()).use { SearchIndexFormat.read(it) } }.getOrNull() ?: return
         val (key, list) = read
-        // Другой словарь или модель: тексты и векторы годятся, понятия пересчитываются из векторов (без снимков).
+        // Даже при прежнем размере векторы разных моделей несовместимы.
+        // Старый индекс заменится постепенно; снимки и пользовательские данные не затрагиваются.
+        if (key.substringBeforeLast('/') != meta.key.substringBeforeLast('/')) return
+        // При смене только словаря векторы и распознанный текст остаются пригодными.
         val rescore = key != meta.key
         for (e in list) {
+            if (e.embedding.size != meta.dim) continue
             entries[e.id] = if (!rescore) e else {
                 val top = ConceptScores.top(e.vector(), bank, meta.dim, meta.logitScale, 5)
                 SearchEntry(e.id, e.dateModified, e.size, e.embedding, e.scale, IntArray(top.size) { top[it].first },
