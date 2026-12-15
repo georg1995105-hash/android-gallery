@@ -7,7 +7,12 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
-        mavenCentral()
+        // Use Google's official Maven Central mirror only for the isolated signing runner.
+        if (System.getenv("GALLERY_SIGNING_CENTRAL_MIRROR") == "1") {
+            maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+        } else {
+            mavenCentral()
+        }
         gradlePluginPortal()
     }
 }
@@ -16,7 +21,12 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        mavenCentral()
+        // Use Google's official Maven Central mirror only for the isolated signing runner.
+        if (System.getenv("GALLERY_SIGNING_CENTRAL_MIRROR") == "1") {
+            maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+        } else {
+            mavenCentral()
+        }
     }
 }
 
