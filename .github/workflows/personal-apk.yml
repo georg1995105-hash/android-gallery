@@ -52,7 +52,8 @@ jobs:
           umask 077
           printf '%s' "$PRIVATE_CERT" | base64 --decode > "$RUNNER_TEMP/gallery-recipient.der"
           openssl x509 -inform DER -in "$RUNNER_TEMP/gallery-recipient.der" \
-            -checkend 0 -out "$RUNNER_TEMP/gallery-recipient.pem"
+            -out "$RUNNER_TEMP/gallery-recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/gallery-recipient.pem" -noout -checkend 0
           openssl x509 -in "$RUNNER_TEMP/gallery-recipient.pem" -noout -fingerprint -sha256
           printf 'probe' | openssl cms -encrypt -binary -aes-256-gcm -outform DER \
             "$RUNNER_TEMP/gallery-recipient.pem" > /dev/null
