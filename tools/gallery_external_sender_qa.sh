@@ -154,6 +154,30 @@ def morph(frame, verbose=False):
     if verbose:
         print("screen map", w,h,dict(colors),"\n"+"\n".join(rows),flush=True)
     return colors["Y"]>=12
+def video_pattern(frame):
+    # The fixture has a 36x20 blue box at (4,4) and a yellow backdrop on a 96x64 frame.
+    # Media3's controller applies a variable dark scrim. Compare chroma, not absolute brightness.
+    w,h,rgba=frame
+    video_h=w*64/96
+    video_y=(h-video_h)/2
+    def samples(x,y):
+        return [rgba[4*(dy*w+dx):4*(dy*w+dx)+3]
+                for dy in (int(y-8),int(y),int(y+8)) for dx in (int(x-8),int(x),int(x+8))]
+    blue=samples(w*.24, video_y+video_h*.23)
+    yellow=samples(w*.74, video_y+video_h*.23)
+    return (sum(b-max(r,g)>=15 for r,g,b in blue)>=6
+            and sum(min(r,g)-b>=19 and abs(r-g)<=65 for r,g,b in yellow)>=6)
+def video_position():
+    try:
+        adb("shell","uiautomator","dump","/sdcard/gallery-proof.xml",timeout=8)
+        text=adb("shell","cat","/sdcard/gallery-proof.xml").decode(errors="replace")
+        for t in re.findall(r"<node [^>]+",text):
+            if ":id/exo_position" not in t: continue
+            v=re.search(r'text="([0-9]+):([0-9]+)"',t)
+            if v: return int(v[1])*60+int(v[2])
+    except subprocess.SubprocessError:
+        pass
+    return 0
 def wait(condition, seconds=15):
     until=time.monotonic()+seconds
     while time.monotonic()<until:
@@ -183,7 +207,7 @@ def tap_play():
     w,h,_=capture()
     adb("shell","input","keyevent","KEYCODE_MEDIA_PLAY")
     time.sleep(.6)
-    if morph(capture()): return
+    if video_position()>=1: return
     try:
         adb("shell","uiautomator","dump","/sdcard/gallery-proof.xml",timeout=8)
         xml=adb("shell","cat","/sdcard/gallery-proof.xml").decode(errors="replace")
@@ -209,12 +233,20 @@ for kind,path in fixtures:
         assert wait(lambda:"io.personal.gallery.debug" in focus(),10),focus()
         read=("read "+path+" read-only").encode()
         assert wait(lambda:read in adb("logcat","-d","-s","AttachmentFixture:I"),8),"No content read"
-        ready=wait(lambda:morph(capture()),9)
-        if not ready and "video" in kind:
-            morph(capture(),verbose=True)
+        if "video" in kind:
+            if not wait(lambda:video_pattern(capture()),8):
+                w,h,_=capture()
+                # Tap outside the Play controls to clear a possible dimming overlay.
+                adb("shell","input","tap",str(int(w*.84)),str(int(h*.40)))
+                assert wait(lambda:video_pattern(capture()),5),"Video's two-color layout not visible"
+            print("DRAWN VIDEO PATTERN",kind,flush=True)
             tap_play()
-            ready=wait(lambda:morph(capture()),7)
-        assert ready,"No synthetic image or video was visible"
+            time.sleep(2.2)
+            elapsed=video_position()
+            print("PLAYBACK POSITION",kind,elapsed,flush=True)
+            assert elapsed>=1,"Video playback position did not advance"
+        else:
+            assert wait(lambda:morph(capture()),9),"No synthetic photograph was visible"
         adb("shell","input","keyevent","4")
         assert wait(lambda:"test.gallery.attachment.sender" in focus(),10),"Did not return to sender"
         print("CROSS UID + RENDERING + BACK: PASS",kind,flush=True)
