@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="attachment_path_suffix_supported">false</bool>
+</resources>

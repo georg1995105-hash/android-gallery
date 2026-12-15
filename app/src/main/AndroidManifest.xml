@@ -53,13 +53,104 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:mimeType="image/*" />
+                <data android:scheme="content" android:mimeType="video/*" />
             </intent-filter>
             <!-- SEND передаёт URI в EXTRA_STREAM / ClipData, а не в data. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+
+        <!-- Android 12 added pathSuffix. Disabled on older Android rather than matching every document. -->
+        <activity-alias
+            android:name=".NamedMediaAttachment"
+            android:targetActivity=".AttachmentActivity"
+            android:enabled="@bool/attachment_path_suffix_supported"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/plain" />
+                <data android:pathSuffix=".jpg" />
+                <data android:pathSuffix=".jpeg" />
+                <data android:pathSuffix=".png" />
+                <data android:pathSuffix=".webp" />
+                <data android:pathSuffix=".heic" />
+                <data android:pathSuffix=".heif" />
+                <data android:pathSuffix=".avif" />
+                <data android:pathSuffix=".gif" />
+                <data android:pathSuffix=".bmp" />
+                <data android:pathSuffix=".dng" />
+                <data android:pathSuffix=".mp4" />
+                <data android:pathSuffix=".m4v" />
+                <data android:pathSuffix=".mov" />
+                <data android:pathSuffix=".3gp" />
+                <data android:pathSuffix=".3g2" />
+                <data android:pathSuffix=".mkv" />
+                <data android:pathSuffix=".webm" />
+                <data android:pathSuffix=".JPG" />
+                <data android:pathSuffix=".JPEG" />
+                <data android:pathSuffix=".PNG" />
+                <data android:pathSuffix=".WEBP" />
+                <data android:pathSuffix=".HEIC" />
+                <data android:pathSuffix=".HEIF" />
+                <data android:pathSuffix=".AVIF" />
+                <data android:pathSuffix=".GIF" />
+                <data android:pathSuffix=".BMP" />
+                <data android:pathSuffix=".DNG" />
+                <data android:pathSuffix=".MP4" />
+                <data android:pathSuffix=".M4V" />
+                <data android:pathSuffix=".MOV" />
+                <data android:pathSuffix=".3GP" />
+                <data android:pathSuffix=".3G2" />
+                <data android:pathSuffix=".MKV" />
+                <data android:pathSuffix=".WEBM" />
+            </intent-filter>
+            <!-- No MIME type; filters with a type do not match this intent. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" />
+                <data android:pathSuffix=".jpg" />
+                <data android:pathSuffix=".jpeg" />
+                <data android:pathSuffix=".png" />
+                <data android:pathSuffix=".webp" />
+                <data android:pathSuffix=".heic" />
+                <data android:pathSuffix=".heif" />
+                <data android:pathSuffix=".avif" />
+                <data android:pathSuffix=".gif" />
+                <data android:pathSuffix=".bmp" />
+                <data android:pathSuffix=".dng" />
+                <data android:pathSuffix=".mp4" />
+                <data android:pathSuffix=".m4v" />
+                <data android:pathSuffix=".mov" />
+                <data android:pathSuffix=".3gp" />
+                <data android:pathSuffix=".3g2" />
+                <data android:pathSuffix=".mkv" />
+                <data android:pathSuffix=".webm" />
+                <data android:pathSuffix=".JPG" />
+                <data android:pathSuffix=".JPEG" />
+                <data android:pathSuffix=".PNG" />
+                <data android:pathSuffix=".WEBP" />
+                <data android:pathSuffix=".HEIC" />
+                <data android:pathSuffix=".HEIF" />
+                <data android:pathSuffix=".AVIF" />
+                <data android:pathSuffix=".GIF" />
+                <data android:pathSuffix=".BMP" />
+                <data android:pathSuffix=".DNG" />
+                <data android:pathSuffix=".MP4" />
+                <data android:pathSuffix=".M4V" />
+                <data android:pathSuffix=".MOV" />
+                <data android:pathSuffix=".3GP" />
+                <data android:pathSuffix=".3G2" />
+                <data android:pathSuffix=".MKV" />
+                <data android:pathSuffix=".WEBM" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

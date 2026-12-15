@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -38,23 +39,48 @@ class AttachmentTest {
         val pm = context.packageManager
         val match = pm.resolveActivity(intent.setPackage(context.packageName), PackageManager.MATCH_DEFAULT_ONLY)
             ?: return false
-        assertEquals(AttachmentActivity::class.java.name, match.activityInfo.name)
+        assertTrue(
+            match.activityInfo.name in setOf(AttachmentActivity::class.java.name, "io.personal.gallery.NamedMediaAttachment"),
+        )
         assertTrue(match.activityInfo.exported)
         assertNotNull(match.loadIcon(pm))
         return true
     }
 
     @Test
-    fun chooserMatchesPicturesButNotArbitraryDocuments() {
-        for (type in listOf("image/jpeg", "image/png", "image/webp", "image/avif", "image/heic", "image/*")) {
+    fun chooserMatchesPhotosAndVideosButNotArbitraryDocuments() {
+        val supported = listOf(
+            "image/jpeg", "image/png", "image/webp", "image/avif", "image/heic", "image/*",
+            "video/mp4", "video/quicktime", "video/webm", "video/x-matroska", "video/*",
+        )
+        for (type in supported) {
             assertTrue(type, resolves(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)))
             assertTrue(type, resolves(Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)))
         }
-        for (type in listOf("application/octet-stream", "application/pdf", "application/zip", "text/plain", "video/mp4")) {
+        for (type in listOf("application/octet-stream", "application/pdf", "application/zip", "text/plain", "audio/mpeg")) {
             assertFalse(type, resolves(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)))
             assertFalse(type, resolves(Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)))
         }
         assertFalse(resolves(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*")))
+    }
+
+    @Test
+    fun genericViewUsesAnActualMediaSuffixOnAndroid12OrNewer() {
+        for (file in listOf("image.jpg", "file.with.dots.JPG", "clip.mp4", "clip.MOV")) {
+            for (type in listOf("application/octet-stream", "text/plain", null)) {
+                val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri.buildUpon().appendPath(file).build(), type)
+                assertEquals("$file $type", Build.VERSION.SDK_INT >= 31, resolves(view))
+            }
+        }
+        for (file in listOf("zip.zip", "img.jpg.zip", "clip.mp4.pdf", "payload", "picture.jpg/child")) {
+            for (type in listOf("application/octet-stream", "text/plain", null)) {
+                val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri.buildUpon().appendEncodedPath(file).build(), type)
+                assertFalse("$file $type", resolves(view))
+            }
+        }
+        val photo = uri.buildUpon().appendPath("image.jpg").build()
+        assertFalse(resolves(Intent(Intent.ACTION_VIEW).setDataAndType(photo, "application/pdf")))
+        assertFalse(resolves(Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM, photo)))
     }
 
     @Test
@@ -91,8 +117,15 @@ class AttachmentTest {
         checkDocument("%PDF-1.6".toByteArray(), "attachment_error")
     }
 
+    @Test
+    fun manualOpenAndTypedViewDecodeVideoFramesWithoutChangingTheFile() {
+        val video = InstrumentationRegistry.getInstrumentation().context.assets.open("attachments/synthetic.mp4").use { it.readBytes() }
+        checkDocument(video, "attachment_video_frame")
+        checkDocument(video, "attachment_video_frame", "video/mp4")
+    }
+
     // Тестируем ровно тот Intent, который получает viewer после выбора файла в системном проводнике.
-    private fun checkDocument(bytes: ByteArray, expectedTag: String) {
+    private fun checkDocument(bytes: ByteArray, expectedTag: String, type: String? = null) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "gallery-test-${System.nanoTime()}.bin")
@@ -103,6 +136,7 @@ class AttachmentTest {
         try {
             checkNotNull(resolver.openOutputStream(document)).use { it.write(bytes) }
             val intent = AttachmentActivity.forDocument(context, document)
+            if (type != null) intent.setDataAndType(document, type)
             ActivityScenario.launch<AttachmentActivity>(intent).use {
                 compose.waitUntil(60_000) {
                     compose.onAllNodesWithTag(expectedTag).fetchSemanticsNodes().isNotEmpty()
