@@ -2,8 +2,13 @@ package io.personal.gallery.ui
 
 import io.personal.gallery.ui.tools.CleanupScreen
 import io.personal.gallery.ui.tools.LargeFilesScreen
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.personal.gallery.AppContainer
+import io.personal.gallery.AttachmentActivity
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.data.MediaAccess
 import io.personal.gallery.ui.common.BottomBar
@@ -84,6 +90,26 @@ fun GalleryRoot(
     val scope = rememberCoroutineScope()
     val ops = remember(launcher) { MediaOps(context, container, launcher, snackbar, scope) }
     val access by container.media.access.collectAsStateWithLifecycle()
+    // Непрозрачный URI с общим MIME нельзя отличить от документа в меню Android.
+    // Разрешаем выбрать такой файл вручную, но не регистрируем Галерею для всех документов.
+    val openDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            if (uri.scheme != "content" || uri.authority.isNullOrBlank()) {
+                ops.message("Не удалось открыть выбранный файл")
+            } else try {
+                context.startActivity(AttachmentActivity.forDocument(context, uri))
+            } catch (_: SecurityException) {
+                ops.message("Нет доступа к выбранному файлу")
+            }
+        }
+    }
+    fun openFile() {
+        try {
+            openDocument.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+            ops.message("Не удалось открыть список файлов")
+        }
+    }
 
     CompositionLocalProvider(LocalAppContainer provides container, LocalMediaOps provides ops) {
         var tab by rememberSaveable {
@@ -101,7 +127,10 @@ fun GalleryRoot(
             if (overlays.isNotEmpty()) overlays.removeAt(overlays.lastIndex)
         }
 
-        val menu = listOf(MenuAction("Настройки", "menu_settings") { overlays.add(Overlay.Settings) })
+        val menu = listOf(
+            MenuAction("Открыть файл", "menu_open_file", ::openFile),
+            MenuAction("Настройки", "menu_settings") { overlays.add(Overlay.Settings) },
+        )
 
         // Индекс поиска дополняется новыми снимками, только если поиском уже пользовались, и не сразу после запуска.
         val libraryNow by container.media.library.collectAsStateWithLifecycle()
@@ -121,7 +150,7 @@ fun GalleryRoot(
             ) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (access == MediaAccess.NONE) {
-                        PermissionScreen(canAskPermission, onRequestAccess)
+                        PermissionScreen(canAskPermission, onRequestAccess, ::openFile)
                     } else {
                         tabStates.SaveableStateProvider(tab.name) {
                             TabContent(
@@ -349,18 +378,23 @@ private fun PartialAccessBanner(onRequestAccess: () -> Unit) {
 }
 
 @Composable
-private fun PermissionScreen(canAsk: Boolean, onRequestAccess: () -> Unit) {
-    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+private fun PermissionScreen(canAsk: Boolean, onRequestAccess: () -> Unit, onOpenFile: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()),
+        propagateMinConstraints = true,
+    ) {
         EmptyState(
             Icons.Outlined.PhotoLibrary,
             "Нужен доступ к фото и видео",
-            "Галерея показывает медиафайлы с этого устройства. Ничего не отправляется в интернет." +
-                if (canAsk) "" else "\n\nДоступ отклонён — включите «Фото и видео» в настройках приложения.",
+            "Чтобы увидеть медиатеку, " +
+                (if (canAsk) "разрешите доступ." else "включите «Фото и видео» в настройках.") +
+                " Одно фото можно открыть и без него.",
             action = {
                 Button(
                     onClick = onRequestAccess,
                     colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
                 ) { Text(if (canAsk) "Разрешить доступ" else "Открыть настройки") }
+                TextButton(onClick = onOpenFile) { Text("Открыть файл") }
             },
         )
     }
