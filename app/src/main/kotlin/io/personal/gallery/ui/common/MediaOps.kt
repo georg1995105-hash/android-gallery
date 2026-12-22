@@ -146,8 +146,15 @@ class MediaOps(
             message("За один раз — не больше $MAX_BATCH файлов. Выберите меньше.")
             return
         }
+        val targets = items.distinctBy { it.volume to it.id }
+        // The current selection UI keys by media ID. Never mutate two different rows for one tap.
+        if (targets.distinctBy { it.id }.size != targets.size) {
+            message("У файлов на разных носителях совпали номера. Откройте нужный файл отдельно.")
+            onDone(false)
+            return
+        }
         val sender = try {
-            createSender(items.map(MediaStoreSource::uriOf))
+            createSender(targets.map(MediaStoreSource::uriOf))
         } catch (e: Exception) {
             onDone(false)
             message("Android отклонил запрос: ${e.message ?: e.javaClass.simpleName}")
@@ -160,7 +167,6 @@ class MediaOps(
                     onDone(false)
                     return@launch
                 }
-                val targets = items.distinctBy { it.volume to it.id }
                 val verified = confirmed(targets, remainingMatch)
                 if (remainingMatch == Match.NORMAL && verified != null && verified < targets.size) {
                     offerTrashRetry(targets, verified, doneLabel, onDone)

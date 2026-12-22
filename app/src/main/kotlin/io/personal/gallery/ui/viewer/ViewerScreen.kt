@@ -26,12 +26,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
@@ -126,6 +125,7 @@ fun ViewerScreen(
 
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     var interactions by remember { mutableIntStateOf(0) }
+    var trashPending by remember { mutableStateOf(false) }
     var holdChrome by remember { mutableStateOf(false) }
     var infoFor by remember { mutableStateOf<MediaItem?>(null) }
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
@@ -133,7 +133,7 @@ fun ViewerScreen(
     var showTracks by remember { mutableStateOf(false) }
     var dismissProgress by remember { mutableFloatStateOf(0f) }
     val videoPositions = remember { HashMap<Long, Long>() }
-    val hold = holdChrome || infoFor != null || confirmDelete != null || showTracks
+    val hold = trashPending || holdChrome || infoFor != null || confirmDelete != null || showTracks
 
     LaunchedEffect(chromeVisible, interactions, hold) {
         if (chromeVisible && !hold) {
@@ -208,9 +208,6 @@ fun ViewerScreen(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { onClose(current.id) }, modifier = Modifier.testTag("viewer_back")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = GalleryColors.PrimaryText)
-                }
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(
                         RuFormats.shortDate(current.sortTimeMs, zone),
@@ -236,6 +233,25 @@ fun ViewerScreen(
                         )
                     }
                 }
+                if (!isTrash) {
+                    IconButton(
+                        enabled = !trashPending,
+                        onClick = {
+                            if (!trashPending) {
+                                trashPending = true
+                                player?.pause()
+                                ops.moveToTrash(listOf(current)) {
+                                    // MediaStore refresh, not an optimistic hide, determines what stays visible.
+                                    trashPending = false
+                                    touch()
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("viewer_trash"),
+                    ) {
+                        Icon(Icons.Outlined.Delete, contentDescription = "В корзину", tint = GalleryColors.PrimaryText)
+                    }
+                }
                 val menu = buildList {
                     add(MenuAction("Сведения", "viewer_menu_info") { infoFor = current })
                     if (current.isVideo && player != null) {
@@ -259,20 +275,29 @@ fun ViewerScreen(
                     .navigationBarsPadding()
                     .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (isTrash) {
-                    ViewerAction(Icons.Outlined.RestoreFromTrash, "Восстановить", "viewer_restore") {
-                        ops.restore(listOf(current))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (isTrash) {
+                        ViewerAction(Icons.Outlined.RestoreFromTrash, "Восстановить", "viewer_restore") {
+                            ops.restore(listOf(current))
+                        }
+                    } else {
+                        ViewerAction(Icons.Outlined.Share, "Поделиться", "viewer_share") { ops.share(listOf(current)) }
                     }
-                    ViewerAction(Icons.Outlined.DeleteForever, "Удалить навсегда", "viewer_delete_forever") {
-                        confirmDelete = current
-                    }
-                } else {
-                    ViewerAction(Icons.Outlined.Share, "Поделиться", "viewer_share") { ops.share(listOf(current)) }
-                    ViewerAction(Icons.Outlined.Edit, "Изменить", "viewer_edit") { onEdit(current) }
-                    ViewerAction(Icons.Outlined.Delete, "В корзину", "viewer_trash") { ops.moveToTrash(listOf(current)) }
                 }
-                ViewerAction(Icons.Outlined.Info, "Сведения", "viewer_info") { infoFor = current }
+                IconButton(onClick = { onClose(current.id) }, modifier = Modifier.size(52.dp).testTag("viewer_back")) {
+                    Icon(Icons.Filled.Close, contentDescription = "Закрыть просмотр", tint = GalleryColors.PrimaryText)
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (isTrash) {
+                        ViewerAction(Icons.Outlined.DeleteForever, "Удалить навсегда", "viewer_delete_forever") {
+                            confirmDelete = current
+                        }
+                    } else {
+                        ViewerAction(Icons.Outlined.Edit, "Изменить", "viewer_edit") { onEdit(current) }
+                    }
+                }
             }
         }
     }
