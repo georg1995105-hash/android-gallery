@@ -37,7 +37,9 @@ public final class Proof extends Instrumentation {
                 boolean strict="candidate".equals(phase);
                 if(strict) verifyFavoriteMarker();
                 for (String entry:new String[]{"selection","viewer"}) {
-                    untrash(true); enterLarge(); target(true, entry.equals("selection"));
+                    if(entry.equals("viewer"))freshFoldersForViewer();
+                    untrash(true);check(normalVisible(true),"fixture video not visible in normal collection before "+entry);
+                    enterLarge();target(true, entry.equals("selection"));
                     prepareObservation();
                     waitTap(gallery,entry.equals("selection")?new String[]{"В корзину","Переместить в корзину","action_trash","selection_trash"}:new String[]{"В корзину","viewer_trash"},false);
                     boolean consent=waitForTrashConsent(true,strict);
@@ -171,23 +173,68 @@ public final class Proof extends Instrumentation {
         if(!clicked)touch(n,false);
         SystemClock.sleep(300);return true;
     }
-    void waitTap(String pkg,String[] names,boolean hold){
-        boolean tappedChrome=false; long begun=now();
-        for(long stop=begun+18000;now()<stop;){
-            AccessibilityNodeInfo n=get(x->pkg.equals(str(x.getPackageName()))&&has(x,names));
-            if(n!=null){touch(n,hold);return;}
-            if(!tappedChrome && (Arrays.asList(names).contains("viewer_trash") || Arrays.asList(names).contains("В избранное")) && now()>begun+1800) {
-                AccessibilityNodeInfo root=ui.getRootInActiveWindow(); if(root!=null && gallery(root)){touch(root,false);tappedChrome=true;}
-            }
-            if(!tryReadConsent())SystemClock.sleep(90);
+    boolean viewerScreen(){
+        if(get(x->gallery(x)&&(has(x,"viewer","viewer_pager","viewer_back","viewer_edit","Изменить","Пауза","Воспроизвести","В избранное","Убрать из избранного")
+                || rid(x).startsWith("video_")||rid(x).startsWith("photo_")||str(x.getClassName()).endsWith(".SurfaceView")||str(x.getClassName()).endsWith(".TextureView")))!=null)return true;
+        return false;
+    }
+    void backKey(){
+        ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),true);
+        ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK),true);
+    }
+    void freshFoldersForViewer(){
+        // The helper restores a MediaStore row using its own UID. Do not reuse the previous, possibly stale, filtered list.
+        for(int i=0;i<3;i++){
+            boolean tool=get(x->gallery(x)&&has(x,"tool_large","От самых больших"))!=null;
+            if(tool&&!isLargePage())return;
+            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            boolean selection=get(x->gallery(x)&&(str(x.getText()).startsWith("Выбрано:")||has(x,"Отменить выбор","Снять выделение")))!=null;
+            if(root==null||!gallery(root)||(!selection&&!isLargePage()&&!viewerScreen()))break;
+            backKey();SystemClock.sleep(350);
         }
-        throw new AssertionError("control not found: "+Arrays.toString(names));
+        // Confirm the actual entry tile (not the identically-named title or chip), without resetting app data.
+        for(long stop=now()+6000;now()<stop;){
+            if(!isLargePage()&&get(x->gallery(x)&&has(x,"tool_large","От самых больших"))!=null)return;
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("prior selection did not return to fresh Folders before viewer: "+routeSnapshot());
+    }
+    void tapContentSide(AccessibilityNodeInfo root){
+        Rect r=new Rect();root.getBoundsInScreen(r);float x=r.left+r.width()*.27f,y=r.top+r.height()*.39f;long d=now();
+        for(int a:new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}){
+            MotionEvent e=MotionEvent.obtain(d,now(),a,x,y,0);
+            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);check(ui.injectInputEvent(e,true),"viewer reveal touch");e.recycle();
+            if(a==MotionEvent.ACTION_DOWN)SystemClock.sleep(60);
+        }
+    }
+    void waitTap(String pkg,String[] names,boolean hold){
+        boolean needsViewer=Arrays.asList(names).contains("viewer_trash") || Arrays.asList(names).contains("В избранное");
+        long start=now(),lastReveal=0;int reveals=0;java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();
+        for(long stop=start+23000;now()<stop;){
+            AccessibilityNodeInfo n=get(x->pkg.equals(str(x.getPackageName()))&&has(x,names));
+            boolean collection=needsViewer&&isLargePage();
+            if(n!=null && (!needsViewer || !collection || viewerScreen())){touch(n,hold);return;}
+            if(needsViewer){
+                String snap=routeSnapshot();if(seen.size()<12)seen.add(snap);
+                AccessibilityNodeInfo r=ui.getRootInActiveWindow();
+                // VideoPage's central play target is not the surface chrome-toggle. Touch the safe side instead.
+                boolean transitioned=r!=null&&gallery(r)&&!collection && get(x->gallery(x)&&(has(x,"tool_large","От самых больших")||str(x.getText()).startsWith("Выбрано:"))) == null;
+                if((viewerScreen()||transitioned) && r!=null && now()-start>550 && now()-lastReveal>2200 && reveals<3){
+                    tapContentSide(r);lastReveal=now();reveals++;
+                }
+            }
+            if(!tryReadConsent())SystemClock.sleep(100);
+        }
+        throw new AssertionError("control not found: "+Arrays.toString(names)+" actual="+routeSnapshot()+" reveal="+reveals+" visited="+seen);
     }
     private void knownRoles(AccessibilityNodeInfo n,java.util.LinkedHashSet<String> roles,int depth){
         if(n==null||depth>32||roles.size()>22)return;
         if(n.isVisibleToUser()){
             String id=rid(n);
             if(permission(n)&&id.startsWith("permission_"))roles.add(id);
+            if(gallery(n)&&(id.startsWith("viewer_")||id.equals("viewer")||id.startsWith("video_")||id.startsWith("photo_")))roles.add(id.replaceAll("[0-9]+","#"));
+            if(gallery(n)&&(str(n.getClassName()).endsWith(".SurfaceView")||str(n.getClassName()).endsWith(".TextureView")))roles.add(str(n.getClassName()));
+            if(gallery(n)&&str(n.getText()).startsWith("Выбрано:"))roles.add("selection-mode");
             if(gallery(n))for(String s:new String[]{"Папки","Фото","Видео","Крупные файлы","От самых больших","Разрешить доступ","Открыть настройки","large_all","large_photo","large_video","viewer_trash","Закрыть","В корзину"})
                 if(has(n,s))roles.add(s);
         }
