@@ -29,15 +29,20 @@ public final class Proof extends Instrumentation {
             ui.setServiceInfo(info);
             check("io.personal.gallery.fixture".equals(ctx.getPackageName()), "wrong fixture");
             check(gallery!=null && !gallery.equals(ctx.getPackageName()), "invalid Gallery package");
-            String phase=arg.getString("phase");
+            String[] split=arg.getString("phase","").split("-",2);
+            String phase=split[0], scenario=split.length>1?split[1]:"";
             if ("seed".equals(phase)) { writeMedia(true); writeMedia(false); }
             else {
                 check("old".equals(phase) || "candidate".equals(phase), "invalid phase");
                 ui.setOnAccessibilityEventListener(e->{if(armed){for(CharSequence s:e.getText()) observe(str(s)); observe(str(e.getContentDescription()));}});
                 boolean strict="candidate".equals(phase);
-                if(strict) verifyFavoriteMarker();
-                for (String entry:new String[]{"selection","viewer"}) {
-                    if(entry.equals("viewer"))freshFoldersForViewer();
+                check(java.util.Arrays.asList("selection","viewer","mark","verify","cancel","feed").contains(scenario),"invalid scenario");
+                check(!scenario.equals("mark") || !strict,"cannot reset candidate marker");
+                check(!(scenario.equals("cancel")||scenario.equals("feed")) || strict,"candidate-only check");
+                if(scenario.equals("verify"))verifyFavoriteMarker();
+                if(scenario.equals("selection")||scenario.equals("viewer")){
+                    String entry=scenario;
+                    // run.sh launched a fresh real Gallery process for this independent entry point.
                     untrash(true);check(normalVisible(true),"fixture video not visible in normal collection before "+entry);
                     enterLarge();target(true, entry.equals("selection"));
                     prepareObservation();
@@ -58,16 +63,17 @@ public final class Proof extends Instrumentation {
                     // Restore solely this fixture-owned row via its own UID for the next identical entry point.
                     untrash(true);
                 }
-                if(!strict) createFavoriteMarker();
+                if(scenario.equals("mark"))createFavoriteMarker();
                 // Refusing Android consent must not touch the second fixture-owned item.
-                if (strict) {
+                if (scenario.equals("cancel")) {
                     openTab("Фото"); target(false,false); prepareObservation(); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
                     waitForTrashConsent(false,true); SystemClock.sleep(900); armed=false;
                     check(state(false)==0 && normalVisible(false) && !seenSuccess, "cancel changed photo or reported success");
                     out.putString("cancel","photo remained in normal collection");
-                    checkOfficialFeed();
+
                 }
             }
+            if("candidate".equals(phase)&&scenario.equals("feed"))checkOfficialFeed();
             out.putString("proof_ok","true"); finish(Activity.RESULT_OK,out);
         } catch(Throwable e) {
             armed=false; out.putString("fixture_error",e.getClass().getSimpleName()+": "+e.getMessage()); finish(Activity.RESULT_CANCELED,out);
@@ -177,27 +183,6 @@ public final class Proof extends Instrumentation {
         if(get(x->gallery(x)&&(has(x,"viewer","viewer_pager","viewer_back","viewer_edit","Изменить","Пауза","Воспроизвести","В избранное","Убрать из избранного")
                 || rid(x).startsWith("video_")||rid(x).startsWith("photo_")||str(x.getClassName()).endsWith(".SurfaceView")||str(x.getClassName()).endsWith(".TextureView")))!=null)return true;
         return false;
-    }
-    void backKey(){
-        ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),true);
-        ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK),true);
-    }
-    void freshFoldersForViewer(){
-        // The helper restores a MediaStore row using its own UID. Do not reuse the previous, possibly stale, filtered list.
-        for(int i=0;i<3;i++){
-            boolean tool=get(x->gallery(x)&&has(x,"tool_large","От самых больших"))!=null;
-            if(tool&&!isLargePage())return;
-            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
-            boolean selection=get(x->gallery(x)&&(str(x.getText()).startsWith("Выбрано:")||has(x,"Отменить выбор","Снять выделение")))!=null;
-            if(root==null||!gallery(root)||(!selection&&!isLargePage()&&!viewerScreen()))break;
-            backKey();SystemClock.sleep(350);
-        }
-        // Confirm the actual entry tile (not the identically-named title or chip), without resetting app data.
-        for(long stop=now()+6000;now()<stop;){
-            if(!isLargePage()&&get(x->gallery(x)&&has(x,"tool_large","От самых больших"))!=null)return;
-            SystemClock.sleep(100);
-        }
-        throw new AssertionError("prior selection did not return to fresh Folders before viewer: "+routeSnapshot());
     }
     void tapContentSide(AccessibilityNodeInfo root){
         Rect r=new Rect();root.getBoundsInScreen(r);float x=r.left+r.width()*.27f,y=r.top+r.height()*.39f;long d=now();
