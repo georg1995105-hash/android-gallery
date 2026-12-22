@@ -60,6 +60,7 @@ public final class Proof extends Instrumentation {
                     waitForTrashConsent(false,true); SystemClock.sleep(900); armed=false;
                     check(state(false)==0 && normalVisible(false) && !seenSuccess, "cancel changed photo or reported success");
                     out.putString("cancel","photo remained in normal collection");
+                    checkOfficialFeed();
                 }
             }
             out.putString("proof_ok","true"); finish(Activity.RESULT_OK,out);
@@ -222,6 +223,34 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("bottom tab not found: "+name);
     }
+    // No mock or launcher shortcut: open the real menu and check the official public feed on the same installation.
+    void checkOfficialFeed(){
+        openTab("Папки");
+        waitTap(gallery,new String[]{"Ещё"},false);
+        waitTap(gallery,new String[]{"Настройки"},false);
+        long end=now()+18000;
+        AccessibilityNodeInfo button=null;
+        while(now()<end){
+            button=get(x->gallery(x)&&x.isVisibleToUser()&&has(x,"Проверить обновления"));
+            if(button!=null)break;
+            AccessibilityNodeInfo list=get(x->gallery(x)&&x.isVisibleToUser()&&x.isScrollable());
+            if(list!=null)list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+            SystemClock.sleep(350);
+        }
+        check(button!=null,"Settings update action not visible after scrolling");
+        touch(button,false);
+        end=now()+65000;
+        boolean actual=false;
+        while(now()<end){
+            actual=get(x->gallery(x)&&x.isVisibleToUser()&&has(x,"Установлена актуальная версия."))!=null;
+            if(actual)break;
+            SystemClock.sleep(180);
+        }
+        check(actual,"Official public feed did not report current version to the unopened signed candidate");
+        waitTap(gallery,new String[]{"Закрыть"},false);
+        out.putString("updater_feed","real HTTPS stable feed: candidate current; no update installed by this readback");
+    }
+
     void createFavoriteMarker(){
         openTab("Избранное");
         check(get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Фото,"))==null,
