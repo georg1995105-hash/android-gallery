@@ -124,6 +124,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDiagnostics: () -> Unit) {
             LocalDataBackupControls()
 
             SectionTitle("О приложении")
+            GalleryUpdateControl()
             Text("Галерея ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = GalleryColors.PrimaryText, fontSize = 15.sp)
             Text(
                 (if (BuildConfig.PERSONAL_SIGNING) "Личная подпись владельца. " else "Тестовая сборка с тестовой подписью. ") +
