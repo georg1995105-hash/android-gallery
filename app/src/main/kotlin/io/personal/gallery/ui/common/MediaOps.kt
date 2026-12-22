@@ -34,8 +34,11 @@ class SystemRequestLauncher internal constructor() {
     private var pending: ((Boolean) -> Unit)? = null
 
     fun launch(sender: IntentSender, onResult: (Boolean) -> Unit) {
+        check(pending == null) { "Завершите предыдущую операцию" }
+        val active = checkNotNull(launcher) { "Окно подтверждения Android недоступно" }
         pending = onResult
-        launcher?.launch(IntentSenderRequest.Builder(sender).build())
+        try { active.launch(IntentSenderRequest.Builder(sender).build()) }
+        catch (e: Exception) { pending = null; throw e }
     }
 
     internal fun deliver(ok: Boolean) {
@@ -137,36 +140,52 @@ class MediaOps(
         doneLabel: String,
         createSender: (List<Uri>) -> IntentSender,
     ) {
-        if (items.isEmpty()) return
+        if (items.isEmpty()) { onDone(false); return }
         if (items.size > MAX_BATCH) {
+            onDone(false)
             message("За один раз — не больше $MAX_BATCH файлов. Выберите меньше.")
             return
         }
         val sender = try {
             createSender(items.map(MediaStoreSource::uriOf))
         } catch (e: Exception) {
+            onDone(false)
             message("Android отклонил запрос: ${e.message ?: e.javaClass.simpleName}")
             return
         }
-        launcher.launch(sender) { ok ->
+        try { launcher.launch(sender) { ok ->
             scope.launch {
                 if (!ok) {
                     message("Отменено — файлы не изменены")
                     onDone(false)
                     return@launch
                 }
-                val ids = items.map { it.id }
-                val remaining = withContext(Dispatchers.IO) {
-                    runCatching { MediaStoreSource.countMatching(resolver, ids, remainingMatch) }.getOrDefault(0)
+                val targets = items.distinctBy { it.volume to it.id }
+                val confirmed = withContext(Dispatchers.IO) {
+                    var found: Int? = null
+                    for (pause in longArrayOf(0, 100, 250, 500, 1000, 1500)) {
+                        if (pause != 0L) kotlinx.coroutines.delay(pause)
+                        found = try {
+                            MediaStoreSource.verifiedCount(context, targets, remainingMatch)
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                          catch (_: Exception) { null }
+                        if (found == targets.size) break
+                    }
+                    found
                 }
-                val done = items.size - remaining
-                message(
-                    if (remaining == 0) "$doneLabel: ${files(done)}"
-                    else "Выполнено для $done из ${items.size}",
-                )
+                val complete = confirmed == targets.size
+                message(when {
+                    complete -> "$doneLabel: ${files(targets.size)}"
+                    confirmed == null -> "Не удалось проверить результат в медиатеке Android"
+                    confirmed == 0 -> "Android не подтвердил операцию. Проверьте файл и попробуйте снова."
+                    else -> "$doneLabel: $confirmed из ${targets.size}. Остальные файлы не подтверждены."
+                })
                 container.media.requestRefresh()
-                onDone(done > 0)
+                onDone(complete)
             }
+        } } catch (e: Exception) {
+            message(e.message ?: "Не удалось открыть подтверждение Android")
+            onDone(false)
         }
     }
 

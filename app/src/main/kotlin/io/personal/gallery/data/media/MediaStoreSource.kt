@@ -40,11 +40,12 @@ object MediaStoreSource {
     /** Фото и видео: обычные ([trashed] = false) или находящиеся в системной корзине. */
     fun query(resolver: ContentResolver, trashed: Boolean, nowMs: Long = System.currentTimeMillis()): List<MediaItem> {
         val args = Bundle().apply {
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, mediaSelection)
-            if (trashed) putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY)
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "($mediaSelection) AND ${MediaStore.MediaColumns.IS_TRASHED} = ${if (trashed) 1 else 0}")
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
         }
         val out = ArrayList<MediaItem>()
-        resolver.query(collection, projection, args, null)?.use { c ->
+        checkNotNull(resolver.query(collection, projection, args, null)) { "Медиатека не ответила" }.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
             val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
             val iMime = c.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
@@ -115,9 +116,51 @@ object MediaStoreSource {
                     Match.ANY -> putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
                 }
             }
-            resolver.query(collection, arrayOf(MediaStore.Files.FileColumns._ID), args, null)?.use { total += it.count }
+            checkNotNull(resolver.query(collection, arrayOf(MediaStore.Files.FileColumns._ID), args, null)) { "Медиатека не ответила" }.use { total += it.count }
         }
         return total
+    }
+
+    /** Read actual provider flags on each original physical volume, never subtract global IDs. */
+    fun verifiedCount(context: Context, items: List<MediaItem>, previous: Match): Int {
+        val volumes = MediaStore.getExternalVolumeNames(context)
+        var confirmed = 0
+        for ((volume, group) in items.groupBy { it.volume }) {
+            check(volume in volumes) { "Том недоступен" }
+            for (chunk in group.map { it.id }.distinct().chunked(300)) {
+                val args = Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                    putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
+                        "${MediaStore.Files.FileColumns._ID} IN (${chunk.joinToString(",") { "?" }})")
+                    putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, chunk.map { it.toString() }.toTypedArray())
+                }
+                val rows = mutableMapOf<Long, Boolean>()
+                val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.IS_TRASHED)
+                val cursor = context.contentResolver.query(MediaStore.Files.getContentUri(volume), projection, args, null)
+                    ?: error("Медиатека не ответила")
+                cursor.use { c ->
+                    val id = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                    val trash = c.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_TRASHED)
+                    while (c.moveToNext()) {
+                        val key = c.getLong(id)
+                        if (key in chunk && !c.isNull(trash)) rows[key] = c.getInt(trash) != 0
+                        else if (key in chunk) error("Неизвестный статус файла")
+                    }
+                }
+                confirmed += when (previous) {
+                    Match.NORMAL -> chunk.count { rows[it] == true }
+                    Match.TRASHED -> chunk.count { rows[it] == false }
+                    Match.ANY -> {
+                        check(io.personal.gallery.data.Permissions.current(context) == io.personal.gallery.data.MediaAccess.FULL) {
+                            "Ограниченный доступ к медиатеке"
+                        }
+                        chunk.count { it !in rows }
+                    }
+                }
+            }
+        }
+        check(items.map { it.volume }.distinct().all(MediaStore.getExternalVolumeNames(context)::contains)) { "Том недоступен" }
+        return confirmed
     }
 
     /** Отпечаток состояния медиабазы: версия + поколения всех внешних томов (API 30+). */
