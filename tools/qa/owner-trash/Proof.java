@@ -1,0 +1,212 @@
+package io.personal.gallery.fixture;
+
+import android.app.*;
+import android.content.*;
+import android.database.Cursor;
+import android.graphics.*;
+import android.net.Uri;
+import android.os.*;
+import android.provider.MediaStore;
+import android.view.*;
+import android.view.accessibility.*;
+import java.io.*;
+import java.util.*;
+import java.util.function.Predicate;
+
+/** Separate producer UID, never instrument or sign as the Gallery. Only its synthetic rows are touched. */
+public final class Proof extends Instrumentation {
+    Bundle arg, out = new Bundle();
+    UiAutomation ui;
+    Context ctx;
+    String gallery;
+    volatile boolean armed, seenZero, seenSuccess;
+    @Override public void onCreate(Bundle b) { super.onCreate(b); arg=b; start(); }
+    @Override public void onStart() {
+        try {
+            ctx=getTargetContext(); ui=getUiAutomation(); gallery=arg.getString("gallery");
+            check("io.personal.gallery.fixture".equals(ctx.getPackageName()), "wrong fixture");
+            check(gallery!=null && !gallery.equals(ctx.getPackageName()), "invalid Gallery package");
+            String phase=arg.getString("phase");
+            if ("seed".equals(phase)) { writeMedia(true); writeMedia(false); }
+            else {
+                check("old".equals(phase) || "candidate".equals(phase), "invalid phase");
+                ui.setOnAccessibilityEventListener(e->{if(armed){for(CharSequence s:e.getText()) observe(str(s)); observe(str(e.getContentDescription()));}});
+                boolean strict="candidate".equals(phase);
+                for (String entry:new String[]{"selection","viewer"}) {
+                    untrash(true); enterLarge(); target(true, entry.equals("selection"));
+                    waitTap(gallery,entry.equals("selection")?new String[]{"В корзину","Переместить в корзину","action_trash","selection_trash"}:new String[]{"В корзину","viewer_trash"},false);
+                    waitForTrashConsent(true);
+                    boolean actual=false;
+                    long until=SystemClock.uptimeMillis()+8000;
+                    while (SystemClock.uptimeMillis()<until) {
+                        scan(ui.getRootInActiveWindow(),0);
+                        actual=state(true)==1;
+                        if ((seenZero || seenSuccess) && actual) break;
+                        SystemClock.sleep(80);
+                    }
+                    armed=false;
+                    boolean normal=normalVisible(true);
+                    out.putString(entry,"is_trashed="+actual+"; visible_in_normal="+normal+"; old_zero="+seenZero+"; success_feedback="+seenSuccess);
+                    if (strict) check(actual && !normal && seenSuccess && !seenZero,"candidate did not report and perform trash: "+out.getString(entry));
+                    // Restore solely this fixture-owned row via its own UID for the next identical entry point.
+                    untrash(true);
+                }
+                // Refusing Android consent must not touch the second fixture-owned item.
+                if (strict) {
+                    enterLarge(); target(false,false); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
+                    waitForTrashConsent(false); SystemClock.sleep(900); armed=false;
+                    check(state(false)==0 && normalVisible(false) && !seenSuccess, "cancel changed photo or reported success");
+                    out.putString("cancel","photo remained in normal collection");
+                }
+            }
+            out.putString("proof_ok","true"); finish(Activity.RESULT_OK,out);
+        } catch(Throwable e) {
+            armed=false; out.putString("fixture_error",e.getClass().getSimpleName()+": "+e.getMessage()); finish(Activity.RESULT_CANCELED,out);
+        }
+    }
+    void check(boolean c,String m) { if(!c)throw new AssertionError(m); }
+    static String str(CharSequence s){return s==null?"":s.toString();}
+    Uri uri(boolean video) {
+        String s=ctx.getSharedPreferences("proof",0).getString(video?"video":"photo",null);
+        check(s!=null,"missing fixture URI"); return Uri.parse(s);
+    }
+    void writeMedia(boolean v) throws Exception {
+        ContentValues cv=new ContentValues();
+        cv.put("_display_name",v?"gallery-qa-external-135.mp4":"gallery-qa-external.png");
+        cv.put("mime_type",v?"video/mp4":"image/png"); cv.put("relative_path",v?"Movies/GalleryQA/":"Pictures/GalleryQA/");
+        cv.put("is_pending",1);
+        Uri base=v?MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY):MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        Uri u=ctx.getContentResolver().insert(base,cv); check(u!=null,"fixture insert");
+        try (OutputStream os=ctx.getContentResolver().openOutputStream(u,"w")) {
+            if (v) {
+                byte[] tmp=new byte[65536]; long n=0;
+                try(InputStream is=ctx.getAssets().open("clip.mp4")) {int k;while((k=is.read(tmp))!=-1){os.write(tmp,0,k);n+=k;}}
+                // Valid ISO BMFF free atom; exact size matches the reported selected video.
+                int padding=Math.toIntExact(135L*1024*1024-n); check(padding>=8,"sample too large");
+                DataOutputStream d=new DataOutputStream(os);d.writeInt(padding);d.writeBytes("free");
+                Arrays.fill(tmp,(byte)0);for(int rem=padding-8;rem>0;rem-=Math.min(tmp.length,rem))os.write(tmp,0,Math.min(tmp.length,rem));
+            } else {
+                Bitmap b=Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888); b.eraseColor(0xff335577);
+                check(b.compress(Bitmap.CompressFormat.PNG,100,os),"synthetic PNG"); b.recycle();
+            }
+        }
+        cv.clear(); cv.put("is_pending",0); check(ctx.getContentResolver().update(u,cv,null,null)==1,"fixture publish");
+        check(ctx.getSharedPreferences("proof",0).edit().putString(v?"video":"photo",u.toString()).commit(),"store fixture URI");
+        check(state(v)==0,"seed not visible"); out.putString(v?"video_id":"photo_id",u.getLastPathSegment());
+    }
+    int state(boolean v) {
+        Bundle b=new Bundle();b.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE);
+        try(Cursor c=ctx.getContentResolver().query(uri(v),new String[]{"is_trashed","owner_package_name","_size","_display_name"},b,null)){
+            check(c!=null && c.moveToFirst(),"fixture proof row lost");
+            check(ctx.getPackageName().equals(c.getString(1)), "unexpected owner");
+            if(v)check(c.getLong(2)==135L*1024*1024,"wrong fixture size");
+            return c.getInt(0);
+        }
+    }
+    boolean normalVisible(boolean v) {
+        Bundle b=new Bundle(); b.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED,MediaStore.MATCH_EXCLUDE);
+        try(Cursor c=ctx.getContentResolver().query(uri(v),new String[]{"_id"},b,null)){check(c!=null,"null normal query");return c.moveToFirst();}
+    }
+    void untrash(boolean v) {
+        if(state(v)==0)return;
+        ContentValues cv=new ContentValues();cv.put("is_trashed",0);
+        check(ctx.getContentResolver().update(uri(v),cv,null,null)==1 && state(v)==0,"could not reset only this owned fixture");
+        SystemClock.sleep(500);
+    }
+    long now(){return SystemClock.uptimeMillis();}
+    String rid(AccessibilityNodeInfo n){String s=str(n.getViewIdResourceName());return s.substring(s.lastIndexOf('/')+1);}
+    boolean has(AccessibilityNodeInfo n,String... names){
+        String t=str(n.getText()),d=str(n.getContentDescription()),r=rid(n);
+        for(String s:names)if(t.equalsIgnoreCase(s)||d.equalsIgnoreCase(s)||r.equals(s))return true;
+        return false;
+    }
+    AccessibilityNodeInfo find(AccessibilityNodeInfo n,Predicate<AccessibilityNodeInfo> p,int depth){
+        if(n==null || depth>35)return null;
+        if(n.isVisibleToUser()&&p.test(n))return n;
+        for(int i=0;i<n.getChildCount();i++){AccessibilityNodeInfo found=find(n.getChild(i),p,depth+1);if(found!=null)return found;}
+        return null;
+    }
+    AccessibilityNodeInfo get(Predicate<AccessibilityNodeInfo> p){return find(ui.getRootInActiveWindow(),p,0);}
+    void touch(AccessibilityNodeInfo n,boolean hold){
+        Rect r=new Rect();n.getBoundsInScreen(r);check(r.width()>0&&r.height()>0,"empty control bounds");
+        long d=now();
+        for(int action:new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}){
+            MotionEvent e=MotionEvent.obtain(d,now(),action,r.exactCenterX(),r.exactCenterY(),0);
+            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);check(ui.injectInputEvent(e,true),"touch injection");e.recycle();
+            if(action==MotionEvent.ACTION_DOWN)SystemClock.sleep(hold?850:55);
+        }
+    }
+    boolean gallery(AccessibilityNodeInfo n){return gallery.equals(str(n.getPackageName()));}
+    boolean permission(AccessibilityNodeInfo n){return str(n.getPackageName()).endsWith(".permissioncontroller");}
+    boolean mediaDialog(AccessibilityNodeInfo n){
+        String p=str(n.getPackageName());return p.equals("com.android.providers.media") || p.equals("com.android.providers.media.module") || p.equals("com.google.android.providers.media.module");
+    }
+    boolean tryReadConsent() {
+        AccessibilityNodeInfo n=get(x->permission(x)&&has(x,"permission_allow_all_button","Allow all","Allow all photos and videos","Разрешить все","Разрешить всё","Разрешить доступ ко всем фото и видео"));
+        if(n==null)n=get(x->gallery(x)&&has(x,"Предоставить доступ","Разрешить доступ","Дать доступ","Разрешить доступ к фото и видео","grant_access"));
+        if(n==null)n=get(x->gallery(x)&&(str(x.getText()).startsWith("Предоставить доступ к")||str(x.getText()).startsWith("Разрешить доступ к")));
+        if(n==null)return false; touch(n,false); SystemClock.sleep(250); return true;
+    }
+    void waitTap(String pkg,String[] names,boolean hold){
+        boolean tappedChrome=false; long begun=now();
+        for(long stop=begun+18000;now()<stop;){
+            AccessibilityNodeInfo n=get(x->pkg.equals(str(x.getPackageName()))&&has(x,names));
+            if(n!=null){touch(n,hold);return;}
+            if(!tappedChrome && Arrays.asList(names).contains("viewer_trash") && now()>begun+1800) {
+                AccessibilityNodeInfo root=ui.getRootInActiveWindow(); if(root!=null && gallery(root)){touch(root,false);tappedChrome=true;}
+            }
+            if(!tryReadConsent())SystemClock.sleep(90);
+        }
+        throw new AssertionError("control not found: "+Arrays.toString(names));
+    }
+    void enterLarge(){
+        // Walk normal navigation, without clearing Gallery data or making it the default system gallery.
+        for(int attempts=0;attempts<7;attempts++){
+            long stop=now()+2500;
+            while(now()<stop){
+                if(tryReadConsent())continue;
+                AccessibilityNodeInfo large=get(x->gallery(x)&&has(x,"large_all","large_photo","large_video"));
+                if(large!=null)return;
+                AccessibilityNodeInfo tool=get(x->gallery(x)&&has(x,"Крупные файлы","tool_large"));
+                if(tool!=null){touch(tool,false);SystemClock.sleep(100);return;}
+                AccessibilityNodeInfo folders=get(x->gallery(x)&&has(x,"Папки","tab_folders"));
+                if(folders!=null){touch(folders,false);SystemClock.sleep(200);continue;}
+                AccessibilityNodeInfo actual=get(x->gallery(x)&&(rid(x).equals("large_all")||has(x,"От самых больших")));
+                if(actual!=null)return;
+                SystemClock.sleep(110);
+            }
+            KeyEvent down=new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),up=new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK);
+            ui.injectInputEvent(down,true);ui.injectInputEvent(up,true);SystemClock.sleep(250);
+        }
+        throw new AssertionError("could not reach Папки → Крупные файлы through Gallery UI");
+    }
+    void target(boolean v, boolean hold){
+        String id="media_"+uri(v).getLastPathSegment();
+        for(long stop=now()+14000;now()<stop;){
+            AccessibilityNodeInfo n=get(x-> {
+                if(!gallery(x))return false;
+                String d=str(x.getContentDescription());return rid(x).equals(id)||(v?d.startsWith("Видео,")&&d.contains("135"):d.startsWith("Фото,"));
+            });
+            if(n!=null){touch(n,hold);return;} SystemClock.sleep(90);
+        }
+        throw new AssertionError("synthetic visible tile not found "+id);
+    }
+    void observe(String s){
+        String t=s.toLowerCase(Locale.ROOT);
+        if(t.contains("выполнено для 0 из 1"))seenZero=true;
+        if(t.contains("перемещено в корзину")||t.contains("перемещён в корзину")||t.contains("перемещен в корзину"))seenSuccess=true;
+    }
+    void scan(AccessibilityNodeInfo n,int d){
+        if(n==null || d>32)return; if(gallery(n)){observe(str(n.getText()));observe(str(n.getContentDescription()));}
+        for(int i=0;i<n.getChildCount();i++)scan(n.getChild(i),d+1);
+    }
+    void waitForTrashConsent(boolean allow){
+        seenZero=false;seenSuccess=false;
+        for(long stop=now()+10000;now()<stop;){
+            AccessibilityNodeInfo dialog=get(x->mediaDialog(x)&&(str(x.getText()).toLowerCase(Locale.ROOT).contains("trash")||str(x.getText()).toLowerCase(Locale.ROOT).contains("корзин")));
+            AccessibilityNodeInfo btn=get(x->mediaDialog(x)&&(allow?has(x,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(x,"button2","negative","Cancel","Отмена","Deny","Не разрешать")));
+            if(dialog!=null&&btn!=null){ armed=true;touch(btn,false);return; } SystemClock.sleep(75);
+        }
+        throw new AssertionError("no Android MediaProvider trash confirmation; never auto-grant or treat missing consent as pass");
+    }
+}
