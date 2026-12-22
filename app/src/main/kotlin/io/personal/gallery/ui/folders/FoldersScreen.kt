@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import io.personal.gallery.core.SmartFolderOrder
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
@@ -72,9 +74,10 @@ private data class FolderCard(val source: MediaSource, val title: String, val co
 @Composable
 fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit, onTool: (Overlay) -> Unit = {}) {
     var open by rememberSaveable { mutableStateOf<MediaSource?>(null) }
+    val overviewState = rememberLazyGridState()
     val current = open
     if (current == null) {
-        FoldersOverview(menu = menu, onOpenFolder = { open = it }, onTool = onTool)
+        FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onTool = onTool)
     } else {
         BackHandler { open = null }
         MediaCollectionScreen(
@@ -104,16 +107,21 @@ private fun titleOf(source: MediaSource): String = when (source) {
 }
 
 @Composable
-private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) -> Unit, onTool: (Overlay) -> Unit) {
+private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpenFolder: (MediaSource) -> Unit, onTool: (Overlay) -> Unit) {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
-    val cards = remember(library.folders, library.photosInfo, library.videosInfo) {
+    val smart by container.settings.smartFolders.collectAsStateWithLifecycle()
+    val visits by container.settings.folderVisits.collectAsStateWithLifecycle()
+    val cards = remember(library.folders, library.photosInfo, library.videosInfo, smart, visits) {
         buildList {
             val photos = library.photosInfo
             val videos = library.videosInfo
             photos.cover?.let { add(FolderCard(MediaSource.AllPhotos, "Все фото", photos.count, photos.sizeBytes, it)) }
             videos.cover?.let { add(FolderCard(MediaSource.AllVideos, "Все видео", videos.count, videos.sizeBytes, it)) }
-            library.folders.forEach { f ->
+            val physical = if (!smart) library.folders else SmartFolderOrder.sort(
+                library.folders, visits, System.currentTimeMillis(), { it.bucketId }, { it.latestMs },
+            )
+            physical.forEach { f ->
                 add(FolderCard(MediaSource.Bucket(f.bucketId, f.name), f.name, f.count, f.sizeBytes, f.cover))
             }
         }
@@ -122,10 +130,13 @@ private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) 
     val columns = if (config.smallestScreenWidthDp >= 600) (config.screenWidthDp / 200).coerceIn(3, 5) else 2
     val cellPx = with(LocalDensity.current) { (config.screenWidthDp.dp / columns).toPx() }.toInt()
     val thumbPx = ThumbnailSize.bucket(cellPx)
-    val state = rememberLazyGridState()
+    val sorting = if (smart)
+        MenuAction("Папки: по дате", "folder_sort_date") { container.settings.setSmartFolders(false) }
+    else
+        MenuAction("Умная сортировка папок", "folder_sort_smart") { container.settings.setSmartFolders(true) }
 
     Column(Modifier.fillMaxSize()) {
-        TitleBar(title = "Папки", icon = Icons.Outlined.Folder, menu = menu)
+        TitleBar(title = "Папки", icon = Icons.Outlined.Folder, menu = listOf(sorting) + menu)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 !library.loaded -> CircularProgressIndicator(color = GalleryColors.Accent, modifier = Modifier.align(Alignment.Center))
@@ -153,7 +164,11 @@ private fun FoldersOverview(menu: List<MenuAction>, onOpenFolder: (MediaSource) 
                         }
                     }
                     items(cards, key = { it.source.toString() }) { card ->
-                        FolderCardView(card, thumbPx) { onOpenFolder(card.source) }
+                        FolderCardView(card, thumbPx) {
+                        val bucket = card.source as? MediaSource.Bucket
+                        if (smart && bucket != null) container.settings.openFolder(bucket.bucketId)
+                        onOpenFolder(card.source)
+                    }
                     }
                 }
             }

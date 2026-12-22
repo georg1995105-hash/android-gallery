@@ -98,7 +98,8 @@ class CleanupUiTest {
         val shifted = publish(scene(5, dx = 12f, blur = 3f, bright = 6), "series_soft")
         val other = publish(scene(9), "unrelated")
         loadLibrary(listOf(a.id, b.id, sharp.id, shaken.id, shifted.id, other.id))
-        compose.setContent { EditorHost { CleanupScreen(onBack = {}, onOpen = { _, _ -> }) } }
+        var openedId: Long? = null
+        compose.setContent { EditorHost { CleanupScreen(onBack = {}, onOpen = { _, item -> openedId = item.id }) } }
         val started = System.currentTimeMillis()
         compose.waitUntil(180_000) { container.analyzer.state.value.analyzed && !container.analyzer.state.value.running }
         val groups = container.analyzer.state.value.groups
@@ -113,6 +114,12 @@ class CleanupUiTest {
 
         compose.waitForIdle()
         assertTrue("Something was selected automatically", compose.onAllNodesWithTag("cleanup_trash").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("cleanup_item_${a.id}").performClick()
+        compose.runOnIdle { assertEquals(a.id, openedId) }
+        compose.onNodeWithTag("cleanup_select_${a.id}").performClick()
+        compose.onNodeWithTag("cleanup_count").assertTextContains("Выбрано: 1")
+        compose.onNodeWithTag("cleanup_item_${a.id}").performClick()
+        assertTrue(compose.onAllNodesWithTag("cleanup_trash").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("cleanup_pick_SERIES").performClick()
         compose.onNodeWithTag("cleanup_count").assertTextContains("Выбрано: 2")
         compose.onNodeWithTag("cleanup_bytes").assertTextContains(RuFormats.size(shaken.sizeBytes + shifted.sizeBytes), substring = true)
@@ -125,14 +132,78 @@ class CleanupUiTest {
         Log.i("CleanupUiTest", "cached rerun ${System.currentTimeMillis() - again} ms")
     }
 
+    @Test fun enlargedVideoStartsAndReleasesItsPlayerOnClose() {
+        val resolver = testContext.contentResolver
+        val uri = checkNotNull(resolver.insert(
+            android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY),
+            android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "gallery_preview_test.mp4")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Movies/GalleryPreviewTest/")
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            },
+        ))
+        try {
+            val file = java.io.File.createTempFile("preview", ".mp4", testContext.cacheDir)
+            try {
+                TestVideo.write(file)
+                checkNotNull(resolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
+            } finally { file.delete() }
+            resolver.update(uri, android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            }, null, null)
+            val id = android.content.ContentUris.parseId(uri)
+            loadLibrary(listOf(id))
+            val item = checkNotNull(container.media.library.value.byId[id])
+            val live = java.util.concurrent.atomic.AtomicReference<androidx.media3.common.Player?>(null)
+            val show = androidx.compose.runtime.mutableStateOf(true)
+            compose.setContent {
+                EditorHost {
+                    if (show.value) io.personal.gallery.ui.viewer.VideoPage(
+                        item = item, isCurrent = true, controlsVisible = true,
+                        onToggleControls = {}, onInteraction = {}, onHoldControls = {},
+                        onPlayer = { live.set(it) }, startPositionMs = 0L, onSavePosition = {},
+                    )
+                }
+            }
+            compose.waitUntil(15_000) {
+                var playing = false
+                compose.activityRule.scenario.onActivity { playing = live.get()?.let { p -> p.isPlaying && p.currentPosition > 0L } == true }
+                playing
+            }
+            val player = checkNotNull(live.get())
+            fun playerMatches(condition: (androidx.media3.common.Player) -> Boolean): Boolean {
+                var ok = false
+                compose.activityRule.scenario.onActivity { ok = condition(player) }
+                return ok
+            }
+            // Native player time is real time; assert pause/seek/end without advancing the media artificially.
+            compose.activityRule.scenario.onActivity { player.pause(); player.seekTo(1000L) }
+            compose.waitUntil(5_000) { playerMatches { !it.isPlaying && kotlin.math.abs(it.currentPosition - 1000L) < 150L } }
+            compose.waitForIdle() // A paused preview must not keep scheduling Compose frames.
+            compose.activityRule.scenario.onActivity { player.play() }
+            compose.waitUntil(10_000) { playerMatches { it.playbackState == androidx.media3.common.Player.STATE_ENDED } }
+            compose.waitForIdle()
+            // Close during playback, not after natural completion.
+            compose.activityRule.scenario.onActivity { player.seekTo(0L); player.play() }
+            compose.waitUntil(10_000) { playerMatches { it.isPlaying && it.currentPosition > 0L } }
+            compose.runOnIdle { show.value = false }
+            compose.waitUntil(5_000) { live.get() == null }
+            compose.runOnIdle { assertTrue("Плеер отпущен при закрытии", !player.isPlaying) }
+        } finally { resolver.delete(uri, null, null) }
+    }
+
     @Test fun largeFilesListsFromBiggestAndShowsSelectedTotal() {
         deleteFolder(folder)
         val small = publish(scene(3), "small")
         val big = publish(scene(4) + ByteArray(400_000), "big")
         loadLibrary(listOf(small.id, big.id))
-        compose.setContent { EditorHost { LargeFilesScreen(RevealState(), onBack = {}, onOpen = { _, _ -> }) } }
+        var openedId: Long? = null
+        compose.setContent { EditorHost { LargeFilesScreen(RevealState(), onBack = {}, onOpen = { _, item -> openedId = item.id }) } }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_${big.id}").fetchSemanticsNodes().isNotEmpty() }
         val bigTop = compose.onNodeWithTag("media_${big.id}").fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithTag("media_${big.id}").performClick()
+        compose.runOnIdle { assertEquals(big.id, openedId) }
         compose.onNodeWithTag("large_photos").performClick()
         compose.onNodeWithTag("media_${big.id}").performTouchInput { longClick() }
         compose.onNodeWithTag("selection_size").assertTextContains(RuFormats.size(big.sizeBytes))

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -203,7 +204,12 @@ private fun GroupCard(
                     Box(
                         Modifier.size(thumbDp).clip(RoundedCornerShape(8.dp))
                             .then(if (isSelected) Modifier.border(3.dp, GalleryColors.Danger, RoundedCornerShape(8.dp)) else Modifier)
-                            .combinedClickable(onClick = { onToggle(id) }, onLongClick = { onOpen(item) })
+                            .combinedClickable(
+                                onClickLabel = if (selected.isEmpty()) "Открыть" else "Изменить выбор",
+                                onClick = { if (selected.isEmpty()) onOpen(item) else onToggle(id) },
+                                onLongClickLabel = "Изменить выбор",
+                                onLongClick = { onToggle(id) },
+                            )
                             .semantics(mergeDescendants = true) {
                                 contentDescription = "${if (item.isVideo) "Видео" else "Фото"}, ${RuFormats.size(item.sizeBytes)}" +
                                     if (id == g.keep) ", $keepLabel" else ""
@@ -222,8 +228,22 @@ private fun GroupCard(
                         if (id == g.keep) Text(keepLabel, color = Color.White, fontSize = 11.sp,
                             modifier = Modifier.align(Alignment.TopStart).background(GalleryColors.Accent, RoundedCornerShape(bottomEnd = 6.dp))
                                 .padding(horizontal = 5.dp, vertical = 2.dp))
-                        if (isSelected) Icon(Icons.Filled.CheckCircle, null, tint = GalleryColors.Danger,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(Color.White, CircleShape))
+                        Box(
+                            modifier = Modifier.align(Alignment.TopEnd).size(48.dp)
+                                .toggleable(value = isSelected, role = androidx.compose.ui.semantics.Role.Checkbox) { onToggle(id) }
+                                .semantics { contentDescription = "Выбор файла" }
+                                .testTag("cleanup_select_$id"),
+                            contentAlignment = Alignment.TopEnd,
+                        ) {
+                            Box(
+                                Modifier.padding(4.dp).size(22.dp)
+                                    .background(if (isSelected) Color.White else Color.Black.copy(alpha = 0.45f), CircleShape)
+                                    .border(1.5.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSelected) Icon(Icons.Filled.CheckCircle, null, tint = GalleryColors.Danger)
+                            }
+                        }
                     }
                     Text(RuFormats.size(item.sizeBytes), color = GalleryColors.MutedText, fontSize = 11.sp, maxLines = 1)
                 }

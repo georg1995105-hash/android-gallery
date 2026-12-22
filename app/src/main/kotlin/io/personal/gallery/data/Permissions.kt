@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 
-enum class MediaAccess { NONE, PARTIAL, FULL }
+
 
 object Permissions {
     fun requestList(): Array<String> = when {
@@ -30,16 +30,14 @@ object Permissions {
 
     fun current(context: Context): MediaAccess {
         fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (granted(Manifest.permission.READ_MEDIA_IMAGES) || granted(Manifest.permission.READ_MEDIA_VIDEO)) {
-                return MediaAccess.FULL
-            }
-            if (Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) {
-                return MediaAccess.PARTIAL
-            }
-            return MediaAccess.NONE
-        }
-        return if (granted(Manifest.permission.READ_EXTERNAL_STORAGE)) MediaAccess.FULL else MediaAccess.NONE
+        val api = Build.VERSION.SDK_INT
+        return MediaAccess.fromGrants(
+            api = api,
+            legacy = api < 33 && granted(Manifest.permission.READ_EXTERNAL_STORAGE),
+            images = api >= 33 && granted(Manifest.permission.READ_MEDIA_IMAGES),
+            videos = api >= 33 && granted(Manifest.permission.READ_MEDIA_VIDEO),
+            selected = api >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED),
+        )
     }
 
     fun hasLocationAccess(context: Context): Boolean =
