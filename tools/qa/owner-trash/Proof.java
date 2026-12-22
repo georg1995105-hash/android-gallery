@@ -32,6 +32,7 @@ public final class Proof extends Instrumentation {
                 check("old".equals(phase) || "candidate".equals(phase), "invalid phase");
                 ui.setOnAccessibilityEventListener(e->{if(armed){for(CharSequence s:e.getText()) observe(str(s)); observe(str(e.getContentDescription()));}});
                 boolean strict="candidate".equals(phase);
+                if(strict) verifyFavoriteMarker();
                 for (String entry:new String[]{"selection","viewer"}) {
                     untrash(true); enterLarge(); target(true, entry.equals("selection"));
                     prepareObservation();
@@ -52,9 +53,10 @@ public final class Proof extends Instrumentation {
                     // Restore solely this fixture-owned row via its own UID for the next identical entry point.
                     untrash(true);
                 }
+                if(!strict) createFavoriteMarker();
                 // Refusing Android consent must not touch the second fixture-owned item.
                 if (strict) {
-                    enterLarge(); target(false,false); prepareObservation(); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
+                    openTab("Фото"); target(false,false); prepareObservation(); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
                     waitForTrashConsent(false,true); SystemClock.sleep(900); armed=false;
                     check(state(false)==0 && normalVisible(false) && !seenSuccess, "cancel changed photo or reported success");
                     out.putString("cancel","photo remained in normal collection");
@@ -156,7 +158,7 @@ public final class Proof extends Instrumentation {
         for(long stop=begun+18000;now()<stop;){
             AccessibilityNodeInfo n=get(x->pkg.equals(str(x.getPackageName()))&&has(x,names));
             if(n!=null){touch(n,hold);return;}
-            if(!tappedChrome && Arrays.asList(names).contains("viewer_trash") && now()>begun+1800) {
+            if(!tappedChrome && (Arrays.asList(names).contains("viewer_trash") || Arrays.asList(names).contains("В избранное")) && now()>begun+1800) {
                 AccessibilityNodeInfo root=ui.getRootInActiveWindow(); if(root!=null && gallery(root)){touch(root,false);tappedChrome=true;}
             }
             if(!tryReadConsent())SystemClock.sleep(90);
@@ -184,16 +186,67 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("could not reach Папки → Крупные файлы through Gallery UI");
     }
-    void target(boolean v, boolean hold){
+    String target(boolean v, boolean hold){
         String id="media_"+uri(v).getLastPathSegment();
         for(long stop=now()+14000;now()<stop;){
             AccessibilityNodeInfo n=get(x-> {
                 if(!gallery(x))return false;
                 String d=str(x.getContentDescription());return rid(x).equals(id)||(v?d.startsWith("Видео,")&&d.contains("135"):d.startsWith("Фото,"));
             });
-            if(n!=null){touch(n,hold);return;} SystemClock.sleep(90);
+            if(n!=null){String label=str(n.getContentDescription());touch(n,hold);return label;} SystemClock.sleep(90);
         }
         throw new AssertionError("synthetic visible tile not found "+id);
+    }
+    void openTab(String name) {
+        for(int attempt=0;attempt<7;attempt++) {
+            AccessibilityNodeInfo root=ui.getRootInActiveWindow(); Rect screen=new Rect();
+            if(root!=null)root.getBoundsInScreen(screen);
+            AccessibilityNodeInfo tab=get(x->{Rect bounds=new Rect();x.getBoundsInScreen(bounds);return gallery(x)
+                    && has(x,name) && bounds.centerY()>screen.top+screen.height()*0.72;});
+            if(tab!=null){
+                touch(tab,false);
+                for(long deadline=now()+2600;now()<deadline;){
+                    AccessibilityNodeInfo heading=get(x->{Rect a=new Rect();x.getBoundsInScreen(a);
+                        return gallery(x)&&has(x,name)&&a.centerY()<screen.top+screen.height()*0.43;});
+                    AccessibilityNodeInfo active=get(x->{Rect a=new Rect();x.getBoundsInScreen(a);
+                        if(!gallery(x)||!has(x,name)||a.centerY()<=screen.top+screen.height()*0.72)return false;
+                        AccessibilityNodeInfo p=x;for(int levels=0;p!=null&&levels<4;levels++,p=p.getParent())if(p.isSelected())return true;return false;});
+                    if(heading!=null||active!=null){SystemClock.sleep(300);return;}
+                    SystemClock.sleep(100);
+                }
+                throw new AssertionError("bottom tab did not become active: "+name);
+            }
+            if(tryReadConsent())continue;
+            ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),true);
+            ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK),true);SystemClock.sleep(300);
+        }
+        throw new AssertionError("bottom tab not found: "+name);
+    }
+    void createFavoriteMarker(){
+        openTab("Избранное");
+        check(get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Фото,"))==null,
+            "fixture requires a fresh gallery with no pre-existing photo favorites");
+        openTab("Фото");
+        String label=target(false,false);
+        check(label.startsWith("Фото,"), "expected uniquely identifiable synthetic photo label");
+        waitTap(gallery,new String[]{"В избранное"},false);
+        boolean saved=false;
+        for(long stop=now()+6000;now()<stop;){
+            if(get(x->gallery(x)&&has(x,"Убрать из избранного"))!=null){saved=true;break;}SystemClock.sleep(90);
+        }
+        check(saved,"old gallery did not record the star");
+        check(ctx.getSharedPreferences("proof",0).edit().putString("favoriteLabel",label).commit(),"fixture label store");
+        verifyFavoriteMarker();out.putString("favorite","set in original Gallery and verified in Избранное");
+    }
+    void verifyFavoriteMarker(){
+        openTab("Избранное");
+        String label=ctx.getSharedPreferences("proof",0).getString("favoriteLabel",null);
+        check(label!=null,"missing saved marker evidence");String expectedId="media_"+uri(false).getLastPathSegment();
+        for(long stop=now()+9000;now()<stop;){
+            AccessibilityNodeInfo node=get(x->gallery(x)&&(rid(x).equals(expectedId)||str(x.getContentDescription()).equals(label)));
+            if(node!=null){out.putString("favorite","synthetic PNG still visible in Избранное");return;}SystemClock.sleep(100);
+        }
+        throw new AssertionError("Gallery lost the synthetic PNG favorite on the same installation");
     }
     void observe(String s){
         String t=s.toLowerCase(Locale.ROOT);
