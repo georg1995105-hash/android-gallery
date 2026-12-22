@@ -151,7 +151,7 @@ object MediaStoreSource {
                     Match.NORMAL -> chunk.count { rows[it] == true }
                     Match.TRASHED -> chunk.count { rows[it] == false }
                     Match.ANY -> {
-                        check(io.personal.gallery.data.Permissions.current(context) == io.personal.gallery.core.MediaAccess.FULL) {
+                        check(io.personal.gallery.data.Permissions.current(context) == io.personal.gallery.data.MediaAccess.FULL) {
                             "Ограниченный доступ к медиатеке"
                         }
                         chunk.count { it !in rows }

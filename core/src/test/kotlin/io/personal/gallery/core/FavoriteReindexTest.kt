@@ -8,6 +8,18 @@ class FavoriteReindexTest {
     private fun item(id: Long, vol: String, path: String) = MediaItem(id, vol, false, "image/jpeg",
         "IMG.jpg", 1000, DateSource.TAKEN, 1, 0, 10, 10, 0, 77, 1, "b", path)
 
+    @Test fun reusedNumericIdCannotShowAStarOnAnotherKnownVolume() {
+        val original = MissingFavorite(7L, "card", "A/")
+        val foreign = item(7L, "internal", "A/")
+        val now = listOf(foreign, item(21L, "card", "A/"))
+        assertTrue(favoriteIdOnDifferentVolume(original.volume, foreign.volume))
+        assertTrue(!favoriteIdOnDifferentVolume("card", "card"))
+        assertTrue(!favoriteIdOnDifferentVolume("external", "card"))
+        assertTrue(!favoriteIdOnDifferentVolume("card", null))
+        assertEquals(mapOf(7L to now.last()), matchReindexedFavorites(listOf(original), now, setOf(7L)))
+        assertTrue(matchReindexedFavorites(listOf(original), listOf(foreign), setOf(7L)).isEmpty())
+    }
+
     @Test fun exactLocationWinsRegardlessOfIterationOrder() {
         val old = MissingFavorite(1L, "card", "A/")
         val items = listOf(item(10, "internal", "A/"), item(11, "card", "B/"), item(12, "card", "A/"))

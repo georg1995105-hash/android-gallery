@@ -33,3 +33,8 @@ fun matchReindexedFavorites(
     }
     return resolved
 }
+
+/** The aggregate "external" alias and absent volume names cannot prove that a numeric ID was reused. */
+fun favoriteIdOnDifferentVolume(stored: String?, observed: String?): Boolean =
+    !stored.isNullOrBlank() && !observed.isNullOrBlank() &&
+        stored != "external" && observed != "external" && stored != observed

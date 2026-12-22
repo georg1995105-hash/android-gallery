@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.MissingFavorite
+import io.personal.gallery.core.favoriteIdOnDifferentVolume
 import io.personal.gallery.core.matchReindexedFavorites
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,14 +87,16 @@ class FavoritesStore(context: Context) {
      */
     suspend fun reconcile(library: Map<Long, MediaItem>, fullAccess: Boolean) = io {
         val rows = readRows()
+        fun conflicts(row: Row) = favoriteIdOnDifferentVolume(row.volume, library[row.id]?.volume)
+        fun activeIds(current: List<Row>) = current.filterNot(::conflicts).mapTo(HashSet()) { it.id }
         if (!fullAccess || library.isEmpty()) {
-            _ids.value = rows.mapTo(HashSet()) { it.id }
+            _ids.value = activeIds(rows)
             return@io
         }
-        val missing = rows.filter { it.id !in library && !it.name.isNullOrEmpty() }
+        val missing = rows.filter { (it.id !in library || conflicts(it)) && !it.name.isNullOrEmpty() }
         if (missing.isNotEmpty()) {
             val taken = rows.mapTo(HashSet()) { it.id }
-            val groups = missing.groupBy { it.name to it.size }
+            val groups = missing.groupBy { checkNotNull(it.name) to it.size }
             val candidates = library.values.asSequence()
                 .filter { (it.displayName to it.sizeBytes) in groups }
                 .groupBy { it.displayName to it.sizeBytes }
@@ -119,8 +122,8 @@ class FavoritesStore(context: Context) {
             }
         }
         val after = readRows()
-        _ids.value = after.mapTo(HashSet()) { it.id }
-        _orphans.value = after.count { it.id !in library }
+        _ids.value = activeIds(after)
+        _orphans.value = after.count { it.id !in library || conflicts(it) }
     }
 
     private fun readRows(): List<Row> {
