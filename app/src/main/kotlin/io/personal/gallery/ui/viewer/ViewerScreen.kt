@@ -73,6 +73,7 @@ import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.common.MenuAction
 import io.personal.gallery.ui.common.OverflowMenu
 import io.personal.gallery.ui.gallery.ConfirmDeleteDialog
+import io.personal.gallery.ui.nav.usesFavoritesForOrdering
 import io.personal.gallery.ui.nav.MediaSource
 import io.personal.gallery.ui.nav.itemsFor
 import io.personal.gallery.ui.theme.GalleryColors
@@ -97,7 +98,7 @@ fun ViewerScreen(
     val ops = LocalMediaOps.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val favorites by container.favorites.ids.collectAsStateWithLifecycle()
-    val favoritesKey = if (source == MediaSource.Favorites) favorites else null
+    val favoritesKey = if (source.usesFavoritesForOrdering()) favorites else null
     val items = remember(source, library, favoritesKey) { itemsFor(source, library, favorites) }
     val currentOnClose by rememberUpdatedState(onClose)
 
