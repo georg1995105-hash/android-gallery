@@ -106,7 +106,10 @@ public final class Proof extends Instrumentation {
     }
     boolean normalVisible(boolean v) {
         Bundle b=new Bundle(); b.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED,MediaStore.MATCH_EXCLUDE);
-        try(Cursor c=ctx.getContentResolver().query(uri(v),new String[]{"_id"},b,null)){check(c!=null,"null normal query");return c.moveToFirst();}
+        b.putString(ContentResolver.QUERY_ARG_SQL_SELECTION,"_id=?");
+        b.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,new String[]{uri(v).getLastPathSegment()});
+        Uri table=v?MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY):MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        try(Cursor c=ctx.getContentResolver().query(table,new String[]{"_id"},b,null)){check(c!=null,"null normal query");return c.moveToFirst();}
     }
     void untrash(boolean v) {
         if(state(v)==0)return;
