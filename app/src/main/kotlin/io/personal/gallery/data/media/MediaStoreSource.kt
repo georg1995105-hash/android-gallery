@@ -163,6 +163,37 @@ object MediaStoreSource {
         return confirmed
     }
 
+    /** A retry is only available for still-visible, byte-for-byte-identifiable original rows.
+     * A missing row, a query error, restricted visibility or changed metadata never grants a retry. */
+    fun stillNormal(context: Context, items: List<MediaItem>): List<MediaItem> {
+        val volumes = MediaStore.getExternalVolumeNames(context)
+        return items.filter { item ->
+            if (item.volume !in volumes || item.displayName.isEmpty() || item.relativePath == null) return@filter false
+            val cols = arrayOf(MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.RELATIVE_PATH)
+            val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
+            val c = context.contentResolver.query(uriOf(item), cols, args, null) ?: error("Медиатека не ответила")
+            c.use { row ->
+                row.moveToFirst() && !row.isNull(0) && row.getInt(0) == 0 &&
+                    row.getString(1) == item.displayName && !row.isNull(2) &&
+                    row.getLong(2) == item.sizeBytes && row.getString(3) == item.relativePath
+            }
+        }
+    }
+
+    /** Must be called after a new successful system write grant for this exact URI;
+     * guarded against replacement, concurrent updates, and permanent deletion. */
+    fun retryTrash(context: Context, item: MediaItem) {
+        val path = item.relativePath ?: return
+        val uri = uriOf(item)
+        if (context.checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val values = android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }
+        val selection = "${MediaStore.MediaColumns.IS_TRASHED}=0 AND ${MediaStore.MediaColumns.DISPLAY_NAME}=? AND " +
+            "${MediaStore.MediaColumns.SIZE}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        context.contentResolver.update(uri, values, selection, arrayOf(item.displayName, item.sizeBytes.toString(), path))
+    }
+
     /** Отпечаток состояния медиабазы: версия + поколения всех внешних томов (API 30+). */
     fun stamp(context: Context): String {
         val volumes = MediaStore.getExternalVolumeNames(context).sorted()

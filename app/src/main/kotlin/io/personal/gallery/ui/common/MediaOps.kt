@@ -161,30 +161,80 @@ class MediaOps(
                     return@launch
                 }
                 val targets = items.distinctBy { it.volume to it.id }
-                val confirmed = withContext(Dispatchers.IO) {
-                    var found: Int? = null
-                    for (pause in longArrayOf(0, 100, 250, 500, 1000, 1500)) {
-                        if (pause != 0L) kotlinx.coroutines.delay(pause)
-                        found = try {
-                            MediaStoreSource.verifiedCount(context, targets, remainingMatch)
-                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                          catch (_: Exception) { null }
-                        if (found == targets.size) break
-                    }
-                    found
-                }
-                val complete = confirmed == targets.size
-                message(when {
-                    complete -> "$doneLabel: ${files(targets.size)}"
-                    confirmed == null -> "Не удалось проверить результат в медиатеке Android"
-                    confirmed == 0 -> "Android не подтвердил операцию. Проверьте файл и попробуйте снова."
-                    else -> "$doneLabel: $confirmed из ${targets.size}. Остальные файлы не подтверждены."
-                })
-                container.media.requestRefresh()
-                onDone(complete)
+                val verified = confirmed(targets, remainingMatch)
+                if (remainingMatch == Match.NORMAL && verified != null && verified < targets.size) {
+                    offerTrashRetry(targets, verified, doneLabel, onDone)
+                } else finish(targets, verified, doneLabel, onDone)
             }
         } } catch (e: Exception) {
             message(e.message ?: "Не удалось открыть подтверждение Android")
+            onDone(false)
+        }
+    }
+
+    private suspend fun confirmed(targets: List<MediaItem>, previous: Match): Int? =
+        withContext(Dispatchers.IO) {
+            var found: Int? = null
+            for (pause in longArrayOf(0, 100, 250, 500, 1000, 1500)) {
+                if (pause != 0L) kotlinx.coroutines.delay(pause)
+                found = try { MediaStoreSource.verifiedCount(context, targets, previous) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                if (found == targets.size) break
+            }
+            found
+        }
+
+    private fun finish(targets: List<MediaItem>, verified: Int?, label: String, onDone: (Boolean) -> Unit) {
+        val complete = verified == targets.size
+        message(when {
+            complete -> "$label: ${files(targets.size)}"
+            verified == null -> "Не удалось проверить результат в медиатеке Android"
+            verified == 0 -> "Android не подтвердил операцию. Файлы не отмечены как удалённые."
+            else -> "$label: $verified из ${targets.size}. Остальные файлы не подтверждены."
+        })
+        container.media.requestRefresh()
+        onDone(complete)
+    }
+
+    /** No second request without a tap. Only for approved trash (never restore, purge or cancel). */
+    private suspend fun offerTrashRetry(
+        all: List<MediaItem>, done: Int, label: String, onDone: (Boolean) -> Unit,
+    ) {
+        val unchanged = withContext(Dispatchers.IO) {
+            try { MediaStoreSource.stillNormal(context, all) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { emptyList() }
+        }
+        if (unchanged.isEmpty()) { finish(all, done, label, onDone); return }
+        container.media.requestRefresh()
+        snackbar.currentSnackbarData?.dismiss()
+        val answer = snackbar.showSnackbar(
+            message = if (done == 0) "Android не переместил файлы в корзину"
+                else "Перемещено: $done из ${all.size}. Остальные остались в галерее.",
+            actionLabel = "Повторить",
+            duration = androidx.compose.material3.SnackbarDuration.Long,
+        )
+        if (answer != androidx.compose.material3.SnackbarResult.ActionPerformed) { onDone(false); return }
+        try {
+            val request = MediaStore.createWriteRequest(resolver, unchanged.map(MediaStoreSource::uriOf))
+            launcher.launch(request.intentSender) { approved ->
+                if (!approved) {
+                    message("Повтор отменён"); onDone(false)
+                } else scope.launch {
+                    withContext(Dispatchers.IO) {
+                        // Fail closed on loss of access; independently verify the change afterwards.
+                        for (item in unchanged) {
+                            try { MediaStoreSource.retryTrash(context, item) }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { /* May be unavailable or replaced; read-back below. */ }
+                        }
+                    }
+                    finish(all, confirmed(all, Match.NORMAL), label, onDone)
+                }
+            }
+        } catch (e: Exception) {
+            message("Android не открыл разрешение на повтор: ${e.message ?: e.javaClass.simpleName}")
             onDone(false)
         }
     }
