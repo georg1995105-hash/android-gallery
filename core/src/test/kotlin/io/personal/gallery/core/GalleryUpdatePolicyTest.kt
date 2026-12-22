@@ -14,8 +14,8 @@ class GalleryUpdatePolicyTest {
     private val payload="synthetic test APK bytes".toByteArray()
     private val sha=P.hex(MessageDigest.getInstance("SHA-256").digest(payload))
     private val url="https://github.com/georg1995105-hash/android-gallery/releases/download/personal-v0.1.35/gallery-stable.apk"
-    private val r=GalleryUpdatePolicy.Release(1000035,"0.1.35",url,payload.size.toLong(),sha)
-    private val old=GalleryUpdatePolicy.Identity("io.personal.gallery",1000031,"0.1.31",setOf("trusted"))
+    private val r=P.Release(1000035,"0.1.35",url,payload.size.toLong(),sha)
+    private val old=P.Identity("io.personal.gallery",1000031,"0.1.31",setOf("trusted"))
     private val next=old.copy(code=1000035,name="0.1.35")
     @Test fun exactVerifiedDataAndIdentityAreAccepted() {
         val out=ByteArrayOutputStream()

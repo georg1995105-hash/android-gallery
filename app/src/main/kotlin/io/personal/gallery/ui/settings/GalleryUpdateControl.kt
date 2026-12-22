@@ -35,9 +35,10 @@ private enum class Step { CHECK, CURRENT, AVAILABLE, DOWNLOAD, READY, PERMISSION
     val ctx=LocalContext.current
     val updater=remember(ctx){GalleryUpdater(ctx)}
     val scope=rememberCoroutineScope()
-    var step by remember { mutableStateOf(Step.CHECK) }
-    var release by remember {mutableStateOf<Release?>(null)}
-    var message by remember {mutableStateOf("")}
+    var step by rememberSaveable { mutableStateOf(Step.CHECK) }
+    var fields by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val release=remember(fields){fields.takeIf{it.size==5}?.let{Release(it[0].toLong(),it[1],it[2],it[3].toLong(),it[4])}}
+    var message by rememberSaveable {mutableStateOf("")}
     var work by remember {mutableStateOf<Job?>(null)}
     var sid by rememberSaveable {mutableIntStateOf(-1)}
     val events by GalleryInstallEvents.state.collectAsState()
@@ -56,7 +57,9 @@ private enum class Step { CHECK, CURRENT, AVAILABLE, DOWNLOAD, READY, PERMISSION
         };step=Step.ERROR
     }
     suspend fun checkRelease(){
-        try{step=Step.CHECK;release=updater.check();step=if(release==null)Step.CURRENT else Step.AVAILABLE}catch(e:Exception){fail(e)}
+        try{step=Step.CHECK;val next=updater.check()
+            fields=if(next==null)arrayListOf() else arrayListOf(next.code.toString(),next.name,next.url,next.size.toString(),next.sha)
+            step=if(next==null)Step.CURRENT else Step.AVAILABLE}catch(e:Exception){fail(e)}
     }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
         if(updater.installAllowed)step=Step.READY else {message="Установка не разрешена. Обновление не установлено.";step=Step.RESULT}
@@ -64,7 +67,13 @@ private enum class Step { CHECK, CURRENT, AVAILABLE, DOWNLOAD, READY, PERMISSION
     val installer=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
         // An Activity result is not proof of installation. Wait for PackageInstaller's final result.
     }
-    LaunchedEffect(Unit){work=scope.launch{checkRelease()}}
+    LaunchedEffect(Unit){
+        when(step){
+            Step.CHECK->work=scope.launch{checkRelease()}
+            Step.DOWNLOAD,Step.STAGE->{message="Обновление прервано. Проверьте обновления ещё раз.";step=Step.ERROR}
+            else->Unit
+        }
+    }
     // One "Обновить" starts this foreground flow; no background launch, silent install or retry on denial.
     LaunchedEffect(step,resumed){
         if(step==Step.READY && resumed){
