@@ -50,10 +50,6 @@ phase() {
   grep -q '^INSTRUMENTATION_RESULT: proof_ok=true' "$work/$p.log"
   grep -q '^INSTRUMENTATION_CODE: -1' "$work/$p.log"
 }
-launch() {
-  local activity; activity="$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$app" | tr -d '\r' | tail -1)"
-  [[ "$activity" == "$app/"* ]]; adb shell am start -W -n "$activity"
-}
 identity() {
   local listed dump uid first
   listed="$(adb shell cmd package list packages --user 0 -U "$app" | tr -d '\r')"
@@ -67,11 +63,11 @@ identity() {
 fresh_phase() {
   [[ "$app" == io.personal.gallery && "$(adb get-serialno)" =~ ^emulator-[0-9]+$ ]] || { echo "Refusing to stop anything other than the synthetic Gallery on this AVD" >&2; return 1; }
   adb shell am force-stop "$app"
-  launch
   phase "$1"
 }
 phase seed
 initial_identity="$(identity)"; test -n "$initial_identity"; printf 'BASELINE_IDENTITY\n%s\n' "$initial_identity"
+fresh_phase old-consent
 fresh_phase old-selection
 adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_IMAGES: granted=true'
 adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_VIDEO: granted=true'
