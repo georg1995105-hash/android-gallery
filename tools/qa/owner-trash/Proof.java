@@ -68,7 +68,7 @@ public final class Proof extends Instrumentation {
                 if(scenario.equals("mark"))createFavoriteMarker();
                 // Refusing Android consent must not touch the second fixture-owned item.
                 if (scenario.equals("cancel")) {
-                    openTab("Фото"); target(false,false); prepareObservation(); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
+                    openOriginalPhoto(); prepareObservation(); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
                     waitForTrashConsent(false,true); SystemClock.sleep(900); armed=false;
                     check(state(false)==0 && normalVisible(false) && !seenSuccess, "cancel changed photo or reported success");
                     out.putString("cancel","photo remained in normal collection");
@@ -394,7 +394,7 @@ public final class Proof extends Instrumentation {
     }
     // No mock or launcher shortcut: open the real menu and check the official public feed on the same installation.
     void checkOfficialFeed(){
-        openTab("Папки");
+        requireFoldersOverview();
         waitTap(gallery,new String[]{"Ещё"},false);
         waitTap(gallery,new String[]{"Настройки"},false);
         long end=now()+18000;
@@ -420,33 +420,119 @@ public final class Proof extends Instrumentation {
         out.putString("updater_feed","real HTTPS stable feed: candidate current; no update installed by this readback");
     }
 
-    void createFavoriteMarker(){
-        // This is a new, empty AVD. Verify both the fixture-owned photo and its actual OFF action; do not
-        // press a generic toggle or modify an already-starred item.
-        check(state(false)==0&&normalVisible(false),"original fixture-owned PNG is not in ordinary storage");
-        openTab("Фото");out.putString("marker_step","photos tab active");
-        String label=target(false,false);
-        check(label.startsWith("Фото,"),"original fixture PNG has no photo identity");
-        check(get(x->gallery(x)&&has(x,"Убрать из избранного"))==null,"fixture unexpectedly already starred");
-        waitTap(gallery,new String[]{"В избранное"},false); // requires OFF label before click; never a blind toggle
-        boolean saved=false;
-        for(long stop=now()+9000;now()<stop;){
-            if(get(x->gallery(x)&&has(x,"Убрать из избранного"))!=null){saved=true;break;}SystemClock.sleep(90);
+    boolean phrase(AccessibilityNodeInfo n,String label){
+        if(!gallery(n))return false;
+        for(CharSequence raw:new CharSequence[]{n.getText(),n.getContentDescription()}){
+            if(raw==null)continue;for(String part:raw.toString().split("[,\\n]"))if(part.trim().equalsIgnoreCase(label))return true;
         }
-        check(saved,"old gallery did not expose the ON star after tapping the OFF star: "+routeSnapshot());
-        check(ctx.getSharedPreferences("proof",0).edit().putString("favoriteLabel",label)
-                .putString("favoriteUri",uri(false).toString()).commit(),"could not save fixture identity for the next process");
-        out.putString("favorite","fixture-owned PNG star changed OFF to ON; cold read is a separate phase");
+        return false;
     }
-    void verifyFavoriteMarker(){
-        openTab("Избранное");
-        String label=ctx.getSharedPreferences("proof",0).getString("favoriteLabel",null);
-        check(label!=null&&uri(false).toString().equals(ctx.getSharedPreferences("proof",0).getString("favoriteUri",null))&&state(false)==0&&normalVisible(false),"missing original fixture marker evidence");String expectedId="media_"+uri(false).getLastPathSegment();
-        for(long stop=now()+9000;now()<stop;){
-            AccessibilityNodeInfo node=get(x->gallery(x)&&(rid(x).equals(expectedId)||str(x.getContentDescription()).equals(label)));
-            if(node!=null){out.putString("favorite","synthetic PNG still visible in Избранное");return;}SystemClock.sleep(100);
+    boolean folderTools(){
+        return get(x->gallery(x)&&(has(x,"tool_large","tool_search","folders_grid")||phrase(x,"От самых больших")||phrase(x,"Поиск по фото")))!=null;
+    }
+    boolean heading(String name){
+        AccessibilityNodeInfo r=activeRoot();if(r==null||!gallery(r))return false;
+        Rect screen=new Rect();r.getBoundsInScreen(screen);
+        return get(x->{Rect a=new Rect();x.getBoundsInScreen(a);return phrase(x,name)&&a.centerY()<screen.top+screen.height()*.39;})!=null;
+    }
+    void requireFoldersOverview(){
+        long end=now()+16000,last=0;
+        while(now()<end){
+            if(folderTools()&&heading("Папки"))return;
+            AccessibilityNodeInfo r=activeRoot();if(r!=null&&gallery(r)){
+                Rect scr=new Rect();r.getBoundsInScreen(scr);
+                AccessibilityNodeInfo tab=get(x->{Rect a=new Rect();x.getBoundsInScreen(a);return gallery(x)
+                    && has(x,"Папки","tab_folders")&&a.centerY()>scr.top+scr.height()*.66;});
+                if(tab!=null&&now()-last>2200){touch(tab,false);last=now();}
+            }
+            SystemClock.sleep(120);
         }
-        throw new AssertionError("Gallery lost the synthetic PNG favorite on the same installation");
+        throw new AssertionError("real Folders overview not found: "+routeSnapshot());
+    }
+    boolean solePublicImageIs(String id) throws Exception {
+        check(id.matches("[0-9]+"),"invalid synthetic row ID");
+        int count=0;boolean match=false;
+        // Diagnostic row IDs only on a fresh isolated AVD. Never read arbitrary image files.
+        try(BufferedReader br=new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(
+                "content query --user 0 --uri content://media/external_primary/images/media --projection _id"))))){
+            for(String l;(l=br.readLine())!=null;){
+                java.util.regex.Matcher m=java.util.regex.Pattern.compile("^Row:\\s*[0-9]+\\s+_id=([0-9]+)\\s*$").matcher(l.trim());
+                if(m.matches()){count++;if(m.group(1).equals(id))match=true;}
+            }
+        }
+        return count==1&&match;
+    }
+    String photoDigest() throws Exception {
+        check(state(false)==0 && normalVisible(false),"fixture owner/URI is not live");
+        java.security.MessageDigest d=java.security.MessageDigest.getInstance("SHA-256");int total=0;
+        try(InputStream in=ctx.getContentResolver().openInputStream(uri(false))){
+            check(in!=null,"missing fixture-owned photo");byte[] b=new byte[4096];int n;
+            while((n=in.read(b))>=0){total+=n;check(total<=1024*1024,"wrong synthetic PNG size");d.update(b,0,n);}
+        }
+        check(total>0,"empty test PNG");StringBuilder out=new StringBuilder();for(byte b:d.digest())out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();
+    }
+    String openOriginalPhoto() throws Exception {
+        String id=uri(false).getLastPathSegment(),resource="media_"+id;
+        check(state(false)==0&&normalVisible(false),"original fixture not in normal collection");
+        boolean unique=solePublicImageIs(id);
+        requireFoldersOverview();out.putString("photo_route_stage","actual Folders overview");
+        boolean tried=false,second=false;long since=0,lastScroll=0;int scrolls=0;long stop=now()+23000;
+        while(now()<stop){
+            AccessibilityNodeInfo tile=get(x->gallery(x)&&rid(x).equals(resource));
+            if(tile==null&&unique)tile=get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Фото,"));
+            if(tried&&heading("Все фото")&&!folderTools()&&tile!=null){
+                String label=str(tile.getContentDescription());touch(tile,false);
+                out.putString("photo_route_stage","Folders → real Все фото → verified external PNG row "+id);
+                return label;
+            }
+            AccessibilityNodeInfo card=get(x->phrase(x,"Все фото"));
+            if(card!=null&&folderTools()&&(!tried||(!second&&now()-since>3200))){
+                if(!tried){touch(card,false);tried=true;since=now();}
+                else{boolean clicked=false;AccessibilityNodeInfo n=card;
+                    for(int i=0;n!=null&&i<5;i++,n=n.getParent())if(n.isClickable()&&n.isEnabled()){clicked=n.performAction(AccessibilityNodeInfo.ACTION_CLICK);break;}
+                    if(!clicked)touch(card,false);second=true;}
+            }else if(!tried&&card==null&&scrolls<3&&now()-lastScroll>1100){
+                AccessibilityNodeInfo list=get(x->gallery(x)&&x.isScrollable()&&rid(x).equals("folders_grid"));
+                if(list==null&&heading("Папки"))list=get(x->gallery(x)&&x.isScrollable());
+                if(list!=null){list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);lastScroll=now();scrolls++;}
+            }
+            SystemClock.sleep(120);
+        }
+        throw new AssertionError("All Photos card/heading/original PNG not verified: id="+id+" uniquelyEnumerated="+unique+" clicked="+tried+" actual="+routeSnapshot());
+    }
+    AccessibilityNodeInfo requireStar(boolean on,boolean rejectOpposite){
+        String wanted=on?"Убрать из избранного":"В избранное",other=on?"В избранное":"Убрать из избранного";
+        long start=now(),last=0;int reveals=0;
+        for(long stop=start+12000;now()<stop;){
+            AccessibilityNodeInfo button=get(x->gallery(x)&&has(x,wanted));
+            if(button!=null)return button;
+            if(rejectOpposite&&get(x->gallery(x)&&has(x,other))!=null)
+                throw new AssertionError("actual original PNG star state was "+other+", expected "+wanted);
+            AccessibilityNodeInfo r=activeRoot();
+            if(r!=null&&gallery(r)&&!heading("Все фото")&&!folderTools()&&now()-start>750&&now()-last>2400&&reveals<3){
+                tapContentSide(r);last=now();reveals++;
+            }
+            SystemClock.sleep(90);
+        }
+        throw new AssertionError("actual viewer star action "+wanted+" missing: "+routeSnapshot());
+    }
+    void createFavoriteMarker() throws Exception {
+        String digest=photoDigest();String label=openOriginalPhoto();
+        AccessibilityNodeInfo off=requireStar(false,true);touch(off,false);
+        requireStar(true,false); // Positive readback, not merely a tap.
+        check(digest.equals(photoDigest()),"starring changed original PNG bytes");
+        check(ctx.getSharedPreferences("proof",0).edit().putString("favoriteLabel",label)
+                .putString("favoriteUri",uri(false).toString()).putString("favoriteSha256",digest).commit(),"fixture evidence persistence");
+        out.putString("favorite","OFF→ON on exact synthetic PNG; URI="+uri(false)+" sha256="+digest);
+    }
+    void verifyFavoriteMarker() throws Exception {
+        android.content.SharedPreferences marker=ctx.getSharedPreferences("proof",0);
+        String expected=marker.getString("favoriteSha256",null);
+        check(uri(false).toString().equals(marker.getString("favoriteUri",null))&&expected!=null&&expected.equals(photoDigest()),"original URI, UID or PNG bytes changed");
+        openOriginalPhoto();
+        requireStar(true,true); // Read ON without pressing the favorite action.
+        check(expected.equals(photoDigest()),"reading favorite changed original PNG bytes");
+        out.putString("favorite","same URI, owner and PNG SHA-256; viewer reports Убрать из избранного after separate Gallery launch; URI="+uri(false)+" sha256="+expected);
     }
     void observe(String s){
         String t=s.toLowerCase(Locale.ROOT);

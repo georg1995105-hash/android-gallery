@@ -74,4 +74,4 @@ adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ
 adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_VIDEO: granted=true'
 fresh_phase old-verify
 test "$(identity)" = "$initial_identity"
-echo "VERIFIED_MARKER: original fixture PNG OFF-to-ON and present in Favorites after independent Gallery process, same original identity."
+echo "VERIFIED_MARKER: original PNG star OFF-to-ON and ON after a fresh Gallery process; identical URI, bytes and installation identity."
