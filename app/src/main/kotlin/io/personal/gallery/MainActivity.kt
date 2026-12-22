@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
 
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         updateAccess()
-        if (Permissions.current(this) == MediaAccess.NONE) canAskPermission = Permissions.canAskAgain(this)
+        if (Permissions.current(this) != MediaAccess.FULL) canAskPermission = Permissions.canAskAgain(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestAccess() {
-        if (canAskPermission || Permissions.current(this) == MediaAccess.PARTIAL) {
+        if (canAskPermission || Permissions.current(this).canReselect) {
             permissionRequest.launch(Permissions.requestList())
         } else {
             startActivity(

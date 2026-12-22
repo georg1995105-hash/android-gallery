@@ -264,14 +264,14 @@ private fun TabContent(
             menu = menu,
             onOpen = onOpen,
             reveal = reveal,
-            header = { if (access == MediaAccess.PARTIAL) PartialAccessBanner(onRequestAccess) },
+            header = { access.limitedMessage?.let { PartialAccessBanner(it, onRequestAccess) } },
 
             empty = {
                 EmptyState(
                     Icons.Outlined.PhotoLibrary,
                     "Нет фото и видео",
-                    if (access == MediaAccess.PARTIAL) "Открыт доступ только к выбранным файлам. Его можно расширить."
-                    else "Новые снимки, скриншоты и загрузки появятся здесь автоматически.",
+                    access.limitedMessage?.let { "$it. Доступ можно изменить." }
+                    ?: "Новые снимки, скриншоты и загрузки появятся здесь автоматически.",
                 )
             },
         )
@@ -358,7 +358,7 @@ private fun TrashTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (Media
 }
 
 @Composable
-private fun PartialAccessBanner(onRequestAccess: () -> Unit) {
+private fun PartialAccessBanner(message: String, onRequestAccess: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -368,7 +368,7 @@ private fun PartialAccessBanner(onRequestAccess: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "Открыт доступ только к выбранным фото и видео",
+            message,
             color = GalleryColors.SecondaryText,
             fontSize = 13.sp,
             modifier = Modifier.weight(1f),
