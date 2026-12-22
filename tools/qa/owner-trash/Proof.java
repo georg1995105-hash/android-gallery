@@ -276,30 +276,64 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("synthetic visible tile not found "+id);
     }
-    void openTab(String name) {
-        for(int attempt=0;attempt<7;attempt++) {
-            AccessibilityNodeInfo root=ui.getRootInActiveWindow(); Rect screen=new Rect();
-            if(root!=null)root.getBoundsInScreen(screen);
-            AccessibilityNodeInfo tab=get(x->{Rect bounds=new Rect();x.getBoundsInScreen(bounds);return gallery(x)
-                    && has(x,name) && bounds.centerY()>screen.top+screen.height()*0.72;});
-            if(tab!=null){
-                touch(tab,false);
-                for(long deadline=now()+2600;now()<deadline;){
-                    AccessibilityNodeInfo heading=get(x->{Rect a=new Rect();x.getBoundsInScreen(a);
-                        return gallery(x)&&has(x,name)&&a.centerY()<screen.top+screen.height()*0.43;});
-                    AccessibilityNodeInfo active=get(x->{Rect a=new Rect();x.getBoundsInScreen(a);
-                        if(!gallery(x)||!has(x,name)||a.centerY()<=screen.top+screen.height()*0.72)return false;
-                        AccessibilityNodeInfo p=x;for(int levels=0;p!=null&&levels<4;levels++,p=p.getParent())if(p.isSelected())return true;return false;});
-                    if(heading!=null||active!=null){SystemClock.sleep(300);return;}
-                    SystemClock.sleep(100);
-                }
-                throw new AssertionError("bottom tab did not become active: "+name);
-            }
-            if(tryReadConsent())continue;
-            ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),true);
-            ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK),true);SystemClock.sleep(300);
+    String tabId(String name){
+        if(name.equals("Фото"))return "tab_photos";if(name.equals("Папки"))return "tab_folders";
+        if(name.equals("Избранное"))return "tab_favorites";if(name.equals("Корзина"))return "tab_trash";
+        throw new AssertionError("unknown Gallery tab: "+name);
+    }
+    boolean tabLabel(AccessibilityNodeInfo n,String name){
+        if(!gallery(n))return false;
+        if(has(n,tabId(name),name))return true;
+        String t=str(n.getText()),d=str(n.getContentDescription());
+        return t.startsWith(name+",")||d.startsWith(name+",")||d.startsWith(name+"\n");
+    }
+    boolean tabSelection(AccessibilityNodeInfo n){
+        for(int i=0;n!=null&&i<4;i++,n=n.getParent())if(n.isSelected()||(n.isCheckable()&&n.isChecked()))return true;
+        return false;
+    }
+    boolean inNavBand(AccessibilityNodeInfo n,Rect screen,boolean rail){
+        Rect a=new Rect();n.getBoundsInScreen(a);
+        return !a.isEmpty()&&(rail ? a.centerX()<screen.left+screen.width()*.30 : a.centerY()>screen.top+screen.height()*.53);
+    }
+    AccessibilityNodeInfo navTab(String name,Rect screen){
+        AccessibilityNodeInfo explicit=get(x->gallery(x)&&rid(x).equals(tabId(name)));if(explicit!=null)return explicit;
+        boolean rail=screen.width()>screen.height();
+        AccessibilityNodeInfo tab=get(x->tabLabel(x,name)&&inNavBand(x,screen,rail));if(tab==null)return null;
+        Rect here=new Rect();tab.getBoundsInScreen(here);int peers=0;
+        for(String s:new String[]{"Фото","Папки","Избранное","Корзина"}) {
+            AccessibilityNodeInfo other=get(x->{
+                if(!tabLabel(x,s)||!inNavBand(x,screen,rail))return false;
+                Rect b=new Rect();x.getBoundsInScreen(b);
+                return rail?Math.abs(b.centerX()-here.centerX())<screen.width()*.12:Math.abs(b.centerY()-here.centerY())<screen.height()*.10;});
+            if(other!=null)peers++;
         }
-        throw new AssertionError("bottom tab not found: "+name);
+        // Never mistake an album/heading or an unrelated control for the destination.
+        return peers>=3?tab:null;
+    }
+    void openTab(String name) {
+        long end=now()+36000,lastClick=0;boolean pressed=false;String last="no-window";
+        while(now()<end){
+            if(tryReadConsent())continue;
+            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            if(root==null||!gallery(root)){SystemClock.sleep(120);continue;} // Cold launch / launcher / permission: never send Back.
+            Rect screen=new Rect();root.getBoundsInScreen(screen);
+            AccessibilityNodeInfo tab=navTab(name,screen);
+            if(tab!=null){
+                boolean rail=screen.width()>screen.height();
+                AccessibilityNodeInfo heading=get(x->{Rect a=new Rect();x.getBoundsInScreen(a);return tabLabel(x,name)
+                        &&!inNavBand(x,screen,rail)&&a.centerY()<screen.top+screen.height()*.51;});
+                if(tabSelection(tab)||(pressed&&heading!=null)){
+                    out.putString("tab_"+tabId(name),"verified "+name+(tabSelection(tab)?" [selected]":" [heading]"));return;
+                }
+                if(now()-lastClick>1600){
+                    boolean clicked=false;AccessibilityNodeInfo p=tab;for(int lvl=0;p!=null&&lvl<4;lvl++,p=p.getParent())
+                        if(p.isEnabled()&&p.isClickable()){clicked=p.performAction(AccessibilityNodeInfo.ACTION_CLICK);break;}
+                    if(!clicked)touch(tab,false);pressed=true;lastClick=now();
+                }
+            }
+            last=routeSnapshot();SystemClock.sleep(140);
+        }
+        throw new AssertionError("tab not active on actual Gallery after cold launch: "+name+" pressed="+pressed+" actual="+last);
     }
     // No mock or launcher shortcut: open the real menu and check the official public feed on the same installation.
     void checkOfficialFeed(){
@@ -330,25 +364,27 @@ public final class Proof extends Instrumentation {
     }
 
     void createFavoriteMarker(){
-        openTab("Избранное");
-        check(get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Фото,"))==null,
-            "fixture requires a fresh gallery with no pre-existing photo favorites");
-        openTab("Фото");
+        // This is a new, empty AVD. Verify both the fixture-owned photo and its actual OFF action; do not
+        // press a generic toggle or modify an already-starred item.
+        check(state(false)==0&&normalVisible(false),"original fixture-owned PNG is not in ordinary storage");
+        openTab("Фото");out.putString("marker_step","photos tab active");
         String label=target(false,false);
-        check(label.startsWith("Фото,"), "expected uniquely identifiable synthetic photo label");
-        waitTap(gallery,new String[]{"В избранное"},false);
+        check(label.startsWith("Фото,"),"original fixture PNG has no photo identity");
+        check(get(x->gallery(x)&&has(x,"Убрать из избранного"))==null,"fixture unexpectedly already starred");
+        waitTap(gallery,new String[]{"В избранное"},false); // requires OFF label before click; never a blind toggle
         boolean saved=false;
-        for(long stop=now()+6000;now()<stop;){
+        for(long stop=now()+9000;now()<stop;){
             if(get(x->gallery(x)&&has(x,"Убрать из избранного"))!=null){saved=true;break;}SystemClock.sleep(90);
         }
-        check(saved,"old gallery did not record the star");
-        check(ctx.getSharedPreferences("proof",0).edit().putString("favoriteLabel",label).commit(),"fixture label store");
-        verifyFavoriteMarker();out.putString("favorite","set in original Gallery and verified in Избранное");
+        check(saved,"old gallery did not expose the ON star after tapping the OFF star: "+routeSnapshot());
+        check(ctx.getSharedPreferences("proof",0).edit().putString("favoriteLabel",label)
+                .putString("favoriteUri",uri(false).toString()).commit(),"could not save fixture identity for the next process");
+        out.putString("favorite","fixture-owned PNG star changed OFF to ON; cold read is a separate phase");
     }
     void verifyFavoriteMarker(){
         openTab("Избранное");
         String label=ctx.getSharedPreferences("proof",0).getString("favoriteLabel",null);
-        check(label!=null,"missing saved marker evidence");String expectedId="media_"+uri(false).getLastPathSegment();
+        check(label!=null&&uri(false).toString().equals(ctx.getSharedPreferences("proof",0).getString("favoriteUri",null))&&state(false)==0&&normalVisible(false),"missing original fixture marker evidence");String expectedId="media_"+uri(false).getLastPathSegment();
         for(long stop=now()+9000;now()<stop;){
             AccessibilityNodeInfo node=get(x->gallery(x)&&(rid(x).equals(expectedId)||str(x.getContentDescription()).equals(label)));
             if(node!=null){out.putString("favorite","synthetic PNG still visible in Избранное");return;}SystemClock.sleep(100);
