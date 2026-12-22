@@ -24,6 +24,9 @@ public final class Proof extends Instrumentation {
     @Override public void onStart() {
         try {
             ctx=getTargetContext(); ui=getUiAutomation(); gallery=arg.getString("gallery");
+            android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
+            info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            ui.setServiceInfo(info);
             check("io.personal.gallery.fixture".equals(ctx.getPackageName()), "wrong fixture");
             check(gallery!=null && !gallery.equals(ctx.getPackageName()), "invalid Gallery package");
             String phase=arg.getString("phase");
@@ -149,10 +152,24 @@ public final class Proof extends Instrumentation {
         String p=str(n.getPackageName());return p.equals("com.android.providers.media") || p.equals("com.android.providers.media.module") || p.equals("com.google.android.providers.media.module");
     }
     boolean tryReadConsent() {
-        AccessibilityNodeInfo n=get(x->permission(x)&&has(x,"permission_allow_all_button","Allow all","Allow all photos and videos","Разрешить все","Разрешить всё","Разрешить доступ ко всем фото и видео"));
-        if(n==null)n=get(x->gallery(x)&&has(x,"Предоставить доступ","Разрешить доступ","Дать доступ","Разрешить доступ к фото и видео","grant_access"));
-        if(n==null)n=get(x->gallery(x)&&(str(x.getText()).startsWith("Предоставить доступ к")||str(x.getText()).startsWith("Разрешить доступ к")));
-        if(n==null)return false; touch(n,false); SystemClock.sleep(250); return true;
+        AccessibilityNodeInfo root=ui.getRootInActiveWindow(); if(root==null)return false;
+        AccessibilityNodeInfo n=null;
+        if(permission(root)){
+            // Only choose the generic Allow button when the controller actually describes photo/video access.
+            boolean visual=get(x->{String text=(str(x.getText())+" "+str(x.getContentDescription())).toLowerCase(java.util.Locale.ROOT);
+                return permission(x)&&(text.contains("photos")||text.contains("videos")||text.contains("фото")||text.contains("видео")||rid(x).equals("permission_allow_selected_button"));})!=null;
+            n=get(x->permission(x)&&has(x,"permission_allow_all_button","Allow all photos and videos","Разрешить доступ ко всем фото и видео"));
+            if(n==null&&visual)n=get(x->permission(x)&&has(x,"permission_allow_button","Allow","Allow all","Allow full access","Разрешить","Разрешить все","Разрешить всё","Полный доступ"));
+        }else if(gallery(root)){
+            n=get(x->gallery(x)&&has(x,"Предоставить доступ","Разрешить доступ","Дать доступ","Разрешить доступ к фото и видео","grant_access"));
+            if(n==null)n=get(x->gallery(x)&&(str(x.getText()).startsWith("Предоставить доступ к")||str(x.getText()).startsWith("Разрешить доступ к")));
+        }
+        if(n==null)return false;
+        // A genuine user button, never pm grant/appops or shell permission identity.
+        boolean clicked=false;AccessibilityNodeInfo p=n;
+        for(int i=0;p!=null&&i<5;i++,p=p.getParent())if(p.isClickable()&&p.isEnabled()){clicked=p.performAction(AccessibilityNodeInfo.ACTION_CLICK);break;}
+        if(!clicked)touch(n,false);
+        SystemClock.sleep(300);return true;
     }
     void waitTap(String pkg,String[] names,boolean hold){
         boolean tappedChrome=false; long begun=now();
@@ -166,26 +183,55 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("control not found: "+Arrays.toString(names));
     }
-    void enterLarge(){
-        // Walk normal navigation, without clearing Gallery data or making it the default system gallery.
-        for(int attempts=0;attempts<7;attempts++){
-            long stop=now()+2500;
-            while(now()<stop){
-                if(tryReadConsent())continue;
-                AccessibilityNodeInfo large=get(x->gallery(x)&&has(x,"large_all","large_photo","large_video"));
-                if(large!=null)return;
-                AccessibilityNodeInfo tool=get(x->gallery(x)&&has(x,"Крупные файлы","tool_large"));
-                if(tool!=null){touch(tool,false);SystemClock.sleep(100);return;}
-                AccessibilityNodeInfo folders=get(x->gallery(x)&&has(x,"Папки","tab_folders"));
-                if(folders!=null){touch(folders,false);SystemClock.sleep(200);continue;}
-                AccessibilityNodeInfo actual=get(x->gallery(x)&&(rid(x).equals("large_all")||has(x,"От самых больших")));
-                if(actual!=null)return;
-                SystemClock.sleep(110);
-            }
-            KeyEvent down=new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),up=new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK);
-            ui.injectInputEvent(down,true);ui.injectInputEvent(up,true);SystemClock.sleep(250);
+    private void knownRoles(AccessibilityNodeInfo n,java.util.LinkedHashSet<String> roles,int depth){
+        if(n==null||depth>32||roles.size()>22)return;
+        if(n.isVisibleToUser()){
+            String id=rid(n);
+            if(permission(n)&&id.startsWith("permission_"))roles.add(id);
+            if(gallery(n))for(String s:new String[]{"Папки","Фото","Видео","Крупные файлы","От самых больших","Разрешить доступ","Открыть настройки","large_all","large_photo","large_video","viewer_trash","Закрыть","В корзину"})
+                if(has(n,s))roles.add(s);
         }
-        throw new AssertionError("could not reach Папки → Крупные файлы through Gallery UI");
+        for(int i=0;i<n.getChildCount();i++)knownRoles(n.getChild(i),roles,depth+1);
+    }
+    String routeSnapshot(){
+        AccessibilityNodeInfo n=ui.getRootInActiveWindow();if(n==null)return "no-window";
+        java.util.LinkedHashSet<String> roles=new java.util.LinkedHashSet<>();knownRoles(n,roles,0);
+        return "pkg="+str(n.getPackageName())+" class="+str(n.getClassName())+" controls="+roles;
+    }
+    boolean isLargePage(){
+        if(get(x->gallery(x)&&has(x,"large_all","large_photo","large_video"))!=null)return true;
+        return get(x->gallery(x)&&has(x,"Крупные файлы"))!=null && get(x->gallery(x)&&has(x,"Все"))!=null && get(x->gallery(x)&&has(x,"Видео"))!=null;
+    }
+    void enterLarge(){
+        long end=now()+42000,lastTap=0,lastBack=0;int backs=0;
+        java.util.LinkedHashSet<String> trace=new java.util.LinkedHashSet<>();
+        for(;now()<end;){
+            String snap=routeSnapshot();if(trace.size()<10)trace.add(snap);
+            if(isLargePage()){out.putString("large_route","confirmed large-files filters; "+routeSnapshot());return;}
+            if(tryReadConsent())continue;
+            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            if(root==null||!gallery(root)){SystemClock.sleep(140);continue;} // Never blindly Back out of system consent or launcher.
+            AccessibilityNodeInfo tool=get(x->gallery(x)&&has(x,"Крупные файлы","tool_large","От самых больших"));
+            if(tool!=null){
+                if(now()-lastTap>1300){touch(tool,false);lastTap=now();}
+                SystemClock.sleep(170);continue; // Wait for the actual list, not merely a successful tap.
+            }
+            Rect scr=new Rect();root.getBoundsInScreen(scr);
+            AccessibilityNodeInfo tab=get(x->{Rect a=new Rect();x.getBoundsInScreen(a);
+                return gallery(x)&&has(x,"Папки","tab_folders")&&a.centerY()>scr.top+scr.height()*0.68;});
+            if(tab!=null){
+                if(now()-lastTap>1300){touch(tab,false);lastTap=now();}
+                SystemClock.sleep(170);continue;
+            }
+            // Only leave an identified Gallery subpage/selection. Unknown windows are preserved for diagnosis.
+            boolean nested=get(x->gallery(x)&&has(x,"viewer_trash","В корзину","Назад","Снять выделение","Отменить выбор"))!=null;
+            if(nested&&backs<3&&now()-lastBack>2200&&now()-lastTap>1800){
+                ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),true);
+                ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK),true);lastBack=now();backs++;
+            }
+            SystemClock.sleep(140);
+        }
+        throw new AssertionError("Папки → Крупные файлы not reached; actual="+routeSnapshot()+"; visited="+trace);
     }
     String target(boolean v, boolean hold){
         String id="media_"+uri(v).getLastPathSegment();
