@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.MissingFavorite
+import io.personal.gallery.core.matchReindexedFavorites
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,7 +28,7 @@ class FavoritesStore(context: Context) {
     private val _orphans = MutableStateFlow(0)
     val orphans: StateFlow<Int> = _orphans
 
-    private data class Row(val id: Long, val name: String?, val size: Long, val path: String?)
+    private data class Row(val id: Long, val name: String?, val size: Long, val path: String?, val volume: String?)
 
     suspend fun load() = io {
         _ids.value = readRows().mapTo(HashSet()) { it.id }
@@ -78,7 +80,7 @@ class FavoritesStore(context: Context) {
     }
 
     /**
-     * Сверка с медиатекой после загрузки. Если id исчез, но есть файл с тем же именем и размером
+     * Сверка с медиатекой после загрузки. Если id исчез и однозначно найден тот же файл на доступном томе
      * (перемещение/переиндексация) — отметка переносится на него. Записи без файла не удаляются:
      * файл может быть на временно недоступном носителе.
      */
@@ -88,24 +90,32 @@ class FavoritesStore(context: Context) {
             _ids.value = rows.mapTo(HashSet()) { it.id }
             return@io
         }
-        val missing = rows.filter { it.id !in library }
+        val missing = rows.filter { it.id !in library && !it.name.isNullOrEmpty() }
         if (missing.isNotEmpty()) {
             val taken = rows.mapTo(HashSet()) { it.id }
-            val byNameSize = HashMap<String, MediaItem>()
-            library.values.forEach { item -> byNameSize.putIfAbsent("${item.displayName}|${item.sizeBytes}", item) }
+            val groups = missing.groupBy { it.name to it.size }
+            val candidates = library.values.asSequence()
+                .filter { (it.displayName to it.sizeBytes) in groups }
+                .groupBy { it.displayName to it.sizeBytes }
             val db = helper.writableDatabase
-            for (row in missing) {
-                val candidate = byNameSize["${row.name}|${row.size}"] ?: continue
-                if (candidate.id in taken) continue
-                val values = ContentValues().apply {
-                    put(COL_ID, candidate.id)
-                    put(COL_VOLUME, candidate.volume)
-                    put(COL_PATH, candidate.relativePath)
-                    put(COL_MODIFIED, candidate.dateModifiedSec)
+            db.beginTransaction()
+            try {
+                for ((key, group) in groups) {
+                    val refs = group.map { MissingFavorite(it.id, it.volume, it.path) }
+                    val matches = matchReindexedFavorites(refs, candidates[key].orEmpty(), taken)
+                    for ((oldId, item) in matches) {
+                        val values = ContentValues().apply {
+                            put(COL_ID, item.id)
+                            put(COL_VOLUME, item.volume)
+                            put(COL_PATH, item.relativePath)
+                            put(COL_MODIFIED, item.dateModifiedSec)
+                        }
+                        db.update(TABLE, values, "$COL_ID = ?", arrayOf(oldId.toString()))
+                    }
                 }
-                db.update(TABLE, values, "$COL_ID = ?", arrayOf(row.id.toString()))
-                taken -= row.id
-                taken += candidate.id
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
         }
         val after = readRows()
@@ -115,10 +125,10 @@ class FavoritesStore(context: Context) {
 
     private fun readRows(): List<Row> {
         val rows = ArrayList<Row>()
-        helper.readableDatabase.query(TABLE, arrayOf(COL_ID, COL_NAME, COL_SIZE, COL_PATH), null, null, null, null, null)
+        helper.readableDatabase.query(TABLE, arrayOf(COL_ID, COL_NAME, COL_SIZE, COL_PATH, COL_VOLUME), null, null, null, null, null)
             .use { c ->
                 while (c.moveToNext()) {
-                    rows += Row(c.getLong(0), c.getString(1), c.getLong(2), c.getString(3))
+                    rows += Row(c.getLong(0), c.getString(1), c.getLong(2), c.getString(3), c.getString(4))
                 }
             }
         return rows
