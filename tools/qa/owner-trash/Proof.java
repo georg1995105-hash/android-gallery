@@ -25,7 +25,7 @@ public final class Proof extends Instrumentation {
         try {
             ctx=getTargetContext(); ui=getUiAutomation(); gallery=arg.getString("gallery");
             android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
-            info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS|android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             ui.setServiceInfo(info);
             check("io.personal.gallery.fixture".equals(ctx.getPackageName()), "wrong fixture");
             check(gallery!=null && !gallery.equals(ctx.getPackageName()), "invalid Gallery package");
@@ -36,9 +36,11 @@ public final class Proof extends Instrumentation {
                 check("old".equals(phase) || "candidate".equals(phase), "invalid phase");
                 ui.setOnAccessibilityEventListener(e->{if(armed){for(CharSequence s:e.getText()) observe(str(s)); observe(str(e.getContentDescription()));}});
                 boolean strict="candidate".equals(phase);
-                check(java.util.Arrays.asList("selection","viewer","mark","verify","cancel","feed").contains(scenario),"invalid scenario");
+                startRealGallery();requireGalleryWindowAndGrants();
+                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed").contains(scenario),"invalid scenario");
                 check(!scenario.equals("mark") || !strict,"cannot reset candidate marker");
                 check(!(scenario.equals("cancel")||scenario.equals("feed")) || strict,"candidate-only check");
+                if(scenario.equals("consent")){check(!strict,"unexpected candidate consent phase");enterLarge();out.putString("consent_stage","real large screen after confirmed grants; no media changed");}
                 if(scenario.equals("verify"))verifyFavoriteMarker();
                 if(scenario.equals("selection")||scenario.equals("viewer")){
                     String entry=scenario;
@@ -51,7 +53,7 @@ public final class Proof extends Instrumentation {
                     boolean actual=false;
                     long until=SystemClock.uptimeMillis()+8000;
                     while (SystemClock.uptimeMillis()<until) {
-                        scan(ui.getRootInActiveWindow(),0);
+                        scan(activeRoot(),0);
                         actual=state(true)==1;
                         if ((seenZero || seenSuccess) && actual) break;
                         SystemClock.sleep(80);
@@ -144,7 +146,7 @@ public final class Proof extends Instrumentation {
         for(int i=0;i<n.getChildCount();i++){AccessibilityNodeInfo found=find(n.getChild(i),p,depth+1);if(found!=null)return found;}
         return null;
     }
-    AccessibilityNodeInfo get(Predicate<AccessibilityNodeInfo> p){return find(ui.getRootInActiveWindow(),p,0);}
+    AccessibilityNodeInfo get(Predicate<AccessibilityNodeInfo> p){return find(activeRoot(),p,0);}
     void touch(AccessibilityNodeInfo n,boolean hold){
         Rect r=new Rect();n.getBoundsInScreen(r);check(r.width()>0&&r.height()>0,"empty control bounds");
         long d=now();
@@ -159,8 +161,63 @@ public final class Proof extends Instrumentation {
     boolean mediaDialog(AccessibilityNodeInfo n){
         String p=str(n.getPackageName());return p.equals("com.android.providers.media") || p.equals("com.android.providers.media.module") || p.equals("com.google.android.providers.media.module");
     }
+    // The test instrumentation now exists before starting Gallery, so its accessibility connection observes the
+    // real Android permission window from the beginning. All tested app launches are real MAIN/LAUNCHER starts.
+    AccessibilityNodeInfo activeRoot(){
+        try{
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=ui.getWindows();
+            if(windows!=null)for(int mode=0;mode<2;mode++)for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                if(w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)continue;
+                if(!(mode==0?w.isFocused():w.isActive()))continue;
+                AccessibilityNodeInfo n=w.getRoot();if(n!=null)return n;
+            }
+        }catch(IllegalStateException unavailable){/* fallback to active root below */}
+        return ui.getRootInActiveWindow();
+    }
+    void startRealGallery() throws Exception {
+        check("io.personal.gallery".equals(gallery)&&"io.personal.gallery.fixture".equals(ctx.getPackageName()),"not the isolated Gallery fixture");
+        boolean ok=false;String activity="",line;
+        try(BufferedReader br=new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(
+                ui.executeShellCommand("am start -W --user 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n io.personal.gallery/.MainActivity"))))){
+            while((line=br.readLine())!=null){String l=line.trim();if(l.equals("Status: ok"))ok=true;
+                if(l.startsWith("Activity: "))activity=l.substring(10).replaceAll("[^a-zA-Z0-9._/$]","");}
+        }
+        out.putString("launcher_result","Status="+ok+" Activity="+activity);
+        check(ok,"real launcher did not start Gallery: Activity="+activity);
+    }
+    boolean[] readGalleryGrants() throws Exception {
+        boolean image=false,video=false,user0=false;
+        try(BufferedReader br=new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(
+                ui.executeShellCommand("dumpsys package io.personal.gallery"))))){
+            String line;while((line=br.readLine())!=null){String l=line.trim();
+                if(l.matches("User [0-9]+:.*"))user0=l.startsWith("User 0:");
+                if(!user0)continue;
+                if(l.startsWith("android.permission.READ_MEDIA_IMAGES: granted=true"))image=true;
+                if(l.startsWith("android.permission.READ_MEDIA_VIDEO: granted=true"))video=true;
+            }
+        }
+        return new boolean[]{image,video};
+    }
+    void requireGalleryWindowAndGrants() throws Exception {
+        java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();boolean[] grants={false,false};
+        String last="no-window";int presses=0;long readAt=0;
+        for(long stop=now()+45000;now()<stop;){
+            last=routeSnapshot();if(seen.size()<12)seen.add(last); // Capture package/class/controllers BEFORE filtering.
+            if(now()>=readAt){grants=readGalleryGrants();readAt=now()+950;}
+            AccessibilityNodeInfo root=activeRoot();
+            if(grants[0]&&grants[1]&&root!=null&&gallery(root)
+                    &&get(x->gallery(x)&&(has(x,"Фото","Папки","Избранное","Корзина","tab_photos","tab_folders","tab_favorites","tab_trash","Крупные файлы")||
+                        str(x.getContentDescription()).startsWith("Фото,")||str(x.getContentDescription()).startsWith("Видео,")))!=null){
+                out.putString("foreground","Gallery actual application window, READ_MEDIA_IMAGES=true READ_MEDIA_VIDEO=true; "+last);
+                out.putString("permission_ui","native-read actions="+presses+" observed="+seen);return;
+            }
+            if(tryReadConsent()){presses++;continue;}
+            SystemClock.sleep(130);
+        }
+        throw new AssertionError("real Gallery window/media grants unresolved; image="+grants[0]+" video="+grants[1]+" native-actions="+presses+" actual="+last+" visited="+seen);
+    }
     boolean tryReadConsent() {
-        AccessibilityNodeInfo root=ui.getRootInActiveWindow(); if(root==null)return false;
+        AccessibilityNodeInfo root=activeRoot(); if(root==null)return false;
         AccessibilityNodeInfo n=null;
         if(permission(root)){
             // Only choose the generic Allow button when the controller actually describes photo/video access.
@@ -201,7 +258,7 @@ public final class Proof extends Instrumentation {
             if(n!=null && (!needsViewer || !collection || viewerScreen())){touch(n,hold);return;}
             if(needsViewer){
                 String snap=routeSnapshot();if(seen.size()<12)seen.add(snap);
-                AccessibilityNodeInfo r=ui.getRootInActiveWindow();
+                AccessibilityNodeInfo r=activeRoot();
                 // VideoPage's central play target is not the surface chrome-toggle. Touch the safe side instead.
                 boolean transitioned=r!=null&&gallery(r)&&!collection && get(x->gallery(x)&&(has(x,"tool_large","От самых больших")||str(x.getText()).startsWith("Выбрано:"))) == null;
                 if((viewerScreen()||transitioned) && r!=null && now()-start>550 && now()-lastReveal>2200 && reveals<3){
@@ -226,7 +283,7 @@ public final class Proof extends Instrumentation {
         for(int i=0;i<n.getChildCount();i++)knownRoles(n.getChild(i),roles,depth+1);
     }
     String routeSnapshot(){
-        AccessibilityNodeInfo n=ui.getRootInActiveWindow();if(n==null)return "no-window";
+        AccessibilityNodeInfo n=activeRoot();if(n==null)return "no-window";
         java.util.LinkedHashSet<String> roles=new java.util.LinkedHashSet<>();knownRoles(n,roles,0);
         return "pkg="+str(n.getPackageName())+" class="+str(n.getClassName())+" controls="+roles;
     }
@@ -241,7 +298,7 @@ public final class Proof extends Instrumentation {
             String snap=routeSnapshot();if(trace.size()<10)trace.add(snap);
             if(isLargePage()){out.putString("large_route","confirmed large-files filters; "+routeSnapshot());return;}
             if(tryReadConsent())continue;
-            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            AccessibilityNodeInfo root=activeRoot();
             if(root==null||!gallery(root)){SystemClock.sleep(140);continue;} // Never blindly Back out of system consent or launcher.
             AccessibilityNodeInfo tool=get(x->gallery(x)&&has(x,"Крупные файлы","tool_large","От самых больших"));
             if(tool!=null){
@@ -314,7 +371,7 @@ public final class Proof extends Instrumentation {
         long end=now()+36000,lastClick=0;boolean pressed=false;String last="no-window";
         while(now()<end){
             if(tryReadConsent())continue;
-            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            AccessibilityNodeInfo root=activeRoot();
             if(root==null||!gallery(root)){SystemClock.sleep(120);continue;} // Cold launch / launcher / permission: never send Back.
             Rect screen=new Rect();root.getBoundsInScreen(screen);
             AccessibilityNodeInfo tab=navTab(name,screen);
@@ -413,7 +470,7 @@ public final class Proof extends Instrumentation {
             AccessibilityNodeInfo dialog=get(x->mediaDialog(x)&&(str(x.getText()).toLowerCase(Locale.ROOT).contains("trash")||str(x.getText()).toLowerCase(Locale.ROOT).contains("корзин")));
             AccessibilityNodeInfo btn=get(x->mediaDialog(x)&&(allow?has(x,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(x,"button2","negative","Cancel","Отмена","Deny","Не разрешать")));
             if(dialog!=null&&btn!=null){ touch(btn,false);return true; }
-            scan(ui.getRootInActiveWindow(),0); if(!strict && seenZero)return false; SystemClock.sleep(75);
+            scan(activeRoot(),0); if(!strict && seenZero)return false; SystemClock.sleep(75);
         }
         throw new AssertionError("no Android MediaProvider trash confirmation; never auto-grant or treat missing consent as pass");
     }
