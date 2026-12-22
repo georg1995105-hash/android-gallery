@@ -59,12 +59,21 @@ private enum class Step { CHECK, CURRENT, AVAILABLE, DOWNLOAD, READY, PERMISSION
         try{step=Step.CHECK;release=updater.check();step=if(release==null)Step.CURRENT else Step.AVAILABLE}catch(e:Exception){fail(e)}
     }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
-        step=if(updater.installAllowed)Step.READY else Step.PERMISSION
+        if(updater.installAllowed)step=Step.READY else {message="Установка не разрешена. Обновление не установлено.";step=Step.RESULT}
     }
     val installer=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
         // An Activity result is not proof of installation. Wait for PackageInstaller's final result.
     }
     LaunchedEffect(Unit){work=scope.launch{checkRelease()}}
+    // One "Обновить" starts this foreground flow; no background launch, silent install or retry on denial.
+    LaunchedEffect(step,resumed){
+        if(step==Step.READY && resumed){
+            val r=release?:return@LaunchedEffect
+            if(!updater.installAllowed)step=Step.PERMISSION else {
+                step=Step.STAGE;work=scope.launch{try{sid=updater.stage(r);step=Step.WAIT}catch(e:Exception){fail(e)}}
+            }
+        }
+    }
     LaunchedEffect(sid,step,resumed){if(sid>=0 && resumed && step==Step.WAIT){delay(45_000);message="Android не открыл окно установки. Повторите попытку.";step=Step.ERROR}}
     LaunchedEffect(events,sid,resumed,step){
         val ev=events?:return@LaunchedEffect
@@ -76,16 +85,17 @@ private enum class Step { CHECK, CURRENT, AVAILABLE, DOWNLOAD, READY, PERMISSION
         }
     }
     fun dismiss(){
-        work?.cancel()
+        val active=work
         val waiting=if(step==Step.WAIT) sid else -1
-        scope.launch {work?.cancelAndJoin();updater.discard(waiting);close()}
+        message="Отменено";step=Step.RESULT;active?.cancel()
+        scope.launch {active?.cancelAndJoin();updater.discard(waiting);close()}
     }
     val detail=when(step){
         Step.CHECK->"Проверяю стабильную версию…"
         Step.CURRENT->"Установлена актуальная версия."
         Step.AVAILABLE->"Доступна Галерея ${release?.name}. Загрузка: ${(release?.size?:0)/1_048_576} МБ."
         Step.DOWNLOAD->"Скачиваю и проверяю обновление…"
-        Step.READY->"Галерея ${release?.name} проверена. Установить поверх текущей версии?"
+        Step.READY->"APK проверен. Подготавливаю подтверждение Android…"
         Step.PERMISSION->"Android требует разрешить установку обновлений из Галереи. Разрешение меняешь ты в системных настройках."
         Step.STAGE->"Передаю проверенный APK системному установщику…"
         Step.WAIT->"Ожидаю подтверждения Android…"
@@ -97,13 +107,7 @@ private enum class Step { CHECK, CURRENT, AVAILABLE, DOWNLOAD, READY, PERMISSION
         confirmButton={
             when(step){
                 Step.AVAILABLE->TextButton(onClick={val r=release?:return@TextButton;step=Step.DOWNLOAD
-                    work=scope.launch{try{updater.download(r);step=Step.READY}catch(e:Exception){fail(e)}}}){Text("Скачать")}
-                Step.READY->TextButton(onClick={
-                    if(!updater.installAllowed)step=Step.PERMISSION else {
-                        val r=release?:return@TextButton;step=Step.STAGE
-                        work=scope.launch{try{sid=updater.stage(r);step=Step.WAIT}catch(e:Exception){fail(e)}}
-                    }
-                }){Text("Установить")}
+                    work=scope.launch{try{updater.download(r);step=Step.READY}catch(e:Exception){fail(e)}}}){Text("Обновить")}
                 Step.PERMISSION->TextButton(onClick={try{
                     permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+ctx.packageName)))
                 }catch(e:Exception){fail(e)}}){Text("Открыть настройки")}
