@@ -172,6 +172,21 @@ class CleanupUiTest {
                 playing
             }
             val player = checkNotNull(live.get())
+            fun playerMatches(condition: (androidx.media3.common.Player) -> Boolean): Boolean {
+                var ok = false
+                compose.activityRule.scenario.onActivity { ok = condition(player) }
+                return ok
+            }
+            // Native player time is real time; assert pause/seek/end without advancing the media artificially.
+            compose.activityRule.scenario.onActivity { player.pause(); player.seekTo(1000L) }
+            compose.waitUntil(5_000) { playerMatches { !it.isPlaying && kotlin.math.abs(it.currentPosition - 1000L) < 150L } }
+            compose.waitForIdle() // A paused preview must not keep scheduling Compose frames.
+            compose.activityRule.scenario.onActivity { player.play() }
+            compose.waitUntil(10_000) { playerMatches { it.playbackState == androidx.media3.common.Player.STATE_ENDED } }
+            compose.waitForIdle()
+            // Close during playback, not after natural completion.
+            compose.activityRule.scenario.onActivity { player.seekTo(0L); player.play() }
+            compose.waitUntil(10_000) { playerMatches { it.isPlaying && it.currentPosition > 0L } }
             compose.runOnIdle { show.value = false }
             compose.waitUntil(5_000) { live.get() == null }
             compose.runOnIdle { assertTrue("Плеер отпущен при закрытии", !player.isPlaying) }
