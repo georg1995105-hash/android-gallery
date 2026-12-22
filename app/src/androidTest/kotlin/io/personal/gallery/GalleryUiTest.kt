@@ -164,6 +164,35 @@ class GalleryUiTest {
     private fun selectionCountOrNull(): Int? =
         if (compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().isEmpty()) null else selectionCount()
 
+    private fun assertTrashAboveClose() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isNotEmpty() }
+        val trash = compose.onNodeWithTag("viewer_trash").fetchSemanticsNode().boundsInRoot
+        val close = compose.onNodeWithTag("viewer_back").fetchSemanticsNode().boundsInRoot
+        val viewer = compose.onNodeWithTag("viewer").fetchSemanticsNode().boundsInRoot
+        assertTrue("Корзина сверху", trash.center.y < viewer.center.y)
+        assertTrue("Закрыть снизу", close.center.y > viewer.center.y)
+        assertTrue("Закрыть по центру", kotlin.math.abs(close.center.x - viewer.center.x) <= 2f)
+    }
+
+    @Test
+    fun folderQuickPreviewClosesWithoutChangingFixture() {
+        waitForGrid()
+        compose.onNodeWithTag("tab_folders").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("folder_GalleryUiTest").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("folder_GalleryUiTest").performClick()
+        waitForGrid()
+        val id = if (compose.onAllNodesWithTag("media_${fixtureIds.first()}").fetchSemanticsNodes().isNotEmpty())
+            fixtureIds.first() else fixtureIds.last()
+        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+        val before = resolver.openInputStream(uri)!!.use { it.readBytes() }
+        compose.onNodeWithTag("media_$id").performClick()
+        assertTrashAboveClose()
+        compose.onNodeWithTag("viewer_back").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("media_$id").assertExists()
+        org.junit.Assert.assertArrayEquals(before, resolver.openInputStream(uri)!!.use { it.readBytes() })
+    }
+
     @Test
     fun tapOpensViewerAndBackReturns() {
         waitForGrid()
@@ -183,13 +212,15 @@ class GalleryUiTest {
         val favorites = (compose.activity.application as GalleryApp).container.favorites
         compose.onNodeWithTag("media_$id").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_favorite").fetchSemanticsNodes().isNotEmpty() }
+        assertTrashAboveClose()
         compose.onNodeWithTag("viewer_favorite").performClick()
         compose.waitUntil(10_000) { id in favorites.ids.value }
-        back()
+        compose.onNodeWithTag("viewer_back").performClick()
         compose.onNodeWithTag("tab_favorites").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("media_$id").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_favorite").fetchSemanticsNodes().isNotEmpty() }
+        assertTrashAboveClose()
         compose.onNodeWithTag("viewer_favorite").performClick()
         compose.waitUntil(10_000) { id !in favorites.ids.value }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
