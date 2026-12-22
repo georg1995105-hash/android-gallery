@@ -217,7 +217,7 @@ class MediaOps(
         )
         if (answer != androidx.compose.material3.SnackbarResult.ActionPerformed) { onDone(false); return }
         try {
-            val request = MediaStore.createWriteRequest(resolver, unchanged.map(MediaStoreSource::uriOf))
+            val request = MediaStore.createWriteRequest(resolver, unchanged.map { MediaStoreSource.uriOf(it.item) })
             launcher.launch(request.intentSender) { approved ->
                 if (!approved) {
                     message("Повтор отменён"); onDone(false)

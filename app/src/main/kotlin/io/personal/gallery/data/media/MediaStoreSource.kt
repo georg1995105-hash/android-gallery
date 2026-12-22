@@ -163,35 +163,54 @@ object MediaStoreSource {
         return confirmed
     }
 
-    /** A retry is only available for still-visible, byte-for-byte-identifiable original rows.
-     * A missing row, a query error, restricted visibility or changed metadata never grants a retry. */
-    fun stillNormal(context: Context, items: List<MediaItem>): List<MediaItem> {
+    data class RetryTarget(val item: MediaItem, val generationAdded: Long)
+
+    /** Confirm exact URI, real row identity and original metadata on its mounted volume.
+     * Missing or replaced rows, unknown state and query errors never grant a retry. */
+    fun stillNormal(context: Context, items: List<MediaItem>): List<RetryTarget> {
         val volumes = MediaStore.getExternalVolumeNames(context)
-        return items.filter { item ->
-            if (item.volume !in volumes || item.displayName.isEmpty() || item.relativePath == null) return@filter false
-            val cols = arrayOf(MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.DISPLAY_NAME,
-                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.RELATIVE_PATH)
-            val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
-            val c = context.contentResolver.query(uriOf(item), cols, args, null) ?: error("Медиатека не ответила")
-            c.use { row ->
-                row.moveToFirst() && !row.isNull(0) && row.getInt(0) == 0 &&
-                    row.getString(1) == item.displayName && !row.isNull(2) &&
-                    row.getLong(2) == item.sizeBytes && row.getString(3) == item.relativePath
+        val out = ArrayList<RetryTarget>()
+        for ((volume, group) in items.groupBy { it.volume }) {
+            if (volume !in volumes) continue
+            for (chunk in group.chunked(300)) {
+                val byId = chunk.associateBy { it.id }
+                val cols = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.IS_TRASHED,
+                    MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.GENERATION_ADDED)
+                val args = Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                    putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
+                        "${MediaStore.Files.FileColumns._ID} IN (${byId.keys.joinToString(",") { "?" }})")
+                    putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, byId.keys.map { it.toString() }.toTypedArray())
+                }
+                val cursor = context.contentResolver.query(MediaStore.Files.getContentUri(volume), cols, args, null)
+                    ?: error("Медиатека не ответила")
+                cursor.use { c ->
+                    while(c.moveToNext()) {
+                        val item = byId[c.getLong(0)] ?: continue
+                        if (!c.isNull(1) && c.getInt(1) == 0 && item.displayName.isNotEmpty() &&
+                            c.getString(2) == item.displayName && !c.isNull(3) && c.getLong(3) == item.sizeBytes &&
+                            item.relativePath != null && c.getString(4) == item.relativePath && !c.isNull(5))
+                            out.add(RetryTarget(item, c.getLong(5)))
+                    }
+                }
             }
         }
+        return out
     }
 
     /** Must be called after a new successful system write grant for this exact URI;
      * guarded against replacement, concurrent updates, and permanent deletion. */
-    fun retryTrash(context: Context, item: MediaItem) {
+    fun retryTrash(context: Context, target: RetryTarget) {
+        val item = target.item
         val path = item.relativePath ?: return
         val uri = uriOf(item)
         if (context.checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
                 android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
         val values = android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }
         val selection = "${MediaStore.MediaColumns.IS_TRASHED}=0 AND ${MediaStore.MediaColumns.DISPLAY_NAME}=? AND " +
-            "${MediaStore.MediaColumns.SIZE}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
-        context.contentResolver.update(uri, values, selection, arrayOf(item.displayName, item.sizeBytes.toString(), path))
+            "${MediaStore.MediaColumns.SIZE}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.GENERATION_ADDED}=?"
+        context.contentResolver.update(uri, values, selection, arrayOf(item.displayName, item.sizeBytes.toString(), path, target.generationAdded.toString()))
     }
 
     /** Отпечаток состояния медиабазы: версия + поколения всех внешних томов (API 30+). */
