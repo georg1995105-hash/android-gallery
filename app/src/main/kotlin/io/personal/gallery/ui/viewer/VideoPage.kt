@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -317,10 +316,34 @@ private fun PlaybackSeekBar(
     val currentOnSeek by rememberUpdatedState(onSeek)
     val currentOnHold by rememberUpdatedState(onHold)
 
-    LaunchedEffect(player) {
-        while (true) {
-            withFrameNanos { }
-            playerPositionMs = player.currentPosition
+    // Playback follows the platform media clock, not the Compose frame clock.
+    // In particular a paused/ended player must not request frames indefinitely.
+    DisposableEffect(player) {
+        val handler = android.os.Handler(player.applicationLooper)
+        val tick = object : Runnable {
+            override fun run() {
+                playerPositionMs = player.currentPosition
+                if (player.isPlaying) handler.postDelayed(this, 125L)
+            }
+        }
+        fun syncProgress() {
+            handler.removeCallbacks(tick)
+            tick.run()
+        }
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) ||
+                    events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
+                    events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) ||
+                    events.contains(Player.EVENT_TIMELINE_CHANGED)
+                ) syncProgress()
+            }
+        }
+        player.addListener(listener)
+        syncProgress()
+        onDispose {
+            handler.removeCallbacks(tick)
+            player.removeListener(listener)
         }
     }
     DisposableEffect(Unit) { onDispose { currentOnHold(false) } }

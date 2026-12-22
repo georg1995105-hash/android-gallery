@@ -14,9 +14,11 @@
     <!-- Координаты съёмки в «Сведениях» -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
 
-    <!-- Сеть — только облачный ластик (режим «Облако» с ключом владельца, разрешено владельцем 30.10.2026).
+    <!-- Сеть используется облачным ластиком и явной проверкой официального обновления Галереи.
          Остальные сетевые разрешения из библиотек принудительно удаляются. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Для обновления только этой Галереи; системное согласие Android обязательно. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <application
@@ -30,6 +32,8 @@
         android:supportsRtl="false"
         android:theme="@style/Theme.Gallery"
         tools:targetApi="36">
+
+        <receiver android:name=".data.update.GalleryInstallReceiver" android:exported="false" />
 
         <activity
             android:name=".MainActivity"
