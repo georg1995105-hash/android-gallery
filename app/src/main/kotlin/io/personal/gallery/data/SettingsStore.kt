@@ -3,6 +3,9 @@ package io.personal.gallery.data
 import android.content.Context
 import androidx.core.content.edit
 import io.personal.gallery.core.GridProfile
+import io.personal.gallery.core.FolderVisit
+import io.personal.gallery.core.SmartFolderOrder
+import io.personal.gallery.core.SizeOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -30,6 +33,30 @@ class SettingsStore(context: Context) {
     var permissionAskedOnce: Boolean
         get() = prefs.getBoolean("permission_asked", false)
         set(value) = prefs.edit { putBoolean("permission_asked", value) }
+
+    private val _smartFolders = MutableStateFlow(prefs.getBoolean("smart_folders", false))
+    val smartFolders: StateFlow<Boolean> = _smartFolders
+    private val _folderVisits = MutableStateFlow(SmartFolderOrder.read(prefs.getString("folder_visits", "").orEmpty()))
+    val folderVisits: StateFlow<List<FolderVisit>> = _folderVisits
+
+    fun setSmartFolders(enable: Boolean) {
+        _smartFolders.value = enable
+        prefs.edit { putBoolean("smart_folders", enable) }
+    }
+
+    fun openFolder(id: Long) {
+        if (!_smartFolders.value) return
+        val updated = SmartFolderOrder.record(_folderVisits.value, id, System.currentTimeMillis())
+        _folderVisits.value = updated
+        prefs.edit { putString("folder_visits", SmartFolderOrder.write(updated)) }
+    }
+
+    fun fileOrder(scope: String): SizeOrder =
+        SizeOrder.entries.firstOrNull { it.name == prefs.getString("file_order_$scope", "") } ?: SizeOrder.DATE
+
+    fun setFileOrder(scope: String, order: SizeOrder) {
+        prefs.edit { putString("file_order_$scope", order.name) }
+    }
 
     private fun key(p: GridProfile) = "columns_${p.name}"
 }

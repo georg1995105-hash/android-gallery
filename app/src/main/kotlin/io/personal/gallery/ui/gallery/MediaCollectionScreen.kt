@@ -46,6 +46,7 @@ import io.personal.gallery.ui.common.MenuAction
 import io.personal.gallery.ui.common.OverflowMenu
 import io.personal.gallery.ui.common.SelectionBar
 import io.personal.gallery.ui.common.TitleBar
+import io.personal.gallery.ui.nav.usesFavoritesForOrdering
 import io.personal.gallery.ui.nav.MediaSource
 import io.personal.gallery.ui.nav.gridModelFor
 import io.personal.gallery.ui.nav.itemsFor
@@ -88,16 +89,32 @@ fun MediaCollectionScreen(
     val favorites by container.favorites.ids.collectAsStateWithLifecycle()
     val columnsMap by container.settings.columns.collectAsStateWithLifecycle()
 
-    var order by rememberSaveable(source) { mutableStateOf(SizeOrder.DATE) }
+    // A fixed set of contexts, not file or folder identifiers. No history of opened media.
+    val sortScope = when (source) {
+        MediaSource.All -> "library"
+        is MediaSource.Bucket -> "folders"
+        MediaSource.AllPhotos -> "photos"
+        MediaSource.AllVideos -> "videos"
+        MediaSource.Favorites -> "favorites"
+        else -> null
+    }
+    var order by rememberSaveable(source) {
+        mutableStateOf(if (sortable && sortScope != null) container.settings.fileOrder(sortScope) else SizeOrder.DATE)
+    }
+    fun setOrder(value: SizeOrder) {
+        order = value
+        if (sortable && sortScope != null) container.settings.setFileOrder(sortScope, value)
+    }
     // Порядок по размеру — тот же набор в другом порядке; просмотр листает так же, как сетка.
     val shown = if (order == SizeOrder.DATE || !sortable) source else MediaSource.Sorted(source, order)
-    val favoritesKey = if (source == MediaSource.Favorites) favorites else null
+    val favoritesKey = if (shown.usesFavoritesForOrdering()) favorites else null
     val items = remember(shown, library, favoritesKey) { itemsFor(shown, library, favorites) }
     val model = remember(shown, library, items) { gridModelFor(shown, library, items) }
     val sortMenu = if (!sortable) menu else listOfNotNull(
-        MenuAction("Сначала большие", "sort_largest") { order = SizeOrder.LARGEST }.takeIf { order != SizeOrder.LARGEST },
-        MenuAction("Сначала маленькие", "sort_smallest") { order = SizeOrder.SMALLEST }.takeIf { order != SizeOrder.SMALLEST },
-        MenuAction("По дате", "sort_date") { order = SizeOrder.DATE }.takeIf { order != SizeOrder.DATE },
+        MenuAction("Умная сортировка файлов", "sort_smart") { setOrder(SizeOrder.SMART) }.takeIf { sortScope != null && order != SizeOrder.SMART },
+        MenuAction("Сначала большие", "sort_largest") { setOrder(SizeOrder.LARGEST) }.takeIf { order != SizeOrder.LARGEST },
+        MenuAction("Сначала маленькие", "sort_smallest") { setOrder(SizeOrder.SMALLEST) }.takeIf { order != SizeOrder.SMALLEST },
+        MenuAction("По дате", "sort_date") { setOrder(SizeOrder.DATE) }.takeIf { order != SizeOrder.DATE },
     ) + menu
 
     val profile = currentGridProfile()

@@ -61,7 +61,7 @@ fun itemsFor(source: MediaSource, library: Library, favorites: Set<Long>): List<
         LargeKind.PHOTOS -> library.items.filter { !it.isVideo }
         LargeKind.VIDEOS -> library.items.filter { it.isVideo }
     }, SizeOrder.LARGEST)
-    is MediaSource.Sorted -> MediaSorting.apply(itemsFor(source.base, library, favorites), source.order)
+    is MediaSource.Sorted -> MediaSorting.apply(itemsFor(source.base, library, favorites), source.order, favorites)
     is MediaSource.Picked -> source.ids.mapNotNull { library.byId[it] }
 }
 
@@ -70,7 +70,10 @@ fun MediaSource.dateHeaders(): Boolean = this != MediaSource.Trash && this !is M
     this !is MediaSource.Picked
 
 /** Под миниатюрами показывается размер файла. */
-fun MediaSource.showsSizes(): Boolean = this is MediaSource.Large || this is MediaSource.Sorted
+fun MediaSource.showsSizes(): Boolean = this is MediaSource.Large || (this is MediaSource.Sorted && order != SizeOrder.SMART)
+
+fun MediaSource.usesFavoritesForOrdering(): Boolean = this == MediaSource.Favorites ||
+    (this is MediaSource.Sorted && (order == SizeOrder.SMART || base.usesFavoritesForOrdering()))
 
 fun gridModelFor(source: MediaSource, library: Library, items: List<MediaItem>): GridModel {
     if (source == MediaSource.All) return library.photosModel
