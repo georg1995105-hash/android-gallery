@@ -201,10 +201,10 @@ private fun MediaCell(
     onA11yLongClick: () -> Unit,
 ) {
     val inset by animateDpAsState(if (selected) 8.dp else 0.dp, label = "selectionInset")
-    val request = remember(item.id, item.dateModifiedSec, thumbPx) {
+    val request = remember(item.id, item.volume, item.isVideo, item.dateModifiedSec, thumbPx) {
         ThumbRequest(MediaStoreSource.uriOf(item), item.dateModifiedSec, thumbPx)
     }
-    var failed by remember(item.id) { mutableStateOf(false) }
+    val thumbnail = rememberThumbnailStatus(request)
     val kind = if (item.isVideo) "Видео" else "Фото"
     val description = "$kind, ${RuFormats.shortDate(item.sortTimeMs, zone)}" + if (sizeLabel) ", ${RuFormats.size(item.sizeBytes)}" else ""
 
@@ -224,13 +224,14 @@ private fun MediaCell(
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            onError = { failed = true },
+            onError = { thumbnail.failure() },
+                onSuccess = { thumbnail.success() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inset)
                 .clip(if (selected) RoundedCornerShape(6.dp) else RoundedCornerShape(0.dp)),
         )
-        if (failed) {
+        if (thumbnail.failed) {
             Icon(
                 Icons.Outlined.BrokenImage,
                 contentDescription = null,
@@ -291,3 +292,15 @@ private fun SelectionMark(selected: Boolean, modifier: Modifier) {
         )
     }
 }
+
+/** A late result for an old Coil request must never mark its replacement as broken. */
+internal class ThumbnailStatus {
+    var failed by mutableStateOf(false)
+        private set
+    fun failure() { failed = true }
+    fun success() { failed = false }
+}
+
+@Composable
+internal fun rememberThumbnailStatus(request: ThumbRequest): ThumbnailStatus =
+    remember(request) { ThumbnailStatus() }
