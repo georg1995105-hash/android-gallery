@@ -34,8 +34,9 @@ public final class Proof extends Instrumentation {
                 boolean strict="candidate".equals(phase);
                 for (String entry:new String[]{"selection","viewer"}) {
                     untrash(true); enterLarge(); target(true, entry.equals("selection"));
+                    prepareObservation();
                     waitTap(gallery,entry.equals("selection")?new String[]{"В корзину","Переместить в корзину","action_trash","selection_trash"}:new String[]{"В корзину","viewer_trash"},false);
-                    waitForTrashConsent(true);
+                    boolean consent=waitForTrashConsent(true,strict);
                     boolean actual=false;
                     long until=SystemClock.uptimeMillis()+8000;
                     while (SystemClock.uptimeMillis()<until) {
@@ -46,15 +47,15 @@ public final class Proof extends Instrumentation {
                     }
                     armed=false;
                     boolean normal=normalVisible(true);
-                    out.putString(entry,"is_trashed="+actual+"; visible_in_normal="+normal+"; old_zero="+seenZero+"; success_feedback="+seenSuccess);
+                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; old_zero="+seenZero+"; success_feedback="+seenSuccess);
                     if (strict) check(actual && !normal && seenSuccess && !seenZero,"candidate did not report and perform trash: "+out.getString(entry));
                     // Restore solely this fixture-owned row via its own UID for the next identical entry point.
                     untrash(true);
                 }
                 // Refusing Android consent must not touch the second fixture-owned item.
                 if (strict) {
-                    enterLarge(); target(false,false); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
-                    waitForTrashConsent(false); SystemClock.sleep(900); armed=false;
+                    enterLarge(); target(false,false); prepareObservation(); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
+                    waitForTrashConsent(false,true); SystemClock.sleep(900); armed=false;
                     check(state(false)==0 && normalVisible(false) && !seenSuccess, "cancel changed photo or reported success");
                     out.putString("cancel","photo remained in normal collection");
                 }
@@ -200,12 +201,20 @@ public final class Proof extends Instrumentation {
         if(n==null || d>32)return; if(gallery(n)){observe(str(n.getText()));observe(str(n.getContentDescription()));}
         for(int i=0;i<n.getChildCount();i++)scan(n.getChild(i),d+1);
     }
-    void waitForTrashConsent(boolean allow){
-        seenZero=false;seenSuccess=false;
+    void prepareObservation(){
+        // Do not attribute a snackbar still visible from the preceding action to this action.
+        for(long stop=now()+6000;now()<stop;){
+            AccessibilityNodeInfo old=get(x->gallery(x)&&(str(x.getText()).contains("Выполнено для")||str(x.getText()).contains("Перемещено в корзину")));
+            if(old==null){seenZero=false;seenSuccess=false;armed=true;return;} SystemClock.sleep(120);
+        }
+        throw new AssertionError("previous feedback did not clear");
+    }
+    boolean waitForTrashConsent(boolean allow, boolean strict){
         for(long stop=now()+10000;now()<stop;){
             AccessibilityNodeInfo dialog=get(x->mediaDialog(x)&&(str(x.getText()).toLowerCase(Locale.ROOT).contains("trash")||str(x.getText()).toLowerCase(Locale.ROOT).contains("корзин")));
             AccessibilityNodeInfo btn=get(x->mediaDialog(x)&&(allow?has(x,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(x,"button2","negative","Cancel","Отмена","Deny","Не разрешать")));
-            if(dialog!=null&&btn!=null){ armed=true;touch(btn,false);return; } SystemClock.sleep(75);
+            if(dialog!=null&&btn!=null){ touch(btn,false);return true; }
+            scan(ui.getRootInActiveWindow(),0); if(!strict && seenZero)return false; SystemClock.sleep(75);
         }
         throw new AssertionError("no Android MediaProvider trash confirmation; never auto-grant or treat missing consent as pass");
     }
