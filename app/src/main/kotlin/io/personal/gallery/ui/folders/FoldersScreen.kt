@@ -74,10 +74,16 @@ private data class FolderCard(val source: MediaSource, val title: String, val co
 @Composable
 fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit, onTool: (Overlay) -> Unit = {}) {
     var open by rememberSaveable { mutableStateOf<MediaSource?>(null) }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    val chosen = io.personal.gallery.core.search.ContentAlbum.entries.find { it.name == category }
     val overviewState = rememberLazyGridState()
+    if (chosen != null) {
+        ContentAlbumScreen(chosen, open, reveal, { category = null }, onOpen)
+        return
+    }
     val current = open
     if (current == null) {
-        FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onTool = onTool)
+        FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onContentAlbum = { category = it.name }, onTool = onTool)
     } else {
         BackHandler { open = null }
         MediaCollectionScreen(
@@ -88,6 +94,7 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
             menu = menu,
             onOpen = onOpen,
             reveal = reveal,
+            header = { if (current != MediaSource.AllVideos) ContentAlbumRow { category = it.name } },
             empty = {
                 EmptyState(
                     Icons.Outlined.FolderOff,
@@ -107,7 +114,7 @@ private fun titleOf(source: MediaSource): String = when (source) {
 }
 
 @Composable
-private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpenFolder: (MediaSource) -> Unit, onTool: (Overlay) -> Unit) {
+private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpenFolder: (MediaSource) -> Unit, onContentAlbum: (io.personal.gallery.core.search.ContentAlbum) -> Unit, onTool: (Overlay) -> Unit) {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val smart by container.settings.smartFolders.collectAsStateWithLifecycle()
@@ -133,7 +140,7 @@ private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpen
     val sorting = if (smart)
         MenuAction("Папки: по дате", "folder_sort_date") { container.settings.setSmartFolders(false) }
     else
-        MenuAction("Умная сортировка папок", "folder_sort_smart") { container.settings.setSmartFolders(true) }
+        MenuAction("Часто открываемые выше", "folder_sort_smart") { container.settings.setSmartFolders(true) }
 
     Column(Modifier.fillMaxSize()) {
         TitleBar(title = "Папки", icon = Icons.Outlined.Folder, menu = listOf(sorting) + menu)
@@ -162,6 +169,9 @@ private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpen
                                     Modifier.weight(1f)) { onTool(Overlay.LargeFiles) }
                             }
                         }
+                    }
+                    item(key = "content_albums", span = { GridItemSpan(maxLineSpan) }) {
+                        ContentAlbumRow(onContentAlbum)
                     }
                     items(cards, key = { it.source.toString() }) { card ->
                         FolderCardView(card, thumbPx) {
@@ -226,4 +236,60 @@ private fun ToolCard(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
             Text(text, color = GalleryColors.MutedText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+@Composable
+private fun ContentAlbumRow(open: (io.personal.gallery.core.search.ContentAlbum) -> Unit) {
+    val narrow = LocalConfiguration.current.screenWidthDp < 360
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Умные альбомы", fontSize = 17.sp)
+        val albums = io.personal.gallery.core.search.ContentAlbum.entries
+        albums.chunked(if (narrow) 1 else 2).forEach { group ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                group.forEach { album ->
+                    androidx.compose.material3.Surface(
+                        onClick = { open(album) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = GalleryColors.SurfaceElevated,
+                        modifier = Modifier.weight(1f).testTag("content_album_" + album.name.lowercase()),
+                    ) {
+                        Text(album.title, fontSize = 15.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
+                    }
+                }
+                if (!narrow && group.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContentAlbumScreen(album: io.personal.gallery.core.search.ContentAlbum, parent: MediaSource?,
+    reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) {
+    val container = LocalAppContainer.current
+    val library by container.media.library.collectAsStateWithLifecycle()
+    val ix = container.searchIndex
+    val state by ix.state.collectAsStateWithLifecycle()
+    val scope = remember(parent, library.items) {
+        when (parent) {
+            is MediaSource.Bucket -> library.items.filter { it.bucketId == parent.bucketId }
+            MediaSource.AllVideos -> library.items.filter { it.isVideo }
+            MediaSource.AllPhotos -> library.items.filterNot { it.isVideo }
+            else -> library.items
+        }
+    }
+    // Always index the complete permitted library: this index evicts rows absent from its input.
+    androidx.compose.runtime.LaunchedEffect(library.loaded, library.items) { if (library.loaded) ix.start(library.items) }
+    val ids by androidx.compose.runtime.produceState(emptyList<Long>(), album, scope, state.running to (state.indexed / 200)) {
+        value = ix.contentAlbum(album, scope, library.items)
+    }
+    BackHandler(onBack = onBack)
+    MediaCollectionScreen(source = MediaSource.Picked(ids), title = album.title, titleIcon = null,
+        onBack = onBack, menu = emptyList(), onOpen = onOpen, reveal = reveal, sortable = false,
+        empty = {
+            EmptyState(Icons.Outlined.Folder,
+                when { state.running -> "Распознаём на устройстве"; !state.available -> "Модель распознавания недоступна"; else -> "Пока нет подходящих фото" },
+                if (state.running) "Альбом заполняется автоматически." else "Оригиналы остаются в своих папках.")
+        })
 }

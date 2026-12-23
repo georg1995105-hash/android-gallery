@@ -99,6 +99,20 @@ class SearchIndexer(context: Context) {
         job = scope.launch { mutex.withLock { run(items) } }
     }
 
+    suspend fun contentAlbum(album: io.personal.gallery.core.search.ContentAlbum, visible: List<MediaItem>, allVisible: List<MediaItem>): List<Long> =
+        withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val modelAvailable = state.value.available
+            if (modelAvailable) ensureLoaded()
+            val labels = if (modelAvailable) vocabulary.labels else emptyList()
+            val k = if (modelAvailable) meta.topK else 0
+            val minimum = if (modelAvailable) meta.minProb else 1f
+            val counts = allVisible.groupingBy { it.id }.eachCount()
+            visible.asSequence().filter { !it.isVideo && counts[it.id] == 1 }.filter { item ->
+                val row = entries[item.id]?.takeIf { it.size == item.sizeBytes && it.dateModified == item.dateModifiedSec }
+                io.personal.gallery.core.search.ContentAlbums.matches(album, item.relativePath, row, labels, k, minimum)
+            }.map { it.id }.toList()
+        }
+
     fun isIndexed(id: Long) = entries.containsKey(id)
 
     /** Запись индекса (для проверок). */

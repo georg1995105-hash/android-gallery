@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -84,19 +85,89 @@ class GalleryFolderOrderUiTest {
             compose.onNodeWithTag("menu").performClick()
             compose.onNodeWithTag("folder_sort_smart").performClick()
             compose.onNodeWithTag("tab_photos").performClick()
-            if (previousFiles != SizeOrder.SMART) {
-                compose.onNodeWithTag("menu").performClick()
-                compose.onNodeWithTag("sort_smart").performClick()
-            }
+            compose.onNodeWithTag("menu").performClick()
+            compose.onNodeWithTag("sort_smart").assertDoesNotExist()
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.activityRule.scenario.recreate()
             compose.onNodeWithTag("tab_folders").performClick()
             compose.onNodeWithTag("menu").performClick()
             compose.onNodeWithTag("folder_sort_date").assertExists()
             assertTrue(SettingsStore(context).smartFolders.value)
-            assertEquals(SizeOrder.SMART, SettingsStore(context).fileOrder("library"))
+            assertEquals(previousFiles, SettingsStore(context).fileOrder("library"))
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            val docs = hasTestTag("content_album_documents")
+            compose.onNodeWithTag("folders_grid").performScrollToNode(docs)
+            compose.onNodeWithTag("content_album_documents").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Документы").assertIsDisplayed()
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("folders_grid").assertExists()
         } finally {
             SettingsStore(context).apply { setSmartFolders(previous); setFileOrder("library", previousFiles) }
             inserted.forEach { resolver.delete(it, null, null) }
         }
+    }
+
+    @Test fun documentsAreDetectedByContentAndScopedWithoutMovingOriginals() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = ctx.contentResolver
+        val app = ctx.applicationContext as GalleryApp
+        assertTrue("This acceptance requires the packaged offline model",
+            io.personal.gallery.data.smart.SmartAssets.searchAvailable(ctx))
+        val root = "DocsQA_" + System.nanoTime()
+        val pathA = "Pictures/" + root + "a/"
+        val pathB = "Pictures/" + root + "b/"
+        val inserted = mutableListOf<Uri>()
+        fun store(bytes: ByteArray, path: String, name: String): Uri {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, path)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
+            inserted.add(uri)
+            requireNotNull(resolver.openOutputStream(uri)).use { it.write(bytes) }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return uri
+        }
+        try {
+            val bmp = Bitmap.createBitmap(1100, 700, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            canvas.drawColor(android.graphics.Color.rgb(248,246,240))
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.DKGRAY; textSize = 40f; typeface = android.graphics.Typeface.SERIF
+            }
+            listOf("Договор аренды квартиры", "Счёт на оплату № 1452", "Сумма: 25000", "Подпись сторон")
+                .forEachIndexed { index, text -> canvas.drawText(text, 60f, 110f + index * 80f, paint) }
+            val paper = ByteArrayOutputStream().use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 88, out); out.toByteArray() }
+            bmp.recycle()
+            val cat = InstrumentationRegistry.getInstrumentation().context.assets.open("photos/chelsea.jpg").use { it.readBytes() }
+            val docA = store(paper, pathA, "IMG_1.jpg"); val catA = store(cat, pathA, "document.jpg")
+            val docB = store(paper, pathB, "IMG_2.jpg")
+            val a = android.content.ContentUris.parseId(docA); val b = android.content.ContentUris.parseId(docB)
+            val c = android.content.ContentUris.parseId(catA)
+            app.container.media.requestRefresh()
+            compose.waitUntil(30_000) { listOf(a,b,c).all { it in app.container.media.library.value.byId } }
+            compose.onNodeWithTag("tab_folders").performClick()
+            val folder = "folder_" + root + "a"
+            compose.onNodeWithTag("folders_grid").performScrollToNode(hasTestTag(folder))
+            compose.onNodeWithTag(folder).performClick()
+            compose.onNodeWithTag("content_album_documents").performClick()
+            compose.waitUntil(150_000) {
+                val ix = app.container.searchIndex
+                !ix.state.value.running && listOf(a,b,c).all { ix.isIndexed(it) } &&
+                    compose.onAllNodesWithTag("media_" + a).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("media_" + a).assertIsDisplayed()
+            compose.onNodeWithTag("media_" + b).assertDoesNotExist()
+            compose.onNodeWithTag("media_" + c).assertDoesNotExist()
+            for ((uri, path) in listOf(docA to pathA, docB to pathB, catA to pathA)) {
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)!!.use {
+                    assertTrue(it.moveToFirst()); assertEquals(path, it.getString(0))
+                }
+            }
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("content_album_documents").assertExists()
+        } finally { inserted.forEach { resolver.delete(it, null, null) } }
     }
 }

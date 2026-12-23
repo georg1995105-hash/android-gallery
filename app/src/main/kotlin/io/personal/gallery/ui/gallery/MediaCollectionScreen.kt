@@ -99,8 +99,10 @@ fun MediaCollectionScreen(
         MediaSource.Favorites -> "favorites"
         else -> null
     }
+    val smartInFolder = source is MediaSource.Bucket || source == MediaSource.AllPhotos || source == MediaSource.AllVideos
     var order by rememberSaveable(source) {
-        mutableStateOf(if (sortable && sortScope != null) container.settings.fileOrder(sortScope) else SizeOrder.DATE)
+        val saved = if (sortable && sortScope != null) container.settings.fileOrder(sortScope) else SizeOrder.DATE
+        mutableStateOf(if (!smartInFolder && saved == SizeOrder.SMART) SizeOrder.DATE else saved)
     }
     fun setOrder(value: SizeOrder) {
         order = value
@@ -112,7 +114,7 @@ fun MediaCollectionScreen(
     val items = remember(shown, library, favoritesKey) { itemsFor(shown, library, favorites) }
     val model = remember(shown, library, items) { gridModelFor(shown, library, items) }
     val sortMenu = if (!sortable) menu else listOfNotNull(
-        MenuAction("Умная сортировка файлов", "sort_smart") { setOrder(SizeOrder.SMART) }.takeIf { sortScope != null && order != SizeOrder.SMART },
+        MenuAction("Избранное в начале недели", "sort_smart") { setOrder(SizeOrder.SMART) }.takeIf { smartInFolder && order != SizeOrder.SMART },
         MenuAction("Сначала большие", "sort_largest") { setOrder(SizeOrder.LARGEST) }.takeIf { order != SizeOrder.LARGEST },
         MenuAction("Сначала маленькие", "sort_smallest") { setOrder(SizeOrder.SMALLEST) }.takeIf { order != SizeOrder.SMALLEST },
         MenuAction("По дате", "sort_date") { setOrder(SizeOrder.DATE) }.takeIf { order != SizeOrder.DATE },
