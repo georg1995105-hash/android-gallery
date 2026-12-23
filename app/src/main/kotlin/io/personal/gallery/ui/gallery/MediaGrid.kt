@@ -1,5 +1,6 @@
 package io.personal.gallery.ui.gallery
 
+import io.personal.gallery.ui.theme.MatteBento
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,7 +36,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -71,7 +71,7 @@ import io.personal.gallery.ui.nav.itemById
 import io.personal.gallery.ui.theme.GalleryColors
 import java.time.ZoneId
 
-private val GAP = 2.dp
+private val GAP = 3.dp
 
 /**
  * Плотная сетка медиа с заголовками месяцев, выделением протягиванием и масштабом щипком.
@@ -173,8 +173,7 @@ fun MediaGrid(
                 .testTag("media_grid")
                 // Keep DOWN, every MOVE and UP on the same outer node. Only the
                 // visual child layer changes when the held card appears.
-                .mediaGridGestures(state, callbacks, frameScope, edgePx, maxSpeed)
-                .blur(if (review.item != null) 12.dp else 0.dp),
+                .mediaGridGestures(state, callbacks, frameScope, edgePx, maxSpeed),
             horizontalArrangement = Arrangement.spacedBy(GAP),
             verticalArrangement = Arrangement.spacedBy(GAP),
         ) {
@@ -218,8 +217,9 @@ private fun MonthHeader(label: String) {
         text = label,
         color = GalleryColors.PrimaryText,
         fontSize = 15.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = .1.sp,
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 4.dp),
     )
 }
 
@@ -246,6 +246,7 @@ private fun MediaCell(
     Box(
         Modifier
             .aspectRatio(1f)
+            .clip(MatteBento.mediaRadius)
             .background(if (selected) GalleryColors.SelectionOverlay else GalleryColors.Surface)
             .testTag("media_${item.id}")
             .semantics(mergeDescendants = true) {
@@ -265,7 +266,7 @@ private fun MediaCell(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inset)
-                .clip(if (selected) RoundedCornerShape(6.dp) else RoundedCornerShape(0.dp)),
+                .clip(if (selected) RoundedCornerShape(6.dp) else MatteBento.mediaRadius),
         )
         if (item.ambiguousId) {
             Text("Два носителя", color = GalleryColors.PrimaryText, fontSize = 11.sp,

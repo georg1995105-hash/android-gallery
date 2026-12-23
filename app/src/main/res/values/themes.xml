@@ -7,6 +7,11 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
+        <!-- The starting window and edge-to-edge runtime must agree from the
+             first frame. Avoid an automatic three-button contrast scrim being
+             removed only when MainActivity installs its dark bar style. -->
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
         <item name="android:windowSplashScreenBackground">@color/graphite_background</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>

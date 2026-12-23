@@ -1,5 +1,7 @@
 package io.personal.gallery.ui.common
 
+import io.personal.gallery.ui.theme.MatteBento
+import io.personal.gallery.ui.theme.matteBento
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,9 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
 
-private val ActionShape = RoundedCornerShape(10.dp)
-private val ShareSurface = Brush.linearGradient(listOf(Color(0xFF49596C), Color(0xFF303A49)))
-private val TrashSurface = Brush.linearGradient(listOf(Color(0xFF59434C), Color(0xFF382F39)))
+private val ActionShape = RoundedCornerShape(15.dp)
 
 data class SelectionAction(
     val icon: ImageVector,
@@ -65,15 +65,13 @@ fun BoxScope.SelectionActionRail(actions: List<SelectionAction>) {
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(46.dp).clip(ActionShape)
-                        .background(if (action.danger) TrashSurface else ShareSurface)
-                        .border(1.dp, Color(0xFF78818E), ActionShape),
+                    Modifier.size(46.dp).matteBento(if (action.danger) MatteBento.danger else MatteBento.floating, ActionShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(action.icon, action.label, tint = when {
                         !action.enabled -> GalleryColors.MutedText
                         action.danger -> Color(0xFFFFB1AB)
-                        else -> Color.White
+                        else -> GalleryColors.Accent
                     }, modifier = Modifier.size(28.dp))
                 }
             }

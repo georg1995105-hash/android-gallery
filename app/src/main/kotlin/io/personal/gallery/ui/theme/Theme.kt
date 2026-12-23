@@ -1,5 +1,8 @@
 package io.personal.gallery.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -7,20 +10,20 @@ import androidx.compose.ui.graphics.Color
 
 /** Графитовая палитра (design/colors.json). Не чёрная и не белая. */
 object GalleryColors {
-    val Background = Color(0xFF202124)
-    val Surface = Color(0xFF26272B)
-    val SurfaceElevated = Color(0xFF303134)
-    val Navigation = Color(0xFF303134)
-    val PrimaryText = Color(0xFFE8EAED)
-    val SecondaryText = Color(0xFFBDC1C6)
-    val MutedText = Color(0xFF9AA0A6)
-    val Accent = Color(0xFF8AB4F8)
-    val AccentStrong = Color(0xFF5F9EFF)
-    val SelectionOverlay = Color(0x802B66B5)
-    val Divider = Color(0xFF3C4043)
-    val Danger = Color(0xFFF28B82)
+    val Background = Color(0xFF17191A)
+    val Surface = Color(0xFF222425)
+    val SurfaceElevated = Color(0xFF2D3031)
+    val Navigation = Color(0xFF2D3031)
+    val PrimaryText = Color(0xFFF0F1EF)
+    val SecondaryText = Color(0xFFC1C6C3)
+    val MutedText = Color(0xFFA1A8A4)
+    val Accent = Color(0xFFD0E4D9)
+    val AccentStrong = Color(0xFFA7CABA)
+    val SelectionOverlay = Color(0x906B9484)
+    val Divider = Color(0xFF383D3C)
+    val Danger = Color(0xFFFFAAA4)
     val Glass = androidx.compose.ui.graphics.Brush.linearGradient(listOf(
-        Color(0xED353E4C), Color(0xF52D3038), Color(0xED393343)))
+        Color(0xED353938), Color(0xF52A2D2D), Color(0xED333635)))
     val GlassEdge = Color(0x24FFFFFF)
 
     /** Чёрный фон только для полноэкранного просмотра фото и видео (решение владельца); остальной интерфейс — графитовый. */
@@ -60,7 +63,11 @@ private val scheme = darkColorScheme(
 
 @Composable
 fun GalleryTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = scheme) {
+    MaterialTheme(colorScheme = scheme, shapes = Shapes(
+        extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp),
+        medium = MatteBento.radius, large = MatteBento.featureRadius,
+        extraLarge = MatteBento.navigationRadius,
+    )) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.material3.LocalContentColor provides scheme.onSurface,
             content = content,

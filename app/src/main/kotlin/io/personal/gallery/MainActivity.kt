@@ -1,5 +1,9 @@
 package io.personal.gallery
 
+import io.personal.gallery.data.smart.StartupFrameGate
+import io.personal.gallery.data.smart.HeavyWork
+import io.personal.gallery.ui.common.StartupFrameObserver
+import kotlinx.coroutines.flow.MutableStateFlow
 import android.content.Intent
 import android.graphics.Color
 import android.media.AudioManager
@@ -23,6 +27,9 @@ import io.personal.gallery.ui.theme.GalleryTheme
 class MainActivity : ComponentActivity() {
     private val container: AppContainer get() = (application as GalleryApp).container
     private var canAskPermission by mutableStateOf(true)
+    private val startupReady = MutableStateFlow(false)
+    private val startupGate = StartupFrameGate({ startupReady.value = it }, HeavyWork::begin)
+    private var startupObserver: StartupFrameObserver? = null
 
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         updateAccess()
@@ -56,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     container = container,
                     canAskPermission = canAskPermission,
                     onRequestAccess = ::requestAccess,
+                    startupReady = startupReady,
                 )
             }
         }
@@ -66,6 +74,32 @@ class MainActivity : ComponentActivity() {
         // Разрешение могли отозвать или выдать в настройках, пока приложение было в фоне.
         updateAccess()
         container.media.startObserving()
+    }
+
+    override fun onResume() {
+        // Acquire before lifecycle RESUMED observers can dispatch optional work.
+        startupObserver?.close()
+        val generation = startupGate.begin()
+        super.onResume()
+        startupObserver = StartupFrameObserver(window.decorView) {
+            startupGate.submitted(generation)
+        }.also { it.start() }
+    }
+
+    override fun onPause() {
+        closeStartupObserver()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        closeStartupObserver()
+        super.onDestroy()
+    }
+
+    private fun closeStartupObserver() {
+        startupObserver?.close()
+        startupObserver = null
+        startupGate.cancel()
     }
 
     override fun onStop() {

@@ -1,5 +1,7 @@
 package io.personal.gallery.ui
 
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import io.personal.gallery.ui.tools.CleanupScreen
 import io.personal.gallery.ui.tools.LargeFilesScreen
 import android.content.ActivityNotFoundException
@@ -83,6 +85,7 @@ fun GalleryRoot(
     container: AppContainer,
     canAskPermission: Boolean,
     onRequestAccess: () -> Unit,
+    startupReady: StateFlow<Boolean>,
 ) {
     val context = LocalContext.current
     val launcher = rememberSystemRequestLauncher()
@@ -146,25 +149,28 @@ fun GalleryRoot(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { faceConsent.refresh() }
         }
         // One owner for all smart views. Folder, search and cleanup navigation never starts an index.
-        LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceVisibilityLifecycle) {
+        LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceVisibilityLifecycle, startupReady) {
             if (!libraryNow.loaded || access == MediaAccess.NONE || libraryNow.error != null) return@LaunchedEffect
             val snapshot = libraryNow.items
-            faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                androidx.compose.runtime.withFrameNanos { }
+            faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                // A frame clock tick is not a submitted frame. Wait for the
+                // observed window commit without holding the UI or resetting indexes.
+                startupReady.first { it }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     container.searchIndex.start(snapshot)
                     container.analyzer.start(snapshot.filterNot { it.ambiguousId })
                 }
             }
         }
-        LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceSaved, facePaused, faceVisibilityLifecycle) {
+        LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceSaved, facePaused, faceVisibilityLifecycle, startupReady) {
             if (faceSaved != true || facePaused || access == MediaAccess.NONE) {
                 if (faceSaved == false || facePaused || access == MediaAccess.NONE) container.faceAlbums.clear()
                 return@LaunchedEffect
             }
             if (!libraryNow.loaded || libraryNow.error != null) return@LaunchedEffect
             val snapshot = libraryNow.items
-            faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                startupReady.first { it }
                 val eligible=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     io.personal.gallery.data.face.eligibleFaceItems(snapshot)
                 }
