@@ -48,6 +48,7 @@ public final class Proof extends Instrumentation {
                     // run.sh launched a fresh real Gallery process for this independent entry point.
                     untrash(true);check(normalVisible(true),"fixture video not visible in normal collection before "+entry);
                     enterLarge();target(true, entry.equals("selection"));
+                    SystemClock.sleep(350);evidence("entry-ui");
                     prepareObservation();
                     waitTap(gallery,entry.equals("selection")?new String[]{"В корзину","Переместить в корзину","action_trash","selection_trash"}:new String[]{"В корзину","viewer_trash"},false);
                     boolean consent=waitForTrashConsent(true,strict);
@@ -80,7 +81,7 @@ public final class Proof extends Instrumentation {
             if("candidate".equals(phase)&&scenario.equals("feed"))checkOfficialFeed();
             out.putString("proof_ok","true"); finish(Activity.RESULT_OK,out);
         } catch(Throwable e) {
-            armed=false; out.putString("fixture_error",e.getClass().getSimpleName()+": "+e.getMessage()); finish(Activity.RESULT_CANCELED,out);
+            armed=false; evidence("failure-ui");out.putString("fixture_error",e.getClass().getSimpleName()+": "+e.getMessage()); finish(Activity.RESULT_CANCELED,out);
         }
     }
     void check(boolean c,String m) { if(!c)throw new AssertionError(m); }
@@ -143,7 +144,7 @@ public final class Proof extends Instrumentation {
         return false;
     }
     AccessibilityNodeInfo find(AccessibilityNodeInfo n,Predicate<AccessibilityNodeInfo> p,int depth){
-        if(n==null || depth>35)return null;
+        if(n==null || depth>35 || !n.refresh())return null;
         if(n.isVisibleToUser()&&p.test(n))return n;
         for(int i=0;i<n.getChildCount();i++){AccessibilityNodeInfo found=find(n.getChild(i),p,depth+1);if(found!=null)return found;}
         return null;
@@ -168,14 +169,29 @@ public final class Proof extends Instrumentation {
     AccessibilityNodeInfo activeRoot(){
         try{
             java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=ui.getWindows();
-            if(windows!=null)for(int mode=0;mode<2;mode++)for(android.view.accessibility.AccessibilityWindowInfo w:windows){
-                if(w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)continue;
-                if(!(mode==0?w.isFocused():w.isActive()))continue;
-                AccessibilityNodeInfo n=w.getRoot();if(n!=null)return n;
+            if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                if(!w.isActive()||!w.isFocused())continue;
+                AccessibilityNodeInfo n=w.getRoot();if(n!=null && n.refresh())return n;
             }
         }catch(IllegalStateException unavailable){/* fallback to active root below */}
-        return ui.getRootInActiveWindow();
+        AccessibilityNodeInfo r=ui.getRootInActiveWindow();return r!=null&&r.refresh()?r:null;
     }
+    boolean closeLabImmersiveTip(){
+        if(!"io.personal.gallery.fixture".equals(ctx.getPackageName()) ||
+           !(android.os.Build.FINGERPRINT.contains("generic")||android.os.Build.MODEL.contains("sdk")||android.os.Build.HARDWARE.contains("ranchu")))return false;
+        for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows()){
+            if(w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM||!w.isActive()||!w.isFocused())continue;
+            AccessibilityNodeInfo r=w.getRoot();if(r==null||!"android".equals(str(r.getPackageName())))continue;
+            AccessibilityNodeInfo title=find(r,x->rid(x).equals("immersive_cling_title")&&str(x.getText()).equals("Viewing full screen"),0);
+            AccessibilityNodeInfo ok=find(r,x->rid(x).equals("ok")&&"android.widget.Button".equals(str(x.getClassName()))&&str(x.getText()).equals("Got it"),0);
+            if(title!=null&&ok!=null&&ok.isEnabled()&&ok.isClickable()){
+                out.putString("system_tutorial","actual first-use immersive help; Android Got it; NOT the media consent");
+                return ok.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+        return false;
+    }
+
     void startRealGallery() throws Exception {
         check("io.personal.gallery".equals(gallery)&&"io.personal.gallery.fixture".equals(ctx.getPackageName()),"not the isolated Gallery fixture");
         boolean ok=false;String activity="",line;
@@ -200,10 +216,26 @@ public final class Proof extends Instrumentation {
         }
         return new boolean[]{image,video};
     }
+    boolean closeOnlyLabPixelLauncherAnr(){
+        if(!android.os.Build.FINGERPRINT.contains("generic")&&!android.os.Build.MODEL.contains("sdk")&&!android.os.Build.HARDWARE.contains("ranchu"))return false;
+        for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows()){
+            if(w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM||!w.isActive()||!w.isFocused())continue;
+            AccessibilityNodeInfo r=w.getRoot();
+            if(r==null||!"android".equals(str(r.getPackageName())))continue;
+            AccessibilityNodeInfo title=find(r,x->"android".equals(str(x.getPackageName()))&&rid(x).equals("alertTitle")&&str(x.getText()).equals("Pixel Launcher isn't responding"),0);
+            AccessibilityNodeInfo close=find(r,x->"android".equals(str(x.getPackageName()))&&rid(x).equals("aerr_close")&&str(x.getText()).equals("Close app"),0);
+            if(title!=null&&close!=null&&close.isEnabled()){
+                out.putString("launcher_recovery","Closed Pixel Launcher ANR on synthetic emulator only; no Gallery/permission/state change");
+                return close.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+        return false;
+    }
     void requireGalleryWindowAndGrants() throws Exception {
         java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();boolean[] grants={false,false};
-        String last="no-window";int presses=0;long readAt=0;
+        String last="no-window";int presses=0;long readAt=0;int labAnr=0;
         for(long stop=now()+45000;now()<stop;){
+            if(labAnr<2&&closeOnlyLabPixelLauncherAnr()){labAnr++;SystemClock.sleep(450);continue;}
             last=routeSnapshot();if(seen.size()<12)seen.add(last); // Capture package/class/controllers BEFORE filtering.
             if(now()>=readAt){grants=readGalleryGrants();readAt=now()+950;}
             AccessibilityNodeInfo root=activeRoot();
@@ -370,7 +402,32 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("Original visible video not stable in Large Files: "+id+" "+routeSnapshot());
     }
+    // Synthetic, lab-only forensic evidence. Never used with an owner device.
+    void evidence(String stage){
+        try {
+            if(!android.os.Build.FINGERPRINT.contains("generic")&&!android.os.Build.MODEL.contains("sdk")&&!android.os.Build.HARDWARE.contains("ranchu"))return;
+            String name=arg.getString("phase","unknown").replaceAll("[^a-z-]","")+"-"+stage;
+            java.io.File dir=new java.io.File(ctx.getExternalFilesDir(null),"gallery-proof");dir.mkdirs();
+            android.graphics.Bitmap b=ui.takeScreenshot(); if(b!=null){try(java.io.FileOutputStream f=new java.io.FileOutputStream(new java.io.File(dir,name+".png"))){b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,f);}finally{b.recycle();}}
+            try(java.io.PrintWriter f=new java.io.PrintWriter(new java.io.OutputStreamWriter(new java.io.FileOutputStream(new java.io.File(dir,name+".txt")),"UTF-8"))){
+                for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows()){
+                    if(!w.isActive()&&!w.isFocused())continue;
+                    f.println("active="+w.isActive()+" focused="+w.isFocused()+" type="+w.getType());
+                    evidenceNode(w.getRoot(),f,0,new int[]{0});
+                }
+            }
+        } catch(Exception e){out.putString("capture_error",e.getClass().getSimpleName());}
+    }
+    void evidenceNode(AccessibilityNodeInfo n,java.io.PrintWriter f,int depth,int[] counter){
+        if(n==null || depth>35||counter[0]++>1000)return;
+        n.refresh();Rect b=new Rect();n.getBoundsInScreen(b);
+        java.util.ArrayList<String> acts=new java.util.ArrayList<>();
+        for(AccessibilityNodeInfo.AccessibilityAction a:n.getActionList())acts.add(a.getId()+":"+str(a.getLabel()));
+        f.println(depth+" pkg="+str(n.getPackageName())+" class="+str(n.getClassName())+" id="+rid(n)+" text="+str(n.getText())+" desc="+str(n.getContentDescription())+" selected="+n.isSelected()+" visible="+n.isVisibleToUser()+" b="+b+" actions="+acts);
+        for(int i=0;i<n.getChildCount();i++)evidenceNode(n.getChild(i),f,depth+1,counter);
+    }
     String selectAccessibleVideo(String id) {
+        evidence("before-selection");
         AccessibilityNodeInfo tile=stableVideo(id);
         String label=str(tile.getContentDescription());
         AccessibilityNodeInfo control=null, cursor=tile;
@@ -382,6 +439,7 @@ public final class Proof extends Instrumentation {
         }
         check(control!=null,"missing public Gallery Выбрать action for exact fixture "+id+"; "+tile.getActionList());
         check(control.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK),"Gallery declined Выбрать: "+id);
+        SystemClock.sleep(400);evidence("after-selection");
         for(long stop=now()+7000;now()<stop;){
             boolean toolbar=get(x->gallery(x)&&has(x,"action_trash","В корзину","Переместить в корзину"))!=null;
             boolean selected=get(x->gallery(x)&&(rid(x).equals(id)||(!label.isEmpty()&&str(x.getContentDescription()).equals(label)))&&x.isSelected())!=null;
@@ -609,7 +667,7 @@ public final class Proof extends Instrumentation {
     }
     void observe(String s){
         String t=s.toLowerCase(Locale.ROOT);
-        if(t.contains("выполнено для 0 из 1"))seenZero=true;
+        if(t.contains("выполнено для 0 из 1")||t.contains("android не переместил файлы в корзину"))seenZero=true;
         if(t.contains("перемещено в корзину")||t.contains("перемещён в корзину")||t.contains("перемещен в корзину"))seenSuccess=true;
     }
     void scan(AccessibilityNodeInfo n,int d){
@@ -642,9 +700,17 @@ public final class Proof extends Instrumentation {
     }
     boolean waitForTrashConsent(boolean allow, boolean strict){
         for(long stop=now()+10000;now()<stop;){
+            if(closeLabImmersiveTip()){ SystemClock.sleep(120); continue; }
+            AccessibilityNodeInfo top=activeRoot();
+            if(top==null||!mediaDialog(top)){ scan(top,0); if(!strict && seenZero)return false; SystemClock.sleep(75); continue; }
             AccessibilityNodeInfo dialog=get(x->mediaDialog(x)&&(str(x.getText()).toLowerCase(Locale.ROOT).contains("trash")||str(x.getText()).toLowerCase(Locale.ROOT).contains("корзин")));
             AccessibilityNodeInfo btn=get(x->mediaDialog(x)&&(allow?has(x,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(x,"button2","negative","Cancel","Отмена","Deny","Не разрешать")));
-            if(dialog!=null&&btn!=null){ touch(btn,false);return true; }
+            String filename=allow?"gallery-qa-external-135.mp4":"gallery-qa-external.png";
+            AccessibilityNodeInfo ownThumb=find(top,x->mediaDialog(x)&&filename.equals(str(x.getContentDescription())),0);
+            if(dialog!=null&&btn!=null&&ownThumb!=null&&btn.getWindowId()==top.getWindowId()&&dialog.getWindowId()==top.getWindowId()){
+                check("io.personal.gallery.fixture".equals(ctx.getPackageName()) && state(allow)==0 && normalVisible(allow),"not an active, fixture-owned synthetic row");
+                evidence("native-trash-consent");touch(btn,false);return true;
+            }
             scan(activeRoot(),0); if(!strict && seenZero)return false; SystemClock.sleep(75);
         }
         throw new AssertionError("no Android MediaProvider trash confirmation; never auto-grant or treat missing consent as pass");
