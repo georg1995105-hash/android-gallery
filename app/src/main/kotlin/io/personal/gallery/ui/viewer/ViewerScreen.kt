@@ -1,5 +1,7 @@
 package io.personal.gallery.ui.viewer
 
+import io.personal.gallery.ui.theme.MatteBento
+import io.personal.gallery.ui.theme.matteBento
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -207,10 +209,11 @@ fun ViewerScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color(0x00000000))))
                     .statusBarsPadding()
-                    .height(60.dp)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal=8.dp, vertical=4.dp)
+                    .height(54.dp)
+                    .matteBento(MatteBento.floating, MatteBento.featureRadius)
+                    .padding(horizontal=3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { onClose(current.id) }, modifier = Modifier.testTag("viewer_back")) {
@@ -260,9 +263,10 @@ fun ViewerScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0x00000000), Color(0xB3000000))))
                     .navigationBarsPadding()
-                    .padding(vertical = 6.dp),
+                    .padding(horizontal=10.dp, vertical=6.dp)
+                    .matteBento(MatteBento.floating, MatteBento.navigationRadius)
+                    .padding(vertical=4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -291,7 +295,7 @@ fun ViewerScreen(
                         },
                         modifier = Modifier.testTag("viewer_trash"),
                     ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "В корзину", tint = GalleryColors.PrimaryText)
+                        Icon(Icons.Outlined.Delete, contentDescription = "В корзину", tint = GalleryColors.Danger)
                     }
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {

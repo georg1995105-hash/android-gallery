@@ -1,5 +1,7 @@
 package io.personal.gallery.ui.common
 
+import io.personal.gallery.ui.theme.FrostedPanel
+import io.personal.gallery.ui.theme.matteBento
 import io.personal.gallery.ui.theme.MatteBento
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,9 +20,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
 
-// Slightly opaque matte gradient: readable over media without an expensive live blur.
+// Matte plates remain readable without altering the media behind them.
 private val ModalBase = MatteBento.graphite.base
-private val ModalGlass = MatteBento.graphite.fill
 
 /** Shared system-sized Material dialog, retaining native focus/back/semantics and all
  * callers' original confirmation/cancellation handlers. */
@@ -40,8 +41,7 @@ fun GalleryDialog(
         dismissButton = dismissButton,
         title = title,
         text = text,
-        modifier = modifier.clip(shape).background(ModalGlass)
-            .border(1.dp, MatteBento.graphite.edge, shape),
+        modifier = modifier.matteBento(MatteBento.floating, shape),
         shape = shape,
         containerColor = Color.Transparent,
         titleContentColor = GalleryColors.PrimaryText,
@@ -68,6 +68,8 @@ fun GallerySheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.
     ) {
         // Paint inside the moving sheet. Keep Material’s handle, gesture semantics,
         // native content insets and wrap-content measurement intact.
-        Column(Modifier.fillMaxWidth().background(ModalGlass), content = content)
+        FrostedPanel(Modifier.fillMaxWidth(), ink = MatteBento.graphite, shape = RoundedCornerShape(topStart = 20.dp, topEnd=20.dp), elevated=false) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
     }
 }

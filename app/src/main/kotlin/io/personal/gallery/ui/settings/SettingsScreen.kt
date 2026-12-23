@@ -1,5 +1,11 @@
 package io.personal.gallery.ui.settings
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import io.personal.gallery.ui.theme.MatteBento
 import io.personal.gallery.ui.theme.BentoInk
 import io.personal.gallery.ui.theme.BentoPair
@@ -42,38 +48,38 @@ fun SettingsScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("settings")) {
         TitleBar(title = "Настройки", onBack = onBack)
+        Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
         Column(
-            Modifier
-                .weight(1f)
+            Modifier.widthIn(max=1000.dp).fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 11.dp, vertical = 3.dp),
         ) {
             SectionTitle("Удобство")
-            BentoPair(150.dp, first = { tile ->
+            BentoPair(280.dp, first = { tile ->
                 SettingsTile(tile, MatteBento.frost) {
-                    Column(Modifier.fillMaxWidth().toggleable(value = homeHold, role = Role.Switch,
-                        onValueChange = container.settings::setHoldPreviewHome).testTag("home_hold_switch")) {
-                        Text("Предпросмотр", color = GalleryColors.PrimaryText, fontSize = 15.sp)
-                        Text(if (homeHold) "Левый край: просмотр. Центр: выбор." else "Удержание выбирает файлы.",
-                            color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            Switch(checked = homeHold, onCheckedChange = null)
+                    Row(Modifier.fillMaxWidth().toggleable(value = homeHold, role = Role.Switch,
+                        onValueChange = container.settings::setHoldPreviewHome).testTag("home_hold_switch"),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Предпросмотр", color = GalleryColors.PrimaryText, fontSize=15.sp, fontWeight=FontWeight.Medium)
+                            Text(if(homeHold) "Верхняя половина: выбор. Нижняя: просмотр." else "Удержание выбирает файлы.",
+                                color=GalleryColors.SecondaryText,fontSize=12.sp,modifier=Modifier.padding(top=4.dp))
                         }
+                        Switch(checked=homeHold,onCheckedChange=null)
                     }
                 }
             }, second = { tile ->
                 SettingsTile(tile, MatteBento.dusk) { FaceGroupingControl() }
             })
-            BentoPair(265.dp, first = { tile ->
-                Column(tile) {
-                    SectionTitle("Доступ")
-                    SettingsTile(Modifier.fillMaxWidth(), MatteBento.paper) { MediaManagementControl() }
-                }
+            SectionTitle("Доступ и данные")
+            BentoPair(280.dp, first = { tile ->
+                SettingsTile(tile, MatteBento.paper) { MediaManagementControl() }
             }, second = { tile ->
-                Column(tile) {
-                    SectionTitle("Данные")
-                    SettingsTile(Modifier.fillMaxWidth()) { LocalDataBackupControls() }
+                SettingsTile(tile) {
+                    Text("Резервная копия",color=GalleryColors.PrimaryText,fontSize=15.sp,fontWeight=FontWeight.Medium,
+                        modifier=Modifier.padding(bottom=4.dp))
+                    LocalDataBackupControls()
                 }
             })
 
@@ -83,6 +89,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Text("Галерея ${BuildConfig.VERSION_NAME}",color=GalleryColors.SecondaryText,fontSize=13.sp)
             }
 
+        }
         }
     }
 }
@@ -94,11 +101,11 @@ private fun SectionTitle(text: String) {
         color = GalleryColors.Accent,
         fontSize = 14.sp,
         fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(top = 20.dp, bottom = 6.dp),
+        modifier = Modifier.padding(start = 3.dp, top = 13.dp, bottom = 6.dp),
     )
 }
 
 @Composable
 private fun SettingsTile(modifier: Modifier, ink: BentoInk = MatteBento.graphite, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.matteBento(ink).padding(14.dp), content = content)
+    Column(modifier.heightIn(min = 76.dp).matteBento(ink).padding(12.dp), content = content)
 }
