@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.StateFlow
 internal class FaceConsent(private val marker:File,private val remove:(File)->Unit={ Files.delete(it.toPath()) }) {
     private val stored=MutableStateFlow<Boolean?>(null)
     val saved:StateFlow<Boolean?> = stored
-    fun refresh():Boolean? = read().also { stored.value=it }
+    private val checked=MutableStateFlow(false)
+    val initialized:StateFlow<Boolean> = checked
+    fun refresh():Boolean? = read().also { stored.value=it; checked.value=true }
     private val hold=MutableStateFlow(false)
     val paused:StateFlow<Boolean> = hold
     private val revision=AtomicLong()
@@ -44,6 +46,7 @@ internal class FaceConsent(private val marker:File,private val remove:(File)->Un
         } catch (_:IOException) { } catch (_:SecurityException) { }
         val actual=read()
         stored.value=actual
+        checked.value=true
         synchronized(this) {
             if(enable && actual==true && ticket==revision.get()) hold.value=false
         }
@@ -53,6 +56,9 @@ internal class FaceConsent(private val marker:File,private val remove:(File)->Un
         private var instance:FaceConsent?=null
         @Synchronized fun forApp(context:Context):FaceConsent = instance ?: FaceConsent(
             File(context.applicationContext.noBackupFilesDir,"local_face_albums_enabled")
-        ).also { instance=it }
+        ) { marker ->
+            try { FaceIndexDisk.erase(context.applicationContext) } catch (e: Exception) { throw IOException("Failed to clear the private face index", e) }
+            Files.delete(marker.toPath())
+        }.also { instance=it }
     }
 }

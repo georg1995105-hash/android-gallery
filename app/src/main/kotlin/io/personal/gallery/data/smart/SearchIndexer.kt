@@ -36,6 +36,8 @@ import kotlin.math.max
  * Тяжёлая работа на экране (редактор с ластиком, «Улучшить»): пока она идёт, фоновые анализы (индекс поиска,
  * «Разобрать») ждут и не отнимают процессор.
  */
+internal object SmartModelLane { val mutex = kotlinx.coroutines.sync.Mutex() }
+
 object HeavyWork {
     private val count = java.util.concurrent.atomic.AtomicInteger()
     val active: Boolean get() = count.get() > 0
@@ -152,6 +154,7 @@ class SearchIndexer(context: Context) {
             if (pruned) save()
             return
         }
+        SmartModelLane.mutex.withLock {
         val clip = ClipEncoder(app, meta)
         var ocr: OcrEngine? = null
         try {
@@ -164,11 +167,12 @@ class SearchIndexer(context: Context) {
                 if ((k + 1) % 10 == 0) publish(true, k + 1, todo.size)
                 if ((k + 1) % 40 == 0) publishAlbums(items)
                 // Прогресс не теряется при выходе: индекс сохраняется по ходу.
-                if (sinceSave >= 200) { save(); sinceSave = 0 }
+                if (sinceSave >= 32) { save(); sinceSave = 0 }
             }
         } finally {
             clip.close()
             ocr?.close()
+        }
         }
         save()
         publishAlbums(items)

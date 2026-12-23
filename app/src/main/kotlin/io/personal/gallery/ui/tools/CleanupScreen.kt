@@ -98,7 +98,6 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
     val library by container.media.library.collectAsStateWithLifecycle()
     val analyzer = container.analyzer
     val state by analyzer.state.collectAsStateWithLifecycle()
-    LaunchedEffect(library.items, library.loaded) { if (library.loaded) analyzer.start(library.items.filterNot { it.ambiguousId }) }
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
     BackHandler { if (selected.isNotEmpty()) selected = emptyList() else onBack() }
 
@@ -139,19 +138,10 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
     Column(Modifier.fillMaxSize().background(GalleryColors.Background)) {
         if (selected.isNotEmpty()) SelectionBar(count = selectedItems.size, onClose = { selected = emptyList() }, secondaryActions = secondaryActions)
         else TitleBar(title = "Разобрать", onBack = onBack)
-        if (state.running) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("cleanup_progress")) {
-                Text("${state.stage}: ${state.done} из ${state.total}", color = GalleryColors.SecondaryText, fontSize = 12.sp)
-                Spacer(Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    progress = { if (state.total > 0) state.done.toFloat() / state.total else 0f },
-                    color = GalleryColors.Accent,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
-            if (state.analyzed && groups.isEmpty()) {
+            if (!state.analyzed && groups.isEmpty()) {
+                EmptyState(Icons.Outlined.AutoAwesomeMosaic, "Разобрать", "Подборки появятся здесь автоматически.")
+            } else if (state.analyzed && groups.isEmpty()) {
                 EmptyState(Icons.Outlined.AutoAwesomeMosaic, "Всё в порядке", "Копий, серий и похожих снимков не найдено.")
             } else LazyColumn(Modifier.fillMaxSize().blur(if (review.item != null) 12.dp else 0.dp).testTag("cleanup_list")) {
                 for (kind in GroupKind.entries) {

@@ -15,9 +15,9 @@ class AppContainer(app: Application) {
     val settings = SettingsStore(app)
     val favorites = FavoritesStore(app)
     val media = MediaRepository(app, favorites)
-    /** «Разобрать»: создаётся при первом открытии, не влияет на запуск галереи. */
+    /** «Разобрать»: общий инкрементальный индекс, запускается после первой отрисовки галереи. */
     val analyzer by lazy { io.personal.gallery.data.cleanup.MediaAnalyzer(app) }
-    /** Умный поиск: создаётся при первом открытии поиска (или позже, если поиском уже пользовались). */
+    /** Общий индекс поиска: готовится при открытии галереи, независимо от выбранной папки. */
     val searchIndex by lazy { io.personal.gallery.data.smart.SearchIndexer(app) }
     private val faceSession = lazy { io.personal.gallery.data.face.FaceAlbumSession(app) }
     internal val faceAlbums get() = faceSession.value

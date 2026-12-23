@@ -40,7 +40,6 @@ import io.personal.gallery.data.face.FaceConsent
 @Composable
 fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit, onOpen: (MediaSource,MediaItem)->Unit) {
     val context=LocalContext.current.applicationContext
-    val owner=LocalLifecycleOwner.current
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val allEligible=remember(library.items) { io.personal.gallery.data.face.eligibleFaceItems(library.items) }
@@ -53,20 +52,18 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
     }
     val scanner = container.faceAlbums
     val scan by scanner.state.collectAsStateWithLifecycle()
-    // Remember the owner's opt-in on this device only. No descriptor or name is stored.
+    // This screen reads the global index; it cannot start or restart an analysis.
     val consent=remember(context){FaceConsent.forApp(context)}
     val paused by consent.paused.collectAsState()
     val saved by consent.saved.collectAsStateWithLifecycle()
+    val checked by consent.initialized.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
     val enabled=saved==true && !paused
-    var ready by remember { mutableStateOf(false) }
+    var changing by remember { mutableStateOf(false) }
+    val ready = saved != null && !changing
     var settingError by remember { mutableStateOf(false) }
-    LaunchedEffect(consent){
-        withContext(Dispatchers.IO){consent.refresh()}
-        ready=true
-    }
     fun change(value:Boolean) {
-        ready=false
+        changing=true
         settingError=false
         // Pause immediately even if the IO write fails or the user leaves this screen.
         val ticket=consent.begin(value)
@@ -74,15 +71,11 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
         scope.launch {
             val actual=withContext(Dispatchers.IO){consent.saveAndReadBack(value,ticket)}
             settingError=actual!=value
-            ready=true
+            changing=false
         }
     }
     var selected by remember(enabled) { mutableIntStateOf(-1) }
     var selectedItems by remember(enabled) { mutableStateOf<List<MediaItem>?>(null) }
-    LaunchedEffect(enabled,allEligible,library.loaded,owner) {
-        if (!enabled || !library.loaded) return@LaunchedEffect
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { scanner.start(allEligible) }
-    }
     val lookup = remember(eligible) { eligible.associateBy { it.id } }
     val groups = remember(scan.result, scan.scanned, lookup, enabled) {
         if (!enabled) emptyList() else {
@@ -117,7 +110,8 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
             style=MaterialTheme.typography.bodySmall, modifier=Modifier.padding(start=8.dp,bottom=4.dp))
         Spacer(Modifier.height(12.dp))
         when {
-            !ready -> LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+            !checked -> Spacer(Modifier.height(1.dp))
+            changing -> Text("Сохраняем настройку…")
             paused && saved!=false -> Column {
                 Text("Анализ остановлен в этом сеансе. Не удалось подтвердить отключение. После перезапуска анализ может возобновиться.",modifier=Modifier.testTag("face_groups_disable_unsaved"))
                 OutlinedButton(onClick={change(false)}) { Text("Повторить отключение") }
@@ -128,7 +122,7 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
             }
             settingError -> Text("Не удалось сохранить выбор на этом устройстве.")
             !enabled -> Column(Modifier.fillMaxWidth().padding(8.dp)) {
-                Text("Похожие лица группируются только на устройстве, без имён и облака. Фото остаются на месте.",
+                Text("Группы сохраняются зашифрованными на этом устройстве, без имён и облака. При отключении индекс удаляется. Фото остаются на месте.",
                     style=MaterialTheme.typography.bodyMedium)
                 TextButton(onClick={change(true)},enabled=ready && saved==false,
                     modifier=Modifier.testTag("face_groups_enable")) { Text("Включить группировку") }
@@ -138,18 +132,11 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
             scan.failed && scan.result == null ->
                 Text("Не удалось обработать фото на этом устройстве. Исходные файлы не изменены.",modifier=Modifier.testTag("face_groups_error"))
             else -> {
-                if (scan.running) {
-                    LinearProgressIndicator(
-                        progress = { if (scan.total > 0) scan.done.toFloat() / scan.total else 0f },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text("Группировка: " + scan.done + " из " + scan.total,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
-                }
-                if (!scan.running && groups.isEmpty()) {
+                if (groups.isEmpty() && scan.result == null && (scan.running || !library.loaded || allEligible.isNotEmpty())) {
+                    Text("Альбом заполнится автоматически.", color=MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (groups.isEmpty()) {
                     Text("Похожих лиц пока не найдено.",modifier=Modifier.testTag("face_groups_empty"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (groups.isNotEmpty()) {
                     LazyVerticalGrid(columns=GridCells.Adaptive(140.dp), horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {

@@ -138,32 +138,38 @@ fun GalleryRoot(
         val menu = emptyList<MenuAction>()
         val openSettings = { overlays.add(Overlay.Settings); Unit }
 
-        // Индекс поиска дополняется новыми снимками, только если поиском уже пользовались, и не сразу после запуска.
         val libraryNow by container.media.library.collectAsStateWithLifecycle()
         val faceConsent = remember(context) { io.personal.gallery.data.face.FaceConsent.forApp(context.applicationContext) }
         val faceSaved by faceConsent.saved.collectAsStateWithLifecycle()
         val facePaused by faceConsent.paused.collectAsStateWithLifecycle()
-        val faceItems = remember(libraryNow.items) { io.personal.gallery.data.face.eligibleFaceItems(libraryNow.items) }
         LaunchedEffect(faceConsent) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { faceConsent.refresh() }
         }
-        LaunchedEffect(libraryNow.loaded,faceItems,faceSaved,facePaused,faceVisibilityLifecycle) {
-            if(faceSaved!=true || facePaused) {
-                if(faceSaved==false || facePaused) container.faceAlbums.clear()
-                return@LaunchedEffect
-            }
-            if(!libraryNow.loaded) return@LaunchedEffect
+        // One owner for all smart views. Folder, search and cleanup navigation never starts an index.
+        LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceVisibilityLifecycle) {
+            if (!libraryNow.loaded || access == MediaAccess.NONE || libraryNow.error != null) return@LaunchedEffect
+            val snapshot = libraryNow.items
             faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                kotlinx.coroutines.delay(750)
-                container.faceAlbums.start(faceItems)
+                androidx.compose.runtime.withFrameNanos { }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    container.searchIndex.start(snapshot)
+                    container.analyzer.start(snapshot.filterNot { it.ambiguousId })
+                }
             }
         }
-
-        LaunchedEffect(libraryNow.loaded, libraryNow.items) {
-            if (!libraryNow.loaded) return@LaunchedEffect
-            kotlinx.coroutines.delay(15_000)
-            val index = container.searchIndex
-            if (index.enabled) index.start(libraryNow.items)
+        LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceSaved, facePaused, faceVisibilityLifecycle) {
+            if (faceSaved != true || facePaused || access == MediaAccess.NONE) {
+                if (faceSaved == false || facePaused || access == MediaAccess.NONE) container.faceAlbums.clear()
+                return@LaunchedEffect
+            }
+            if (!libraryNow.loaded || libraryNow.error != null) return@LaunchedEffect
+            val snapshot = libraryNow.items
+            faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                val eligible=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    io.personal.gallery.data.face.eligibleFaceItems(snapshot)
+                }
+                container.faceAlbums.start(eligible)
+            }
         }
 
         Box(Modifier.fillMaxSize().background(GalleryColors.Background)) {

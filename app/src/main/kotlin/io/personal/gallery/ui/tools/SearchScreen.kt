@@ -68,7 +68,6 @@ fun SearchScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, 
     val focusRequester = remember { FocusRequester() }
 
     BackHandler(onBack = onBack)
-    LaunchedEffect(library.loaded, library.items) { if (library.loaded) indexer.start(library.items) }
     LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { focusRequester.requestFocus() } }
     // Поиск по мере ввода (с паузой) и по мере роста индекса.
     LaunchedEffect(query, index.indexed) {
@@ -124,15 +123,6 @@ fun SearchScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when {
                     !index.available -> Text("Поиск недоступен на этом устройстве", color = GalleryColors.SecondaryText, fontSize = 12.sp)
-                    index.running -> {
-                        LinearProgressIndicator(
-                            progress = { if (index.total == 0) 0f else index.done / index.total.toFloat() },
-                            color = GalleryColors.Accent, trackColor = GalleryColors.Divider,
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                        )
-                        Text("Готовлю поиск: ${index.done} из ${index.total} новых фото" + if (searched) " · найдено ${ids.size}" else "",
-                            color = GalleryColors.MutedText, fontSize = 12.sp, modifier = Modifier.testTag("search_progress"))
-                    }
                     searched -> Text("Найдено: ${ids.size}", color = GalleryColors.MutedText, fontSize = 12.sp, modifier = Modifier.testTag("search_count"))
                 }
             }

@@ -28,6 +28,8 @@ data class MediaItem(
     val expiresSec: Long? = null,
     /** Same numeric id resolves to distinct mounted volume/type URIs. Never pass to id-based commands. */
     val ambiguousId: Boolean = false,
+    /** MediaStore revision on API 30+, not a file identity outside this volume. */
+    val generationModified: Long = 0L,
 ) {
     /** Размеры с учётом поворота из EXIF/метаданных. */
     val displayWidth: Int get() = if (orientation == 90 || orientation == 270) height else width

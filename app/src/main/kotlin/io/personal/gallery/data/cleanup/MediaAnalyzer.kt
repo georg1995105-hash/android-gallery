@@ -46,7 +46,7 @@ data class CleanupState(
 )
 
 /**
- * Анализ медиатеки для «Разобрать». Запускается только с экрана «Разобрать» (не при старте и не в фоне),
+ * Анализ медиатеки для «Разобрать». Запускается централизованно после открытия галереи,
  * на двух потоках низкого приоритета; результаты по каждому файлу кэшируются на диске по (id, дата изменения,
  * размер) — повторный запуск считает только новые и изменённые файлы. Читаются системные миниатюры и
  * кадры видео; файлы целиком читаются только для сравнения содержимого файлов одинакового размера.
@@ -77,9 +77,9 @@ class MediaAnalyzer(context: Context) {
     private var loaded = false
 
     /** Анализ текущего списка [items]; повторный вызов с тем же списком ничего не делает. */
-    fun start(items: List<MediaItem>) {
-        if (job?.isActive == true && lastItems === items) return
-        if (lastItems === items && _state.value.analyzed) return
+    @Synchronized fun start(items: List<MediaItem>) {
+        if (job?.isActive == true && lastItems == items) return
+        if (lastItems == items && _state.value.analyzed) return
         job?.cancel()
         lastItems = items
         job = scope.launch { mutex.withLock { run(items) } }

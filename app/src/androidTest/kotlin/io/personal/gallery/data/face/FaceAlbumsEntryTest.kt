@@ -49,7 +49,7 @@ class FaceAlbumsEntryTest {
         } finally { marker.delete();dir.delete() }
     }
 
-    @Test fun rootOpensWithoutScanningAndOnlySyntheticFolderGroupsTwoRotations() {
+    @Test fun startsFromGalleryRootAndOnlySyntheticFolderGroupsTwoRotations() {
         check(Build.FINGERPRINT.contains("generic") || Build.HARDWARE in setOf("goldfish","ranchu")) { "Только изолированный эмулятор" }
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val resolver=ctx.contentResolver;val name="FaceAlbumQA_"+System.nanoTime()
@@ -72,6 +72,16 @@ class FaceAlbumsEntryTest {
             compose.onNodeWithTag("folders_grid").performScrollToNode(hasTestTag("content_album_face_groups"))
             compose.onNodeWithTag("content_album_face_groups").performClick()
             compose.onNodeWithTag("face_groups_enable").assertIsEnabled().performClick()
+            compose.waitUntil(5_000){ FaceConsent.forApp(ctx).saved.value == true }
+            back()
+            compose.onNodeWithTag("tab_photos").performClick()
+            val session=(ctx.applicationContext as GalleryApp).container.faceAlbums
+            compose.waitUntil(75_000) { session.state.value.result?.groups?.any { it.size>=2 } == true && !session.state.value.running }
+            val finished=session.state.value
+            compose.onNodeWithTag("tab_folders").performClick()
+            compose.onNodeWithTag("folders_grid").performScrollToNode(hasTestTag("content_album_face_groups"))
+            compose.onNodeWithTag("content_album_face_groups").performClick()
+            assertSame(finished,session.state.value) // entering the folder cannot restart/reset the session
             compose.waitUntil(75_000){compose.onAllNodesWithTag("face_group_0").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithTag("face_groups_error").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithTag("face_groups_empty").fetchSemanticsNodes().isNotEmpty()}

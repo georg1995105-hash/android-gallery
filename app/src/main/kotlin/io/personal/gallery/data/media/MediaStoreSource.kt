@@ -24,6 +24,7 @@ object MediaStoreSource {
         MediaStore.MediaColumns.DISPLAY_NAME,
         MediaStore.MediaColumns.DATE_TAKEN,
         MediaStore.MediaColumns.DATE_MODIFIED,
+        MediaStore.MediaColumns.GENERATION_MODIFIED,
         MediaStore.MediaColumns.DATE_ADDED,
         MediaStore.MediaColumns.DURATION,
         MediaStore.MediaColumns.WIDTH,
@@ -52,6 +53,7 @@ object MediaStoreSource {
             val iName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val iTaken = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
             val iModified = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val iGeneration = c.getColumnIndexOrThrow(MediaStore.MediaColumns.GENERATION_MODIFIED)
             val iAdded = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
             val iDuration = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DURATION)
             val iWidth = c.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
@@ -81,6 +83,7 @@ object MediaStoreSource {
                     width = c.getInt(iWidth),
                     height = c.getInt(iHeight),
                     orientation = c.getInt(iOrientation),
+                    generationModified = c.getLong(iGeneration),
                     sizeBytes = c.getLong(iSize),
                     bucketId = c.getLong(iBucket),
                     bucketName = c.getString(iBucketName),

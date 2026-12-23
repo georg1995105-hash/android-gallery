@@ -34,16 +34,26 @@ internal fun eligibleFaceItems(items: List<MediaItem>): List<MediaItem> {
     return items.filter { !it.isVideo && !it.ambiguousId && counts[it.id] == 1 }
         .sortedWith(compareBy<MediaItem> { it.volume }.thenBy { it.id })
 }
-/** Bounded, process-only cache. No image, descriptor or group is written to storage or backup. */
+/** Bounded hot cache; the optional encrypted no-backup index is guarded by persisted local consent. */
 internal class FaceAlbums {
-    private data class Key(val volume: String, val id: Long, val modified: Long, val bytes: Long, val orientation: Int)
-    private fun MediaItem.key() = Key(volume,id,dateModifiedSec,sizeBytes,orientation)
+    private data class Key(val volume: String, val id: Long, val modified: Long, val bytes: Long, val orientation: Int, val generation: Long)
+    private fun MediaItem.key() = Key(volume,id,dateModifiedSec,sizeBytes,orientation,generationModified)
     private val cache = object : LruCache<Key,List<OfflineFaces.Observation>>(2*1024*1024) {
         override fun sizeOf(key: Key, value: List<OfflineFaces.Observation>) = 128+value.sumOf { it.descriptor.size*4+64 }
     }
     fun clear() { cache.evictAll() }
-    suspend fun scan(context: Context, items: List<MediaItem>, progress: suspend (Int)->Unit): FaceScan =
+    suspend fun scan(context: Context, items: List<MediaItem>, cached: suspend (FaceScan)->Unit = {}, progress: suspend (Int)->Unit): FaceScan =
         withContext(Dispatchers.Default) {
+            val disk = FaceIndexDisk(context.applicationContext)
+            try {
+            disk.prune(items.mapTo(HashSet()){FaceIndexDisk.stamp(it)})
+            val saved=disk.previous(items)
+            if(saved!=null) {
+                currentCoroutineContext().ensureActive()
+                if(saved.complete)return@withContext saved.scan
+                cached(saved.scan)
+            }
+            io.personal.gallery.data.smart.SmartModelLane.mutex.withLock {
             val permitted = items.mapTo(HashSet()){it.key()}
             for (key in cache.snapshot().keys) if (key !in permitted) cache.remove(key)
             val vectors = ArrayList<FaceGrouping.Tag>()
@@ -55,7 +65,7 @@ internal class FaceAlbums {
                     io.personal.gallery.data.smart.HeavyWork.awaitIdle()
                     currentCoroutineContext().ensureActive()
                     val k=item.key()
-                    val hit=cache.get(k)
+                    val hit=cache.get(k) ?: disk.observations(item)?.also { cache.put(k,it) }
                     val found = if (hit != null) hit else {
                         val bitmap = try {
                             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,MediaStoreSource.uriOf(item))) { decoder,info,_->
@@ -69,6 +79,7 @@ internal class FaceAlbums {
                             val v=m.observations(bitmap)
                             currentCoroutineContext().ensureActive()
                             cache.put(k,v)
+                            disk.store(item,v)
                             v
                         } finally { bitmap.recycle() }
                     }
@@ -78,18 +89,26 @@ internal class FaceAlbums {
                         vectors.add(FaceGrouping.Tag(i,v.descriptor,token))
                     }
                     if (i%10==0 || i==items.lastIndex) progress(i+1)
+                    // Give first-time users actual groups while later photos are still being processed.
+                    if(saved==null && (i==11 || i==39 || i==119) && i<items.lastIndex && vectors.size>=2) {
+                        val partial=FaceGrouping.clusters(vectors.asSequence())
+                        if(partial.isNotEmpty())cached(FaceScan(partial.map{g->g.items.map{items[it].id}},missing,
+                            partial.map{g->g.tokens.map{covers[it]}}))
+                    }
                 }
                 currentCoroutineContext().ensureActive()
                 val clusters=FaceGrouping.clusters(vectors.asSequence())
                 FaceScan(
                     clusters.map { g -> g.items.map { items[it].id } }, missing,
                     clusters.map { g -> g.tokens.map { covers[it] } },
-                )
+                ).also { result -> currentCoroutineContext().ensureActive(); disk.storeSummary(items, result) }
             } finally { model?.close() }
+            }
+            } finally { disk.close() }
         }
 }
 
-/** State shared by the Gallery process, never written to storage or included in backup. */
+/** UI state shared by all folder views. Only approved encrypted analysis goes to the no-backup cache. */
 internal data class FaceAlbumState(
     val result: FaceScan? = null,
     val scanned: List<MediaItem> = emptyList(),
@@ -120,9 +139,12 @@ internal class FaceAlbumSession(context: Context) {
         _state.value = old.copy(running = true, done = 0, total = items.size, failed = false)
         job = scope.launch {
             try {
-                delay(240)
                 val result = scannerLock.withLock {
-                    engine.scan(app, items) { n ->
+                    engine.scan(app, items, cached = { previous ->
+                        withContext(Dispatchers.Main.immediate) {
+                            _state.value = _state.value.copy(result = previous, scanned = items)
+                        }
+                    }) { n ->
                         withContext(Dispatchers.Main.immediate) { _state.value = _state.value.copy(done = n) }
                     }
                 }

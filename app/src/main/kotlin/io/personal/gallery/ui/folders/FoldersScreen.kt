@@ -88,10 +88,6 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
     val overviewState = rememberLazyGridState()
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
-    // Request one shared, incremental catalogue for this accessible library, not one scan per folder.
-    androidx.compose.runtime.LaunchedEffect(library.loaded, library.items) {
-        if (library.loaded) container.searchIndex.start(library.items)
-    }
     if (category == "FACE_GROUPS") {
         FaceGroupsScreen(null, reveal, { category = null }, onOpen)
         return
@@ -354,7 +350,7 @@ private fun ContentAlbumScreen(album: io.personal.gallery.core.search.ContentAlb
         onBack = onBack, menu = emptyList(), onOpen = onOpen, reveal = reveal, sortable = false,
         empty = {
             EmptyState(Icons.Outlined.Folder,
-                when { state.running -> "Распознаём на устройстве"; !state.available -> "Модель распознавания недоступна"; else -> "Пока нет подходящих фото" },
+                if (!state.available) "Модель распознавания недоступна" else "Пока нет подходящих фото",
                 if (state.running) "Альбом заполняется автоматически." else "Оригиналы остаются в своих папках.")
         })
 }

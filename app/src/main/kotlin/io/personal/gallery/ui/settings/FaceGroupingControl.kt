@@ -41,7 +41,7 @@ internal fun FaceGroupingControl() {
         }
     }
     Text("Группировать фото",style=MaterialTheme.typography.titleSmall)
-    Text("Похожие лица. Локально, без имён и облака.",style=MaterialTheme.typography.bodySmall,
+    Text("Зашифрованный индекс только на устройстве, без имён и облака. При отключении удаляется.",style=MaterialTheme.typography.bodySmall,
         color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=6.dp))
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically) {
         Switch(checked=saved==true && !paused, enabled=!busy && saved!=null,
