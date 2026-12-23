@@ -159,7 +159,8 @@ class MediaOps(
             message("За один раз — не больше $MAX_BATCH файлов. Выберите меньше.")
             return
         }
-        val targets = items.distinctBy { it.volume to it.id }
+        val targets = items.filterNot { it.ambiguousId }.distinctBy { it.volume to it.id }
+        if (targets.isEmpty()) { message("Выбор недоступен: одинаковые номера файлов на разных носителях."); onDone(false); return }
         // The current selection UI keys by media ID. Never mutate two different rows for one tap.
         if (targets.distinctBy { it.id }.size != targets.size) {
             message("У файлов на разных носителях совпали номера. Откройте нужный файл отдельно.")

@@ -85,15 +85,15 @@ class FavoritesStore(context: Context) {
      * (перемещение/переиндексация) — отметка переносится на него. Записи без файла не удаляются:
      * файл может быть на временно недоступном носителе.
      */
-    suspend fun reconcile(library: Map<Long, MediaItem>, fullAccess: Boolean) = io {
+    suspend fun reconcile(library: Map<Long, MediaItem>, fullAccess: Boolean, ambiguous: Set<Long> = emptySet()) = io {
         val rows = readRows()
         fun conflicts(row: Row) = favoriteIdOnDifferentVolume(row.volume, library[row.id]?.volume)
-        fun activeIds(current: List<Row>) = current.filterNot(::conflicts).mapTo(HashSet()) { it.id }
+        fun activeIds(current: List<Row>) = current.filter { it.id !in ambiguous && !conflicts(it) }.mapTo(HashSet()) { it.id }
         if (!fullAccess || library.isEmpty()) {
             _ids.value = activeIds(rows)
             return@io
         }
-        val missing = rows.filter { (it.id !in library || conflicts(it)) && !it.name.isNullOrEmpty() }
+        val missing = rows.filter { it.id !in ambiguous && (it.id !in library || conflicts(it)) && !it.name.isNullOrEmpty() }
         if (missing.isNotEmpty()) {
             val taken = rows.mapTo(HashSet()) { it.id }
             val groups = missing.groupBy { checkNotNull(it.name) to it.size }
@@ -123,7 +123,7 @@ class FavoritesStore(context: Context) {
         }
         val after = readRows()
         _ids.value = activeIds(after)
-        _orphans.value = after.count { it.id !in library || conflicts(it) }
+        _orphans.value = after.count { it.id !in ambiguous && (it.id !in library || conflicts(it)) }
     }
 
     private fun readRows(): List<Row> {

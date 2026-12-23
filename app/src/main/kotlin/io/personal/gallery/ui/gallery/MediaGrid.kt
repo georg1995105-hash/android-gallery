@@ -116,6 +116,7 @@ fun MediaGrid(
             override fun onPreviewFinish(id: Long, choice: HoldReview.Choice, stationary: Boolean) =
                 review.onPreviewFinish(id, choice, stationary)
             override fun onTap(id: Long) {
+                if (id !in currentModel.order) return
                 if (selection.active) selection.toggle(id)
                 else currentModel.itemById(id)?.let(currentOnOpen)
             }
@@ -174,7 +175,7 @@ fun MediaGrid(
                     is HeaderEntry -> MonthHeader(entry.label)
                     is MediaEntry -> {
                         val item = entry.item
-                        val isSelected by remember(item.id, selection) { derivedStateOf { item.id in selection.selected } }
+                        val isSelected by remember(item.id, item.ambiguousId, selection) { derivedStateOf { !item.ambiguousId && item.id in selection.selected } }
                         MediaCell(
                             item = item,
                             thumbPx = thumbPx,
@@ -231,7 +232,8 @@ private fun MediaCell(
             .background(if (selected) GalleryColors.SelectionOverlay else GalleryColors.Surface)
             .testTag("media_${item.id}")
             .semantics(mergeDescendants = true) {
-                contentDescription = description
+                contentDescription = if (item.ambiguousId) "$description. Совпадающие номера файлов на разных носителях. Выбор недоступен." else description
+                if (item.ambiguousId) return@semantics
                 if (selectionActive) this.selected = selected
                 onClick(label = if (selectionActive) "Выбрать или снять выбор" else "Открыть") { onA11yClick(); true }
                 onLongClick(label = "Выбрать") { onA11yLongClick(); true }
@@ -248,6 +250,10 @@ private fun MediaCell(
                 .padding(inset)
                 .clip(if (selected) RoundedCornerShape(6.dp) else RoundedCornerShape(0.dp)),
         )
+        if (item.ambiguousId) {
+            Text("Два носителя", color = GalleryColors.PrimaryText, fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.TopStart).background(GalleryColors.Surface).padding(4.dp))
+        }
         if (thumbnail.failed) {
             Icon(
                 Icons.Outlined.BrokenImage,

@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.personal.gallery.core.GridProfile
+import io.personal.gallery.core.actionableSelection
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.RuFormats
 import io.personal.gallery.selection.rememberSelectionState
@@ -129,12 +130,12 @@ fun MediaCollectionScreen(
 
     BackHandler(enabled = selection.active) { selection.clear() }
 
-    fun selectedItems(): List<MediaItem> = items.filter { it.id in selection.selected }
+    fun selectedItems(): List<MediaItem> = items.actionableSelection(selection.selected)
 
     Column(Modifier.fillMaxSize()) {
         if (selection.active) {
             val selectedBytes = if (shown.showsSizes()) {
-                remember(selection.selected, items) { MediaSorting.totalBytes(items.filter { it.id in selection.selected }) }
+                remember(selection.selected, items) { MediaSorting.totalBytes(items.actionableSelection(selection.selected)) }
             } else null
             SelectionBar(count = selection.count, onClose = selection::clear,
                 subtitle = selectedBytes?.let { RuFormats.size(it) }) {

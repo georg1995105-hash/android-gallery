@@ -13,7 +13,7 @@ data class HeaderEntry(val monthKey: Int, val label: String) : GridEntry {
 }
 
 data class MediaEntry(val item: MediaItem) : GridEntry {
-    override val key: Any get() = item.id
+    override val key: Any get() = if (item.ambiguousId) "volume:${item.volume}:${item.isVideo}:${item.id}" else item.id
 }
 
 /** Порядок медиа в сетке без заголовков. Нужен для выделения диапазоном. */
@@ -41,14 +41,14 @@ class MediaOrder(private val ids: LongArray) {
 class GridModel(val entries: List<GridEntry>, val order: MediaOrder) {
     private val entryIndex: HashMap<Long, Int> by lazy {
         HashMap<Long, Int>(entries.size * 2).also { map ->
-            entries.forEachIndexed { index, entry -> if (entry is MediaEntry) map[entry.item.id] = index }
+            entries.forEachIndexed { index, entry -> if (entry is MediaEntry && !entry.item.ambiguousId) map[entry.item.id] = index }
         }
     }
 
     /** Позиция элемента среди записей сетки (с учётом заголовков) или -1. */
     fun entryIndexOf(id: Long): Int = entryIndex[id] ?: -1
 
-    val isEmpty: Boolean get() = order.size == 0
+    val isEmpty: Boolean get() = entries.isEmpty()
 
     companion object {
         val EMPTY = GridModel(emptyList(), MediaOrder(LongArray(0)))
@@ -71,7 +71,8 @@ class GridModel(val entries: List<GridEntry>, val order: MediaOrder) {
                 }
                 entries += MediaEntry(item)
             }
-            return GridModel(entries, MediaOrder(LongArray(items.size) { items[it].id }))
+            val selectable = if (items.any { it.ambiguousId }) items.filterNot { it.ambiguousId } else items
+            return GridModel(entries, MediaOrder(LongArray(selectable.size) { selectable[it].id }))
         }
     }
 }

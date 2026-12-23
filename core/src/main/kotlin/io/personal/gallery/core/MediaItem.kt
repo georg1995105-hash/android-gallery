@@ -5,7 +5,7 @@ enum class DateSource { TAKEN, MODIFIED, ADDED }
 
 /**
  * Лёгкая запись о медиафайле из MediaStore. Содержимое файла не хранится.
- * [id] — `_ID` MediaStore, уникален в пределах внешней медиабазы и служит ключом выделения.
+ * [id] — `_ID` MediaStore, для выделения применяется только при однозначном соответствии URI.
  */
 data class MediaItem(
     val id: Long,
@@ -26,6 +26,8 @@ data class MediaItem(
     val relativePath: String?,
     /** Срок окончательного удаления из системной корзины (секунды), только для элементов корзины. */
     val expiresSec: Long? = null,
+    /** Same numeric id resolves to distinct mounted volume/type URIs. Never pass to id-based commands. */
+    val ambiguousId: Boolean = false,
 ) {
     /** Размеры с учётом поворота из EXIF/метаданных. */
     val displayWidth: Int get() = if (orientation == 90 || orientation == 270) height else width

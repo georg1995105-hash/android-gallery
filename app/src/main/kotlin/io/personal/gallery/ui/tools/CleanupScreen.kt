@@ -86,7 +86,7 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
     val library by container.media.library.collectAsStateWithLifecycle()
     val analyzer = container.analyzer
     val state by analyzer.state.collectAsStateWithLifecycle()
-    LaunchedEffect(library.items, library.loaded) { if (library.loaded) analyzer.start(library.items) }
+    LaunchedEffect(library.items, library.loaded) { if (library.loaded) analyzer.start(library.items.filterNot { it.ambiguousId }) }
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
     BackHandler(onBack = onBack)
 

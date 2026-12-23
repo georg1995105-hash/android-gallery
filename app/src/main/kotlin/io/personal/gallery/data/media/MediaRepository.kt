@@ -160,22 +160,26 @@ class MediaRepository(
         val result = withContext(Dispatchers.IO) {
             runCatching { MediaStoreSource.query(resolver, trashed = false) }
         }
-        val items = result.getOrElse { emptyList() }
+        val rawItems = result.getOrElse { emptyList() }
         val trashResult = withContext(Dispatchers.IO) {
             runCatching { MediaStoreSource.query(resolver, trashed = true) }
         }
-        val byId = HashMap<Long, MediaItem>(items.size * 2).also { map -> items.forEach { map[it.id] = it } }
+        val scoped = io.personal.gallery.core.CatalogIdSafety.build(rawItems, trashResult.getOrElse { emptyList() })
+        val items = scoped.live
+        val byId = HashMap<Long, MediaItem>(items.size * 2).also { map ->
+            items.forEach { if (!it.ambiguousId) map[it.id] = it }
+        }
         val zone = ZoneId.systemDefault()
         val model = GridModel.build(items, zone, LocalDate.now(zone).year)
         val folders = Folders.build(items)
-        if (result.isSuccess) favorites.reconcile(byId, fullAccess = access == MediaAccess.FULL)
+        if (result.isSuccess) favorites.reconcile(byId, fullAccess = access == MediaAccess.FULL, ambiguous = scoped.ambiguous)
         _library.value = Library(
             loaded = true,
             items = items,
             byId = byId,
             photosModel = model,
             folders = folders,
-            trash = trashResult.getOrElse { emptyList() },
+            trash = scoped.trashed,
             trashError = trashResult.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
             error = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
             loadMs = SystemClock.elapsedRealtime() - started,
