@@ -79,6 +79,7 @@ jobs:
         if: inputs.tests == 'io.personal.gallery.HeldPlaybackSurfaceProof'
         run: |
           set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get -qq update; sudo apt-get -y --no-install-recommends install ffmpeg; fi
           p=app/src/androidTest/assets/held-motion/clip.mp4
           mkdir -p "$(dirname "$p")"
           ffmpeg -v error -f lavfi -i color=c=gray:s=64x64:r=10 -f lavfi -i color=c=red:s=12x20:r=10 -filter_complex_threads 1 -filter_complex "[0:v][1:v]overlay=x='2+5*n':y=22:eval=frame" -t 1 -threads 1 -c:v mpeg4 -y "$p"
