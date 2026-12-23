@@ -11,7 +11,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -34,6 +33,8 @@ import io.personal.gallery.ui.nav.MediaSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import java.io.File
 
 /** This is an opt-in grouping tool in Folders, not face search by identity. */
 @Composable
@@ -51,7 +52,16 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
     }
     val scanner=remember{ FaceAlbums() }
     DisposableEffect(scanner) { onDispose { scanner.clear() } }
-    var enabled by rememberSaveable { mutableStateOf(false) }
+    // Remember the owner's opt-in on this device only. No descriptor or name is stored.
+    val marker=remember(context){ File(context.noBackupFilesDir,"local_face_albums_enabled") }
+    val scope=rememberCoroutineScope()
+    var enabled by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
+    var settingError by remember { mutableStateOf(false) }
+    LaunchedEffect(marker){
+        enabled=withContext(Dispatchers.IO){marker.isFile}
+        ready=true
+    }
     var result by remember(eligible,enabled) { mutableStateOf<FaceScan?>(null) }
     var progress by remember(eligible,enabled){ mutableIntStateOf(0) }
     var failed by remember(eligible,enabled){ mutableStateOf(false) }
@@ -71,7 +81,8 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
     if(group!=null) {
         BackHandler { selected=-1 }
         MediaCollectionScreen(source=MediaSource.Picked(group),title="Группа "+(selected+1),titleIcon=Icons.Outlined.People,
-            onBack={selected=-1},menu=emptyList(),onOpen=onOpen,reveal=reveal,sortable=false)
+            onBack={selected=-1},menu=emptyList(),onOpen=onOpen,reveal=reveal,sortable=false,
+            empty={ Text("В этой группе нет доступных фото.",modifier=Modifier.padding(16.dp)) })
         return
     }
     BackHandler(onBack=onBack)
@@ -86,12 +97,24 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
                     Text("Группировать фото",style=MaterialTheme.typography.titleMedium)
                     Text("Только на устройстве, без имён. Оригиналы останутся на месте.",style=MaterialTheme.typography.bodySmall)
                 }
-                Switch(checked=enabled,onCheckedChange={enabled=it},modifier=Modifier.testTag("face_groups_enable"))
+                Switch(checked=enabled,enabled=ready,onCheckedChange={ value ->
+                    ready=false
+                    if (!value) { enabled=false; scanner.clear() }
+                    scope.launch {
+                        val ok=withContext(Dispatchers.IO) {
+                            runCatching { if(value) marker.isFile || marker.createNewFile() else !marker.exists() || marker.delete() }.getOrDefault(false)
+                        }
+                        enabled=ok && value
+                        settingError=!ok
+                        ready=true
+                    }
+                },modifier=Modifier.testTag("face_groups_enable"))
             }
         }
         Spacer(Modifier.height(12.dp))
         when {
-            !enabled -> Text("Включите, чтобы собрать снимки с похожими лицами. При выходе результаты очищаются.",style=MaterialTheme.typography.bodyMedium)
+            settingError -> Text("Не удалось сохранить выбор на этом устройстве.")
+            !enabled -> Text("Включите один раз, чтобы автоматически собирать фото с похожими лицами. Сами группы хранятся только в памяти.",style=MaterialTheme.typography.bodyMedium)
             failed -> Text("Не удалось обработать фото на этом устройстве. Исходные файлы не изменены.",modifier=Modifier.testTag("face_groups_error"))
             result==null -> { LinearProgressIndicator(modifier=Modifier.fillMaxWidth());Text("Обработано: "+progress+" из "+eligible.size) }
             else -> {
