@@ -27,6 +27,13 @@ class DismissGestureTest {
     }
 
     @Test
+    fun interruptedOrMultiFingerGestureCannotDismissEvenAfterLongDrag() {
+        assertFalse(DismissGesture.shouldDismiss(700f, 6000f, h, fling, released = false))
+        assertFalse(DismissGesture.shouldDismiss(-700f, -6000f, h, fling, released = false))
+        assertTrue(DismissGesture.shouldDismiss(700f, 0f, h, fling, released = true))
+    }
+
+    @Test
     fun shortSlowDragReturns() {
         assertFalse(DismissGesture.shouldDismiss(150f, 300f, h, fling))
     }

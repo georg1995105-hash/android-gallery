@@ -3,7 +3,7 @@ package io.personal.gallery.core.selection
 import kotlin.math.abs
 
 /**
- * Закрытие просмотра фото вертикальным свайпом.
+ * Закрытие полноэкранного просмотра фото и видео вертикальным свайпом.
  * Жест начинается только при явно вертикальном движении (горизонтальное оставлено листанию),
  * закрытие — при достаточно длинном или быстром движении, иначе фото возвращается на место.
  */
@@ -21,8 +21,8 @@ object DismissGesture {
      * @param height высота экрана, px
      * @param flingVelocity порог «быстрого» жеста, px/с
      */
-    fun shouldDismiss(offset: Float, velocity: Float, height: Float, flingVelocity: Float): Boolean {
-        if (height <= 0f) return false
+    fun shouldDismiss(offset: Float, velocity: Float, height: Float, flingVelocity: Float, released: Boolean = true): Boolean {
+        if (!released || height <= 0f) return false
         val farEnough = abs(offset) > height * 0.2f
         // Быстрый бросок в ту же сторону, куда уже сдвинуто фото (а не возврат назад).
         val fastEnough = abs(velocity) > flingVelocity && (offset == 0f || velocity * offset > 0f) && abs(offset) > height * 0.03f

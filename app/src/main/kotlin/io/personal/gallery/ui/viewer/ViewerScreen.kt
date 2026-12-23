@@ -133,6 +133,7 @@ fun ViewerScreen(
     var showTracks by remember { mutableStateOf(false) }
     var dismissProgress by remember { mutableFloatStateOf(0f) }
     val videoPositions = remember { HashMap<Long, Long>() }
+    LaunchedEffect(pagerState.settledPage) { dismissProgress = 0f }
     val hold = trashPending || holdChrome || infoFor != null || confirmDelete != null || showTracks
 
     LaunchedEffect(chromeVisible, interactions, hold) {
@@ -167,7 +168,7 @@ fun ViewerScreen(
                 VideoPage(
                     item = item,
                     isCurrent = page == pagerState.settledPage,
-                    controlsVisible = chromeVisible,
+                    controlsVisible = chromeVisible && dismissProgress == 0f,
                     onToggleControls = {
                         chromeVisible = !chromeVisible
                         touch()
@@ -177,6 +178,9 @@ fun ViewerScreen(
                     onPlayer = { player = it },
                     startPositionMs = videoPositions[item.id] ?: 0L,
                     onSavePosition = { videoPositions[item.id] = it },
+                    dismissEnabled = true,
+                    onDismissProgress = { if (page == pagerState.settledPage) dismissProgress = it },
+                    onDismiss = { if (page == pagerState.settledPage) onClose(item.id) },
                 )
             } else {
                 PhotoPage(
@@ -185,8 +189,9 @@ fun ViewerScreen(
                         chromeVisible = !chromeVisible
                         touch()
                     },
-                    onDismissProgress = { dismissProgress = it },
-                    onDismiss = { onClose(item.id) },
+                    dismissEnabled = page == pagerState.settledPage,
+                    onDismissProgress = { if (page == pagerState.settledPage) dismissProgress = it },
+                    onDismiss = { if (page == pagerState.settledPage) onClose(item.id) },
                 )
             }
         }

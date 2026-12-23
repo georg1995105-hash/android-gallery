@@ -92,6 +92,9 @@ fun VideoPage(
     onPlayer: (Player?) -> Unit,
     startPositionMs: Long = 0L,
     onSavePosition: (Long) -> Unit = {},
+    onDismissProgress: (Float) -> Unit = {},
+    onDismiss: () -> Unit = {},
+    dismissEnabled: Boolean = false,
 ) {
     val uri = remember(item.id) { MediaStoreSource.uriOf(item) }
     if (!isCurrent) {
@@ -210,11 +213,14 @@ fun VideoPage(
         }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .testTag("video_${item.id}")
-            .pointerInput(player) {
+    Box(Modifier.fillMaxSize().testTag("video_${item.id}"), contentAlignment = Alignment.Center) {
+        ViewerDismissFrame(
+            itemId = item.id,
+            enabled = dismissEnabled,
+            onProgress = onDismissProgress,
+            onCommit = { player.pause() },
+            onDismiss = onDismiss,
+            modifier = Modifier.pointerInput(player) {
                 detectTapGestures(
                     onTap = { onToggleControls() },
                     onDoubleTap = { offset ->
@@ -233,8 +239,7 @@ fun VideoPage(
                     },
                 )
             },
-        contentAlignment = Alignment.Center,
-    ) {
+        ) {
         Box(Modifier.aspectRatio(ratio)) {
             key(player) {
                 AndroidView(
@@ -270,6 +275,7 @@ fun VideoPage(
             )
         }
 
+        } // Seek and playback controls are siblings, outside the dismiss input frame.
         if (controlsVisible && error == null) {
             if (seekFlash == null) PlayCircle(playing = isPlaying, onClick = {
                 togglePlay()
