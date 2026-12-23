@@ -16,6 +16,32 @@ final class HeldProof {
         } finally { e.recycle(); }
     }
 
+    // Independent black-box proof: a static thumbnail or a fading card cannot generate
+    // red-blue-red (or blue-red-blue) in the center of this deterministic fixture.
+    private static void verifyMovingFixture(Proof p) {
+        waitText(p, "Предпросмотр медиа"); SystemClock.sleep(450);
+        long end=p.now()+9500; int last=0, changes=0, red=0, blue=0;
+        while(p.now()<end) {
+            AccessibilityNodeInfo card=p.get(n->p.gallery(n)&&p.has(n,"Предпросмотр медиа","hold_review_card"));
+            if(card==null)break;
+            Rect r=new Rect();card.getBoundsInScreen(r);
+            android.graphics.Bitmap b=p.ui.takeScreenshot();
+            if(b!=null) {
+                try {
+                    int x=r.centerX(), y=r.centerY();
+                    if(x>=0&&y>=0&&x<b.getWidth()&&y<b.getHeight()){
+                        int c=b.getPixel(x,y),rr=android.graphics.Color.red(c),gg=android.graphics.Color.green(c),bb=android.graphics.Color.blue(c);
+                        int current=rr>100 && rr-bb>65 && rr-gg>65 ? 1 : bb>100 && bb-rr>65 && bb-gg>65 ? 2 : 0;
+                        if(current!=0) {if(current==1)red++;else blue++;if(last!=0 && last!=current)changes++;last=current;}
+                    }
+                }finally{b.recycle();}
+            }
+            if(changes>=2) { p.out.putString("held_video_motion","red="+red+" blue="+blue+" transitions="+changes+" while original finger stays down");return; }
+            SystemClock.sleep(85);
+        }
+        p.evidence("no-moving-video-before-cancel"); throw new AssertionError("real fixture did not visibly play: red="+red+" blue="+blue+" transitions="+changes);
+    }
+
     private static void waitText(Proof p, String text) {
         long end = p.now() + 12000;
         while (p.now() < end) {
@@ -44,6 +70,7 @@ final class HeldProof {
         try {
             p.out.putString("held_geometry", "tile="+r+" window="+window+" touch="+x+","+y);
             send(p, down, MotionEvent.ACTION_DOWN, x, y); touching = true;
+            verifyMovingFixture(p);
             waitText(p, "Видео воспроизводится без звука"); // real decoded video + Player.isPlaying
             waitText(p, "Предпросмотр медиа");
             AccessibilityNodeInfo card=p.get(n->p.gallery(n)&&p.has(n,"Предпросмотр медиа","hold_review_card"));

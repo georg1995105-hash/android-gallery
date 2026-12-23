@@ -47,7 +47,7 @@ android_version() { adb shell dumpsys package "$app" | tr -d '\r' | sed -nE 's/^
 printf 'API %s; target ABIs %s\n' "$(adb shell getprop ro.build.version.sdk)" "$(adb shell getprop ro.product.cpu.abilist)"
 mkdir -p "$work/assets" "$work/classes" "$work/dex"
 command -v ffmpeg >/dev/null
-ffmpeg -v error -f lavfi -i color=c=black:s=64x64:r=10 -t 1 -threads 1 -c:v mpeg4 -y "$work/assets/clip.mp4"
+ffmpeg -v error -f lavfi -i color=c=red:s=320x240:r=24 -vf "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='lt(mod(t,1),0.5)'" -t 3 -threads 1 -c:v libx264 -profile:v baseline -level 3.0 -pix_fmt yuv420p -movflags +faststart -y "$work/assets/clip.mp4"
 "$bt/aapt2" link -I "$jarfile" --manifest "$root/AndroidManifest.xml" -A "$work/assets" -o "$work/unpacked.apk"
 javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java" "$root/HeldProof.java"
 jar cf "$work/classes.jar" -C "$work/classes" .
