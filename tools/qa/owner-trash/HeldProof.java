@@ -22,6 +22,7 @@ final class HeldProof {
             if (p.get(n -> p.gallery(n) && p.has(n, text)) != null) return;
             SystemClock.sleep(70);
         }
+        p.evidence("held-before-cancel");
         throw new AssertionError("held preview state not reached: " + text + "; " + p.routeSnapshot());
     }
 
@@ -41,6 +42,7 @@ final class HeldProof {
         long down = p.now();
         boolean touching = false;
         try {
+            p.out.putString("held_geometry", "tile="+r+" window="+window+" touch="+x+","+y);
             send(p, down, MotionEvent.ACTION_DOWN, x, y); touching = true;
             waitText(p, "Видео воспроизводится без звука"); // real decoded video + Player.isPlaying
             waitText(p, "Предпросмотр медиа");

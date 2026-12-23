@@ -1,172 +1,59 @@
-name: Emulator tests
-
-# Эмулятор дорогой по минутам: запускается вручную перед выпуском этапа, а не на каждый пуш.
+name: Gallery isolated signed .52 diagnostic
 on:
   workflow_dispatch:
-    inputs:
-      modal_candidate_run:
-        description: 'Optional: run ID of a signed personal APK at this commit for the focused modal/selection upgrade check.'
-        required: false
-        default: ''
-      tests:
-        description: 'Классы/методы через запятую (io.personal.gallery.Класс#метод). Пусто — все тесты.'
-        required: false
-        default: ''
-      device:
-        description: 'Профиль: для жестов/запуска достаточно телефона; оба — для различий вёрстки'
-        type: choice
-        options: [both, phone, tablet]
-        default: both
-      animations:
-        description: 'Оставить системные анимации включёнными для проверки запуска/переходов'
-        type: boolean
-        default: false
-      publish_evidence:
-        description: 'Выложить картинки проверки (витрина ластика) в ветку emulator-evidence'
-        required: false
-        default: 'false'
-  push:
-    tags: ['eraser-check-*', 'gesture-check-*', 'migration-check-*', 'quality-check-*', 'quality-pixel-*', 'quality-ui-*', 'touch-check-*']
-
 permissions:
-  contents: write
-
-concurrency:
-  group: emulator-${{ github.ref }}
-  cancel-in-progress: true
-
+  contents: read
+  actions: read
 jobs:
-  ui-tests:
-    if: inputs.modal_candidate_run == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  owner-trash:
+    if: github.ref == 'refs/heads/qa/gallery-052-signed-target-diagnostics'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.device == 'phone' && '[{"name":"phone","profile":"pixel_6"}]' || inputs.device == 'tablet' && '[{"name":"tablet","profile":"pixel_tablet"}]' || '[{"name":"phone","profile":"pixel_6"},{"name":"tablet","profile":"pixel_tablet"}]') }}
+        api: [35, 37]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Free disk space
+      - name: Fetch already owner-signed 37 from its immutable run; no signing or deployment
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          repository: georg1995105-hash/android-gallery
+          run-id: 51414982507
+          name: gallery-personal-52
+          path: ${{ runner.temp }}/gallery-under-test
+      - name: Verify the archived candidate signature evidence and APK digest
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/share/swift "$AGENT_TOOLSDIRECTORY/CodeQL"
-          df -h /
-
-      - name: Enable KVM
+          cd "$RUNNER_TEMP/gallery-under-test"
+          sha256sum -c apk-sha256.txt
+      - name: Enable the isolated AVD and prepare synthetic-video generator
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-
-      - name: Fetch inpainting model (LaMa, float16 weights, SHA-256 verified)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tools/models/fetch_lama_fp16.sh
-
-      - name: Fetch object-selection and tracking models (SAM 2.1, VitTrack, SHA-256 verified)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tools/models/fetch_sam.sh
-
-      - name: Fetch smart search and Enhance models (SHA-256 verified)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tools/models/fetch_smart.sh
-
-      - name: Build test APKs
-        run: ./gradlew --no-daemon -PgallerySigning=test :app:assembleDebug :app:assembleDebugAndroidTest
-
-      - name: Run UI tests (${{ matrix.name }})
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: ${{ matrix.profile }}
-          disable-animations: ${{ !inputs.animations }}
-          cores: 4
-          ram-size: 4096M
-          disk-size: 4096M
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: tools/run_emulator_tests.sh
-        env:
-          TESTS_FILTER: ${{ inputs.tests }}
-
-      - name: Publish evidence images to branch emulator-evidence-${{ matrix.name }}
-        if: always() && inputs.publish_evidence == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ls app/build/quality-evidence/ || exit 0
-          rm -rf /tmp/evidence && mkdir -p /tmp/evidence && cp app/build/quality-evidence/*.png /tmp/evidence/ 2>/dev/null || exit 0
-          cd /tmp/evidence
-          git init -q && git checkout -q -b emulator-evidence-${{ matrix.name }}
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add . 
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Evidence ${{ github.run_number }} ${{ matrix.name }}"
-          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" emulator-evidence-${{ matrix.name }}
-
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: emulator-${{ matrix.name }}-${{ github.run_number }}
-          path: |
-            app/build/reports/androidTests/
-            app/build/outputs/androidTest-results/
-            app/build/quality-evidence/
-          retention-days: 14
-
-  signed-modal-smoke:
-    if: github.event_name == 'workflow_dispatch' && inputs.modal_candidate_run != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - name: Fetch two private-check artifacts from the same Gallery workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE: ${{ inputs.modal_candidate_run }}
-        run: |
-          set -euo pipefail
-          [[ "$CANDIDATE" =~ ^[0-9]+$ ]]
-          for spec in "51394208045 old" "$CANDIDATE new"; do
-            read -r id directory <<< "$spec"
-            r=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
-            test "$(jq -r .path <<< "$r")" = '.github/workflows/personal-apk.yml'
-            test "$(jq -r .conclusion <<< "$r")" = success
-            if [[ "$directory" = new ]]; then test "$(jq -r .head_sha <<< "$r")" = "$GITHUB_SHA"; fi
-            n=$(jq -r .run_number <<< "$r")
-            gh run download "$id" --name "gallery-personal-$n" --dir "$RUNNER_TEMP/$directory"
-          done
-      - name: Enable the isolated AVD
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Compare original .48 and the new signed APK on the same handset emulator
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get -qy update && sudo apt-get -qy install --no-install-recommends ffmpeg; fi
+      - name: Screen-level trash proof with published .31 and external-UID media
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          disable-animations: false
+          disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 tools/qa/signed-modal-smoke.py
-      - name: Save synthetic before/after screenshots and observations
+          script: GALLERY_AVD_API=${{ matrix.api }} GALLERY_EXPECTED_VERSION_CODE=1000052 bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-52.apk" || { mkdir -p gallery-qa-failure; adb logcat -d -t 9000 | grep -Ei "ExoPlayer|MediaCodec|PlaybackException|DecoderInitialization|ParserException|codec2|MediaProvider" | tail -n 250 > gallery-qa-failure/fixture-media.log; exit 1; }
+      - name: Save synthetic-only screens, accessibility UI dump and independent per-route evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gallery-modal-evidence-${{ github.run_id }}
-          path: build/modal-proof/
+          name: gallery-052-target-diagnostics-${{ matrix.api }}
+          path: gallery-qa-failure/
+          retention-days: 3
           if-no-files-found: warn
