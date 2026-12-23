@@ -655,8 +655,8 @@ public final class Proof extends Instrumentation {
     // No mock or launcher shortcut: open the real menu and check the official public feed on the same installation.
     void checkOfficialFeed(){
         requireFoldersOverview();
-        waitTap(gallery,new String[]{"Ещё"},false);
-        waitTap(gallery,new String[]{"Настройки"},false);
+        // Settings is a separate gear in TitleBar, not an item in the folder's overflow sheet.
+        waitTap(gallery,new String[]{"open_settings","Настройки"},false);
         long end=now()+18000;
         AccessibilityNodeInfo button=null;
         while(now()<end){
