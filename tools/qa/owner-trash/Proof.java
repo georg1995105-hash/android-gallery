@@ -365,29 +365,32 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("Original visible video not stable in Large Files: "+id+" "+routeSnapshot());
     }
-    boolean selectionToolbar(){
-        return get(x->gallery(x)&&has(x,"В корзину","Переместить в корзину","action_trash","selection_trash"))!=null
-            &&!viewerScreen();
-    }
-    String selectPhysicalVideo(String id) {
-        AccessibilityNodeInfo n=stableVideo(id);String label=str(n.getContentDescription());
-        Rect pos=new Rect();n.getBoundsInScreen(pos);
-        long timeout=android.view.ViewConfiguration.getLongPressTimeout();
-        check(timeout>0&&timeout<=5000,"unusual long-press timeout "+timeout);
-        long down=now();MotionEvent d=MotionEvent.obtain(down,down,MotionEvent.ACTION_DOWN,pos.exactCenterX(),pos.exactCenterY(),0);
-        d.setSource(InputDevice.SOURCE_TOUCHSCREEN);check(ui.injectInputEvent(d,true),"long press down");d.recycle();
-        try{SystemClock.sleep(timeout+500);}
-        finally{MotionEvent up=MotionEvent.obtain(down,now(),MotionEvent.ACTION_UP,pos.exactCenterX(),pos.exactCenterY(),0);
-            up.setSource(InputDevice.SOURCE_TOUCHSCREEN);check(ui.injectInputEvent(up,true),"long press up");up.recycle();}
+    String selectAccessibleVideo(String id) {
+        AccessibilityNodeInfo tile=stableVideo(id);
+        check(rid(tile).equals(id),"fixture ID is not the selected tile: "+rid(tile));
+        String label=str(tile.getContentDescription());
+        boolean selectAction=false;
+        for(AccessibilityNodeInfo.AccessibilityAction a:tile.getActionList()){
+            if(a.getId()==AccessibilityNodeInfo.ACTION_LONG_CLICK && str(a.getLabel()).equals("Выбрать"))selectAction=true;
+        }
+        check(selectAction,"missing Gallery accessibility action Выбрать on "+id+": "+tile.getActionList());
+        // This is the shipping, user-visible TalkBack control. It does NOT directly manipulate
+        // Gallery selection or MediaStore. Keep physical hold/drag acceptance separate.
+        check(tile.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK),"Gallery declined Выбрать: "+id);
         for(long stop=now()+7000;now()<stop;){
-            if(selectionToolbar()){out.putString("selected_tile","physical long press "+id+" timeout="+timeout+"; Gallery selection bar is visible");return label;}
+            boolean toolbar=get(x->gallery(x)&&rid(x).equals("action_trash"))!=null;
+            boolean selected=get(x->gallery(x)&&rid(x).equals(id)&&x.isSelected())!=null;
+            boolean one=get(x->gallery(x)&&(str(x.getText()).trim().equals("Выбрано: 1")||str(x.getContentDescription()).trim().equals("Выбрано: 1")))!=null;
+            if(toolbar && (selected||one)){
+                out.putString("selected_tile",id+"; explicit Выбрать; action_trash; selected="+selected+"; Выбрано:1="+one);return label;
+            }
             SystemClock.sleep(100);
         }
-        throw new AssertionError("physical long press did not enter selection: id="+id+" bounds="+pos+" duration="+timeout+" window="+routeSnapshot());
+        throw new AssertionError("selection bar not reached using Gallery Выбрать on "+id+": "+routeSnapshot());
     }
     String target(boolean v, boolean hold){
         String id="media_"+uri(v).getLastPathSegment();
-        if(v&&hold)return selectPhysicalVideo(id);
+        if(v&&hold)return selectAccessibleVideo(id);
         for(long stop=now()+14000;now()<stop;){
             AccessibilityNodeInfo n=get(x-> {
                 if(!gallery(x))return false;
