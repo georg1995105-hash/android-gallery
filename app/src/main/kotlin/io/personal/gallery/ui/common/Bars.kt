@@ -1,7 +1,6 @@
 package io.personal.gallery.ui.common
 
 import io.personal.gallery.ui.theme.MatteBento
-import io.personal.gallery.ui.theme.FrostedPanel
 import io.personal.gallery.ui.theme.matteBento
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -218,7 +217,11 @@ private fun Tab.icon(selected: Boolean): ImageVector = when (this) {
 fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center) {
-        FrostedPanel(Modifier.widthIn(max = 620.dp).fillMaxWidth(), shape = MatteBento.navigationRadius) {
+        // Preserve the approved floating geometry and ink, but draw one
+        // static plate like the pre-redesign bar. No separate blurred/shadow
+        // graphics layer is allocated during the first visible frame.
+        Box(Modifier.widthIn(max = 620.dp).fillMaxWidth()
+            .matteBento(MatteBento.floating, MatteBento.navigationRadius)) {
             Row(Modifier.fillMaxWidth().padding(horizontal=5.dp,vertical=3.dp).testTag("bottom_bar"),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {

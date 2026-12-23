@@ -88,7 +88,7 @@ fun EditorTopBar(onCancel: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean,
         Button(
             onClick = onSave,
             enabled = saveEnabled,
-            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.AccentStrong, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.AccentStrong, contentColor = Color.Black),
             shape = RoundedCornerShape(20.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             modifier = Modifier.padding(end = 4.dp).testTag("editor_save"),
