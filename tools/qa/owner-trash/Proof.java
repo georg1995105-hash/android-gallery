@@ -201,10 +201,26 @@ public final class Proof extends Instrumentation {
         }
         return new boolean[]{image,video};
     }
+    boolean closeOnlyLabPixelLauncherAnr(){
+        if(!android.os.Build.FINGERPRINT.contains("generic")&&!android.os.Build.MODEL.contains("sdk")&&!android.os.Build.HARDWARE.contains("ranchu"))return false;
+        for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows()){
+            if(w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM||!w.isActive()||!w.isFocused())continue;
+            AccessibilityNodeInfo r=w.getRoot();
+            if(r==null||!"android".equals(str(r.getPackageName())))continue;
+            AccessibilityNodeInfo title=find(r,x->"android".equals(str(x.getPackageName()))&&rid(x).equals("alertTitle")&&str(x.getText()).equals("Pixel Launcher isn't responding"),0);
+            AccessibilityNodeInfo close=find(r,x->"android".equals(str(x.getPackageName()))&&rid(x).equals("aerr_close")&&str(x.getText()).equals("Close app"),0);
+            if(title!=null&&close!=null&&close.isEnabled()){
+                out.putString("launcher_recovery","Closed Pixel Launcher ANR on synthetic emulator only; no Gallery/permission/state change");
+                return close.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+        return false;
+    }
     void requireGalleryWindowAndGrants() throws Exception {
         java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();boolean[] grants={false,false};
-        String last="no-window";int presses=0;long readAt=0;
+        String last="no-window";int presses=0;long readAt=0;int labAnr=0;
         for(long stop=now()+45000;now()<stop;){
+            if(labAnr<2&&closeOnlyLabPixelLauncherAnr()){labAnr++;SystemClock.sleep(450);continue;}
             last=routeSnapshot();if(seen.size()<12)seen.add(last); // Capture package/class/controllers BEFORE filtering.
             if(now()>=readAt){grants=readGalleryGrants();readAt=now()+950;}
             AccessibilityNodeInfo root=activeRoot();

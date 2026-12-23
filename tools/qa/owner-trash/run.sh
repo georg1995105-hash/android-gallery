@@ -83,6 +83,11 @@ observe_phase() {
   fi
 }
 observe_phase old-consent
+if ! grep -Fq 'INSTRUMENTATION_RESULT: proof_ok=true' "$GITHUB_WORKSPACE/gallery-evidence/old-consent.log"; then
+  adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$GITHUB_WORKSPACE/gallery-evidence/" || :
+  echo "Blocking infrastructure check: native visual-media permission could not be obtained; do not time out all routes"
+  exit 1
+fi
 observe_phase old-selection
 observe_phase old-viewer
 observe_phase old-mark
