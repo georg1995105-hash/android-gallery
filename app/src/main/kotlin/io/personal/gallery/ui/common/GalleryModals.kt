@@ -1,9 +1,8 @@
 package io.personal.gallery.ui.common
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.layout.padding
-import io.personal.gallery.ui.theme.matteBento
 import io.personal.gallery.ui.theme.MatteBento
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,8 +21,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
 
-// Matte plates remain readable without altering the media behind them.
+// Slightly opaque matte gradient: readable over media without an expensive live blur.
 private val ModalBase = MatteBento.graphite.base
+private val ModalGlass = MatteBento.graphite.fill
 
 /** Shared system-sized Material dialog, retaining native focus/back/semantics and all
  * callers' original confirmation/cancellation handlers. */
@@ -43,7 +43,8 @@ fun GalleryDialog(
         dismissButton = dismissButton,
         title = title,
         text = text,
-        modifier = modifier.matteBento(MatteBento.floating, shape),
+        modifier = modifier.clip(shape).background(ModalGlass)
+            .border(1.dp, MatteBento.graphite.edge, shape),
         shape = shape,
         containerColor = Color.Transparent,
         titleContentColor = GalleryColors.PrimaryText,
@@ -68,8 +69,8 @@ fun GallerySheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.
         containerColor = ModalBase,
         contentColor = GalleryColors.PrimaryText,
         tonalElevation = 0.dp,
-        // Keep the sheet's built-in swipe/back/outside dismissal and safe
-        // insets, but remove the platform handle band and nested second frame.
+        // One surface, no redundant frame or handle band. The existing Material
+        // inset and swipe/back/outside dismissal behaviour is retained.
         dragHandle = null,
     ) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp), content = content)
