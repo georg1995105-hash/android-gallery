@@ -1,7 +1,5 @@
 package io.personal.gallery.ui.tools
 
-import io.personal.gallery.ui.theme.MatteBento
-import io.personal.gallery.ui.theme.matteBento
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,9 +89,8 @@ fun SearchScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, 
         topBar = {
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = androidx.compose.ui.graphics.Color.Transparent,
-                modifier = Modifier.statusBarsPadding().padding(horizontal=10.dp,vertical=5.dp).fillMaxWidth().height(54.dp)
-                    .matteBento(MatteBento.frost,RoundedCornerShape(22.dp)),
+                color = GalleryColors.SurfaceElevated,
+                modifier = Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(56.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("search_back")) {

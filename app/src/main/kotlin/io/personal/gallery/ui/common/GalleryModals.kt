@@ -1,9 +1,5 @@
 package io.personal.gallery.ui.common
 
-import androidx.compose.ui.semantics.dismiss
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.layout.padding
-import io.personal.gallery.ui.theme.matteBento
 import io.personal.gallery.ui.theme.MatteBento
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,8 +18,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
 
-// Matte plates remain readable without altering the media behind them.
+// Slightly opaque matte gradient: readable over media without an expensive live blur.
 private val ModalBase = MatteBento.graphite.base
+private val ModalGlass = MatteBento.graphite.fill
 
 /** Shared system-sized Material dialog, retaining native focus/back/semantics and all
  * callers' original confirmation/cancellation handlers. */
@@ -43,7 +40,8 @@ fun GalleryDialog(
         dismissButton = dismissButton,
         title = title,
         text = text,
-        modifier = modifier.matteBento(MatteBento.floating, shape),
+        modifier = modifier.clip(shape).background(ModalGlass)
+            .border(1.dp, MatteBento.graphite.edge, shape),
         shape = shape,
         containerColor = Color.Transparent,
         titleContentColor = GalleryColors.PrimaryText,
@@ -60,7 +58,6 @@ fun GallerySheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        modifier = Modifier.semantics { dismiss { onDismissRequest(); true } },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         // Material applies sheet positioning after the caller modifier. Clipping
         // that outer layer would hide the translated rows on short sheets.
@@ -68,10 +65,9 @@ fun GallerySheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.
         containerColor = ModalBase,
         contentColor = GalleryColors.PrimaryText,
         tonalElevation = 0.dp,
-        // Keep the sheet's built-in swipe/back/outside dismissal and safe
-        // insets, but remove the platform handle band and nested second frame.
-        dragHandle = null,
     ) {
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp), content = content)
+        // Paint inside the moving sheet. Keep Material’s handle, gesture semantics,
+        // native content insets and wrap-content measurement intact.
+        Column(Modifier.fillMaxWidth().background(ModalGlass), content = content)
     }
 }

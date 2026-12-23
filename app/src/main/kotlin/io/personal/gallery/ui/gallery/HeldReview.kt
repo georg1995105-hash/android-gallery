@@ -1,7 +1,5 @@
 package io.personal.gallery.ui.gallery
 
-import io.personal.gallery.ui.theme.MatteBento
-import io.personal.gallery.ui.theme.GalleryColors
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -216,7 +214,7 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
                 .absoluteOffset { IntOffset(session.drag.x.coerceIn(-travelX, travelX).roundToInt(),
                     session.drag.y.coerceIn(-travelY, travelY).roundToInt()) }
                 .size(w,h).graphicsLayer { alpha = appearance }.shadow(16.dp, radius).clip(radius)
-                .background(GalleryColors.Surface).border(1.dp, Color.White.copy(alpha=.20f),radius)
+                .background(Color(0xff17191d)).border(1.dp, Color.White.copy(alpha=.20f),radius)
                 .testTag("hold_review_card").semantics { contentDescription = "Предпросмотр медиа" }, contentAlignment = Alignment.Center) {
                 for (request in requests) {
                     AsyncImage(model=request, contentDescription=null, contentScale=ContentScale.Fit,
@@ -274,7 +272,7 @@ private fun HeldSideTarget(select: Boolean, active: Boolean, modifier: Modifier,
     val label = if (select) "Отметить до десяти последних" else "Поделиться этим файлом"
     val shape = RoundedCornerShape(24.dp)
     val color by androidx.compose.animation.animateColorAsState(
-        if (active) Color(0xff507668) else Color(0xeb303332),
+        if (active) Color(0xff245da8) else Color(0xeb303642),
         animationSpec = androidx.compose.animation.core.tween(60), label = "sideTargetColor")
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(Modifier.size(44.dp, 48.dp).onGloballyPositioned { bounds(it.boundsInRoot()) }
@@ -294,8 +292,8 @@ private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier, boun
     val ink = Color.White
     val targetColor = when {
         active && trash -> Color(0xffbd253b)
-        active -> Color(0xff507668)
-        else -> Color(0xeb303332)
+        active -> Color(0xff245da8)
+        else -> Color(0xeb303642)
     }
     val badgeColor by androidx.compose.animation.animateColorAsState(targetColor,
         animationSpec=androidx.compose.animation.core.tween(60),label="dropTargetColor")
@@ -305,7 +303,8 @@ private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier, boun
         androidx.compose.foundation.layout.Row(
             Modifier.height(48.dp).onGloballyPositioned { bounds(it.boundsInRoot()) }
                 .shadow(if (active) 10.dp else 4.dp, shape)
-                .clip(shape).background(badgeColor)
+                .clip(shape).background(Brush.linearGradient(listOf(
+                    badgeColor, androidx.compose.ui.graphics.lerp(badgeColor,Color.White,.07f))))
                 .border(1.dp, ink.copy(alpha = if (active) .65f else .24f), shape)
                 .padding(horizontal = 16.dp)
                 .testTag(if (trash) "hold_target_trash" else "hold_target_keep")

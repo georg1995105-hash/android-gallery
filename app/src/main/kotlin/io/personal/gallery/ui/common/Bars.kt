@@ -1,9 +1,5 @@
 package io.personal.gallery.ui.common
 
-import io.personal.gallery.ui.theme.MatteBento
-import io.personal.gallery.ui.theme.matteBento
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -90,8 +86,8 @@ fun TitleBar(
             .fillMaxWidth()
             .background(GalleryColors.Background)
             .statusBarsPadding()
-            .heightIn(min = 52.dp)
-            .padding(horizontal = 6.dp),
+            .height(56.dp)
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
@@ -108,9 +104,8 @@ fun TitleBar(
         Text(
             text = title,
             color = GalleryColors.PrimaryText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-.5).sp,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -135,7 +130,7 @@ fun OverflowMenu(items: List<MenuAction>, tint: Color = GalleryColors.PrimaryTex
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                     .testTag("overflow_actions"),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     "Действия",
@@ -161,7 +156,7 @@ fun OverflowMenu(items: List<MenuAction>, tint: Color = GalleryColors.PrimaryTex
                             action.onClick()
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .matteBento(MatteBento.recessed, RoundedCornerShape(13.dp)).testTag(action.tag),
+                            .clip(RoundedCornerShape(14.dp)).testTag(action.tag),
                     )
                 }
             }
@@ -177,8 +172,8 @@ fun SelectionBar(count: Int, onClose: () -> Unit, secondaryActions: List<Selecti
             .fillMaxWidth()
             .background(GalleryColors.Background)
             .statusBarsPadding()
-            .heightIn(min = 52.dp)
-            .padding(horizontal = 6.dp),
+            .height(56.dp)
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onClose, modifier = Modifier.testTag("selection_close")) {
@@ -215,43 +210,43 @@ private fun Tab.icon(selected: Boolean): ImageVector = when (this) {
 /** Ровно четыре постоянные вкладки — на телефоне и планшете одинаково. */
 @Composable
 fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center) {
-        // Preserve the approved floating geometry and ink, but draw one
-        // static plate like the pre-redesign bar. No separate blurred/shadow
-        // graphics layer is allocated during the first visible frame.
-        // Paint shape/ink/edge directly: no clipping graphics layer either.
-        Box(Modifier.widthIn(max = 620.dp).fillMaxWidth()
-            .background(MatteBento.floating.base, MatteBento.navigationRadius)
-            .background(MatteBento.floating.fill, MatteBento.navigationRadius)
-            .border(.75.dp, MatteBento.floating.edge, MatteBento.navigationRadius)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal=5.dp,vertical=3.dp).testTag("bottom_bar"),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically) {
-                Tab.entries.forEach { tab ->
-                    val selected = tab == current
-                    val color by androidx.compose.animation.animateColorAsState(
-                        if (selected) GalleryColors.Accent else GalleryColors.SecondaryText,
-                        animationSpec=androidx.compose.animation.core.tween(120),label="navigationColor")
-                    val emphasis by androidx.compose.animation.core.animateFloatAsState(
-                        if(selected) 1f else 0f, animationSpec=androidx.compose.animation.core.tween(135), label="navigationSelection")
-                    Column(
-                        Modifier.weight(1f).heightIn(min=53.dp).clip(RoundedCornerShape(20.dp))
-                            .background(GalleryColors.Accent.copy(alpha=.09f*emphasis))
-                            .selectable(selected=selected, role=Role.Tab,onClick={ onSelect(tab) })
-                            .semantics { contentDescription=tab.title }.testTag("tab_${tab.name.lowercase()}")
-                            .padding(vertical=4.dp),
-                        horizontalAlignment=Alignment.CenterHorizontally,
-                        verticalArrangement=Arrangement.Center,
-                    ) {
-                        Icon(tab.icon(selected), contentDescription=null,tint=color, modifier=Modifier.size(22.dp))
-                        Spacer(Modifier.height(3.dp))
-                        Text(tab.title,color=color,fontSize=11.sp,fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Box(Modifier.padding(top=3.dp).size(12.dp,2.dp)
-                            .background(GalleryColors.Accent.copy(alpha=emphasis),RoundedCornerShape(1.dp)))
-                    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(GalleryColors.Glass)
+            .border(0.5.dp, GalleryColors.GlassEdge)
+            .navigationBarsPadding()
+            .heightIn(min = 64.dp)
+            .testTag("bottom_bar"),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tab.entries.forEach { tab ->
+            val selected = tab == current
+            val color by androidx.compose.animation.animateColorAsState(
+                if (selected) GalleryColors.Accent else GalleryColors.SecondaryText,
+                animationSpec=androidx.compose.animation.core.tween(150),label="navigationColor")
+            val emphasis by androidx.compose.animation.core.animateFloatAsState(
+                if(selected) 1f else 0f, animationSpec=androidx.compose.animation.core.spring(
+                    dampingRatio=.85f,stiffness=650f), label="navigationSelection")
+            Column(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 64.dp)
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab) })
+                    .semantics { contentDescription = tab.title }
+                    .testTag("tab_${tab.name.lowercase()}"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(Modifier.size(width=50.dp,height=30.dp)
+                    .background(GalleryColors.Accent.copy(alpha=.12f*emphasis.coerceIn(0f,1f)),RoundedCornerShape(14.dp)),
+                    contentAlignment=Alignment.Center) {
+                    Icon(tab.icon(selected), contentDescription=null,tint=color,
+                        modifier=Modifier.size(24.dp))
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(tab.title, color = color, fontSize = 12.sp, maxLines = 1)
             }
         }
     }
