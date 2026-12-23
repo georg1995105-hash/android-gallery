@@ -215,19 +215,33 @@ private suspend fun AwaitPointerEventScope.trackDragSelect(
 ) {
     val tracker = DragTracker(start)
     val slopPx = 12.dp.toPx()
-    val autoScroll = frameScope.launch {
-        var lastFrame = 0L
-        while (isActive) {
-            val now = withFrameNanos { it }
-            // Скорость в px/с: шаг считается по реальному времени кадра (60/90/120 Гц одинаково).
-            val dt = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1_000_000_000f).coerceAtMost(0.05f)
-            lastFrame = now
-            val speed = tracker.speed
-            if (speed != 0f && dt > 0f) {
-                // dispatchRawDelta не ждёт блокировку прокрутки: автопрокрутка не отменяется,
-                // даже если внутренний обработчик сетки успел занять её на старте касания.
-                val consumed = state.dispatchRawDelta(speed * dt)
-                if (consumed != 0f) state.mediaIdAt(state.clampToViewport(tracker.position), slopPx)?.let(callbacks::onDragOver)
+    var autoScroll: kotlinx.coroutines.Job? = null
+    fun canAutoScroll(): Boolean = when {
+        tracker.speed < 0f -> state.canScrollBackward
+        tracker.speed > 0f -> state.canScrollForward
+        else -> false
+    }
+    fun updateAutoScroll() {
+        // A held but unmoving selection must not pump frame callbacks indefinitely.
+        // Start only once the pointer moves into a genuinely scrollable edge.
+        if (!canAutoScroll()) {
+            autoScroll?.cancel()
+            autoScroll = null
+            return
+        }
+        if (autoScroll?.isActive == true) return
+        autoScroll = frameScope.launch {
+            var lastFrame = 0L
+            while (isActive && canAutoScroll()) {
+                val now = withFrameNanos { it }
+                // Speed in px/s: independent of the display refresh rate.
+                val dt = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1_000_000_000f).coerceIn(0f, .05f)
+                lastFrame = now
+                if (!canAutoScroll()) break
+                if (dt > 0f) {
+                    val consumed = state.dispatchRawDelta(tracker.speed * dt)
+                    if (consumed != 0f) state.mediaIdAt(state.clampToViewport(tracker.position), slopPx)?.let(callbacks::onDragOver)
+                }
             }
         }
     }
@@ -246,10 +260,11 @@ private suspend fun AwaitPointerEventScope.trackDragSelect(
                 maxSpeed = maxSpeed,
             )
             state.mediaIdAt(state.clampToViewport(change.position), slopPx)?.let(callbacks::onDragOver)
+            updateAutoScroll()
         }
     } finally {
         tracker.speed = 0f
-        autoScroll.cancel()
+        autoScroll?.cancel()
         callbacks.onDragEnd()
     }
 }
