@@ -143,6 +143,13 @@ fun GalleryRoot(
 
         Box(Modifier.fillMaxSize().background(GalleryColors.Background)) {
             val covered = overlays.isNotEmpty()
+            // Register the tab fallback before composing tab contents, so inner album, folder
+            // and selection callbacks always take priority, also after state restoration.
+            BackHandler(enabled = !covered && tab != Tab.PHOTOS) {
+                tab = Tab.PHOTOS
+                container.settings.lastTab = Tab.PHOTOS.name
+            }
+
             Column(
                 Modifier
                     .fillMaxSize()
@@ -169,11 +176,6 @@ fun GalleryRoot(
                     tab = it
                     container.settings.lastTab = it.name
                 })
-            }
-
-            BackHandler(enabled = !covered && tab != Tab.PHOTOS) {
-                tab = Tab.PHOTOS
-                container.settings.lastTab = Tab.PHOTOS.name
             }
 
             // Системное «Назад» на любом экране поверх галереи возвращает к галерее, а не закрывает приложение.
