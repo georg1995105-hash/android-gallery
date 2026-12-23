@@ -36,6 +36,7 @@ interface ReviewCallbacks {
 }
 
 interface GridGestureCallbacks : ReviewCallbacks {
+    fun previewLeftEdgeOnly(): Boolean = false
     fun onTap(id: Long)
     fun onLongPress(id: Long): Boolean
     fun onDragOver(id: Long)
@@ -84,8 +85,14 @@ fun Modifier.mediaGridGestures(
                 val id = state.mediaIdAt(down.position)
                 if (id != null && !scrollingAtDown) {
                     var rangeStart: Offset? = down.position
-                    if (callbacks.onPreviewStart(id)) {
-                        rangeStart = trackPreview(down.id, down.position, id, callbacks) {
+                    val edgeOnly = callbacks.previewLeftEdgeOnly()
+                    val cell = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
+                    val inPreviewZone = !edgeOnly || cell != null &&
+                        io.personal.gallery.core.selection.HoldPreviewZone.inLeftQuarter(
+                            down.position.x-cell.offset.x,cell.size.width.toFloat())
+                    if (inPreviewZone && callbacks.onPreviewStart(id)) {
+                        rangeStart = trackPreview(down.id, down.position, id, callbacks,
+                            allowRange=!edgeOnly, selectOnStill=!edgeOnly) {
                             coordinates[0]?.takeIf { it.isAttached }?.localToRoot(it)
                         }
                     }
@@ -149,6 +156,7 @@ fun Modifier.heldReviewTile(id: Long, callbacks: ReviewCallbacks?): Modifier {
 /** The overlay does not replace the target under the finger. Only a genuine up may commit. */
 private suspend fun AwaitPointerEventScope.trackPreview(
     pointer: PointerId, start: Offset, id: Long, callbacks: ReviewCallbacks, allowRange: Boolean = true,
+    selectOnStill: Boolean = true,
     toRoot: (Offset) -> Offset?,
 ): Offset? {
     val threshold = maxOf(64.dp.toPx(), viewConfiguration.touchSlop * 3f)
@@ -173,7 +181,7 @@ private suspend fun AwaitPointerEventScope.trackPreview(
             callbacks.onPreviewDirection(direction)
             if (released) {
                 committed = if (direction == hovered) direction else HoldReview.Choice.NEUTRAL
-                select = stayedStill
+                select = stayedStill && selectOnStill
                 return null
             }
             hovered = direction

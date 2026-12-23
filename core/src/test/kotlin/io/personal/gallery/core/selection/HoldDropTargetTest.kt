@@ -13,4 +13,13 @@ class HoldDropTargetTest {
         assertEquals(HoldReview.Choice.NEUTRAL,choice(130f,100f,y=350f))
         assertEquals(HoldReview.Choice.NEUTRAL,choice(0f,Float.NaN))
     }
+    @Test fun onlyLeftQuarterStartsPreview() {
+        assertEquals(true,HoldPreviewZone.inLeftQuarter(0f,200f))
+        assertEquals(true,HoldPreviewZone.inLeftQuarter(49f,200f))
+        assertEquals(false,HoldPreviewZone.inLeftQuarter(50f,200f))
+        assertEquals(false,HoldPreviewZone.inLeftQuarter(180f,200f))
+        assertEquals(false,HoldPreviewZone.inLeftQuarter(-1f,200f))
+        assertEquals(false,HoldPreviewZone.inLeftQuarter(Float.NaN,200f))
+        assertEquals(false,HoldPreviewZone.inLeftQuarter(0f,0f))
+    }
 }

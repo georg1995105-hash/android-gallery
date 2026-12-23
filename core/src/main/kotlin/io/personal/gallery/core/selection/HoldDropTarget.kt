@@ -19,3 +19,9 @@ object HoldDropTarget {
         }
     }
 }
+
+/** A separate preview region on the main grid; outside it long press keeps normal selection. */
+object HoldPreviewZone {
+    fun inLeftQuarter(x:Float,width:Float):Boolean =
+        x.isFinite() && width.isFinite() && width>0f && x>=0f && x<width*.25f
+}

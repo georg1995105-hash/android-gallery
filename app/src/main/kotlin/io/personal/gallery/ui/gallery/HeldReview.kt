@@ -164,12 +164,12 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             val px = with(density) { (maxOf(w, h).toPx() * 1.25f).roundToInt() }.coerceIn(256, 2560)
             val context = LocalContext.current
             val uri = remember(item) { MediaStoreSource.uriOf(item) }
-            val requests = remember(uri, item.dateModifiedSec, item.sizeBytes, thumbPx, px) {
+            val requests = remember(uri, item.dateModifiedSec, item.sizeBytes, item.orientation, thumbPx, px) {
                 buildList<Any> {
                     add(ThumbRequest(uri,item.dateModifiedSec,thumbPx))
                     if (!item.isVideo) add(coil3.request.ImageRequest.Builder(context).data(uri)
                         .size(px,px).scale(coil3.size.Scale.FIT).precision(coil3.size.Precision.EXACT)
-                        .memoryCacheKey("held-original:$uri:${item.dateModifiedSec}:${item.sizeBytes}:$px")
+                        .memoryCacheKey("held-original:$uri:${item.dateModifiedSec}:${item.sizeBytes}:${item.orientation}:$px")
                         .build())
                 }
             }

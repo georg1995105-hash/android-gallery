@@ -57,7 +57,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Column(Modifier.fillMaxWidth().toggleable(value=homeHold,role=Role.Switch,
                         onValueChange=container.settings::setHoldPreviewHome).testTag("home_hold_switch")) {
                         Text("Предпросмотр",color=GalleryColors.PrimaryText,fontSize=15.sp)
-                        Text(if(homeHold) "Удержание на главной. Сдвиг в сторону выбирает файлы." else
+                        Text(if(homeHold) "На главной: удерживайте левый край. Остальная часть выбирает файлы." else
                             "Удержание выбирает файлы.",color=GalleryColors.SecondaryText,fontSize=12.sp,
                             modifier=Modifier.padding(top=6.dp))
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {

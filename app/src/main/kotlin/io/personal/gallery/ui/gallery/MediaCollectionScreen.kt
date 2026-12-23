@@ -197,6 +197,7 @@ fun MediaCollectionScreen(
                     onOpen = { onOpen(shown, it) },
                     onPinch = { zoomIn -> container.settings.setColumns(profile, profile.step(columns, zoomIn)) },
                     trashMode = isTrash,
+                    reviewLeftEdgeOnly = source == MediaSource.All,
                     sizeLabels = shown.showsSizes(),
                     // The gesture belongs to the source, not a particular sort order.
                     onReviewTrash = if (!isTrash && (source != MediaSource.All || homeHoldPreview))
