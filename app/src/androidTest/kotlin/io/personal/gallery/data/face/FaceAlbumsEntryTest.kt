@@ -54,7 +54,7 @@ class FaceAlbumsEntryTest {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val resolver=ctx.contentResolver;val name="FaceAlbumQA_"+System.nanoTime()
         val inserted=mutableListOf<Uri>()
-        fun back() { androidx.test.espresso.Espresso.pressBack(); compose.waitForIdle() }
+        fun back() { InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); compose.waitForIdle() }
         try {
             for ((i,tilt) in listOf(0f,9f).withIndex()){
                 val uri=checkNotNull(resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),ContentValues().apply{
