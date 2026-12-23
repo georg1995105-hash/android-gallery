@@ -87,18 +87,12 @@ internal class HeldSession(
         val limitX = ((frame.width - cardSize.width) / 2f).coerceAtLeast(0f)
         val limitY = ((frame.height - cardSize.height) / 2f).coerceAtLeast(0f)
         val center = frame.center + Offset(delta.x.coerceIn(-limitX, limitX), delta.y.coerceIn(-limitY, limitY))
-        val towardTrash = delta.y < 0 && inferred != HoldReview.Choice.KEEP
-        val target = (if (towardTrash) upper else lower) ?: return HoldReview.Choice.NEUTRAL
-        val aligned = center.x >= target.left && center.x <= target.right
-        if (!aligned) return HoldReview.Choice.NEUTRAL
-        val halfHeight = cardSize.height / 2f
-        val meets = if (towardTrash) center.y - halfHeight <= target.center.y
-            else delta.y > 0 && center.y + halfHeight >= target.center.y
-        return when {
-            !meets -> HoldReview.Choice.NEUTRAL
-            towardTrash -> HoldReview.Choice.TRASH
-            else -> HoldReview.Choice.KEEP
-        }
+        val top = upper ?: return HoldReview.Choice.NEUTRAL
+        val bottom = lower ?: return HoldReview.Choice.NEUTRAL
+        return io.personal.gallery.core.selection.HoldDropTarget.choice(
+            delta.x,delta.y,minimumTravel,center.x,center.y,cardSize.height/2f,
+            top.left,top.right,top.center.y,bottom.left,bottom.right,bottom.center.y,
+        )
     }
 
     override fun onPreviewStart(id: Long): Boolean {
@@ -167,16 +161,27 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             // are stationary siblings; the card edge determines the visible target state.
             val travelX = with(density) { ((maxWidth - w) / 2f).toPx().coerceAtLeast(0f) }
             val travelY = with(density) { ((maxHeight - h) / 2f).toPx().coerceAtLeast(0f) }
-            val px = with(density) { maxOf(w, h).roundToPx() }.coerceIn(192, 1280)
+            val px = with(density) { (maxOf(w, h).toPx() * 1.25f).roundToInt() }.coerceIn(256, 2560)
+            val context = LocalContext.current
             val uri = remember(item) { MediaStoreSource.uriOf(item) }
-            val requests = remember(uri, thumbPx, px) {
-                listOf(thumbPx, px).distinct().map { ThumbRequest(uri, item.dateModifiedSec, it) }
+            val requests = remember(uri, item.dateModifiedSec, item.sizeBytes, thumbPx, px) {
+                buildList<Any> {
+                    add(ThumbRequest(uri,item.dateModifiedSec,thumbPx))
+                    if (!item.isVideo) add(coil3.request.ImageRequest.Builder(context).data(uri)
+                        .size(px,px).scale(coil3.size.Scale.FIT).precision(coil3.size.Precision.EXACT)
+                        .memoryCacheKey("held-original:$uri:${item.dateModifiedSec}:${item.sizeBytes}:$px")
+                        .build())
+                }
             }
-            var failed by remember { mutableStateOf(emptySet<ThumbRequest>()) }
+            var failed by remember { mutableStateOf(emptySet<Any>()) }
+            var visible by remember { mutableStateOf(false) }
+            LaunchedEffect(item) { visible = true }
+            val appearance by animateFloatAsState(if (visible) 1f else 0f,
+                animationSpec = androidx.compose.animation.core.tween(140), label = "previewAppear")
             Box(Modifier.align(Alignment.Center)
                 .offset { IntOffset(session.drag.x.coerceIn(-travelX, travelX).roundToInt(),
                     session.drag.y.coerceIn(-travelY, travelY).roundToInt()) }
-                .size(w,h).shadow(16.dp, radius).clip(radius)
+                .size(w,h).graphicsLayer { alpha = appearance }.shadow(16.dp, radius).clip(radius)
                 .background(Color(0xff17191d)).border(1.dp, Color.White.copy(alpha=.20f),radius)
                 .testTag("hold_review_card").semantics { contentDescription = "Предпросмотр медиа" }, contentAlignment = Alignment.Center) {
                 for (request in requests) {
@@ -200,9 +205,9 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
                     session.cardSize = androidx.compose.ui.geometry.Size(w.toPx(), h.toPx())
                 }
             }
-            HeldTarget(true, session.direction == HoldReview.Choice.TRASH, Modifier.align(Alignment.TopCenter)
+            HeldTarget(false, session.direction == HoldReview.Choice.KEEP, Modifier.align(Alignment.TopCenter)
                 .padding(top = 8.dp)) { session.upper = it }
-            HeldTarget(false, session.direction == HoldReview.Choice.KEEP, Modifier.align(Alignment.BottomCenter)
+            HeldTarget(true, session.direction == HoldReview.Choice.TRASH, Modifier.align(Alignment.BottomCenter)
                 .navigationBarsPadding().padding(bottom = 8.dp)) { session.lower = it }
         }
     }
@@ -211,18 +216,21 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
 @Composable
 private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier, bounds: (Rect) -> Unit) {
     val ink = Color.White
-    val badgeColor = when {
+    val targetColor = when {
         active && trash -> Color(0xffbd253b)
         active -> Color(0xff245da8)
-        else -> Color(0xff2e333a)
+        else -> Color(0xeb303642)
     }
+    val badgeColor by androidx.compose.animation.animateColorAsState(targetColor,
+        animationSpec=androidx.compose.animation.core.tween(110),label="dropTargetColor")
     val shape = RoundedCornerShape(26.dp)
     val label = if (trash) "В корзину" else "Оставить"
     Box(modifier, contentAlignment = Alignment.Center) {
         androidx.compose.foundation.layout.Row(
             Modifier.height(48.dp).onGloballyPositioned { bounds(it.boundsInRoot()) }
                 .shadow(if (active) 10.dp else 4.dp, shape)
-                .clip(shape).background(badgeColor)
+                .clip(shape).background(Brush.linearGradient(listOf(
+                    badgeColor, androidx.compose.ui.graphics.lerp(badgeColor,Color.White,.07f))))
                 .border(1.dp, ink.copy(alpha = if (active) .65f else .24f), shape)
                 .padding(horizontal = 16.dp)
                 .testTag(if (trash) "hold_target_trash" else "hold_target_keep")

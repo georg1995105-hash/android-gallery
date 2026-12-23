@@ -9,6 +9,6 @@ public final class HoldReview {
                 || threshold <= 0f || Math.abs(dy) < threshold || Math.abs(dy) < 1.5f * Math.abs(dx)) {
             return Choice.NEUTRAL;
         }
-        return dy < 0f ? Choice.TRASH : Choice.KEEP;
+        return dy > 0f ? Choice.TRASH : Choice.KEEP;
     }
 }

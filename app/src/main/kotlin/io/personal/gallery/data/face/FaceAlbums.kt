@@ -24,13 +24,22 @@ import java.io.IOException
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-internal data class FaceScan(val groups: List<List<Long>>, val missing: Int)
+internal data class FaceCover(val item: MediaItem, val bounds: io.personal.gallery.core.FaceBounds)
+internal data class FaceScan(
+    val groups: List<List<Long>>, val missing: Int,
+    val covers: List<List<FaceCover>> = emptyList(),
+)
+internal fun eligibleFaceItems(items: List<MediaItem>): List<MediaItem> {
+    val counts = items.groupingBy { it.id }.eachCount()
+    return items.filter { !it.isVideo && !it.ambiguousId && counts[it.id] == 1 }
+        .sortedWith(compareBy<MediaItem> { it.volume }.thenBy { it.id })
+}
 /** Bounded, process-only cache. No image, descriptor or group is written to storage or backup. */
 internal class FaceAlbums {
     private data class Key(val volume: String, val id: Long, val modified: Long, val bytes: Long, val orientation: Int)
     private fun MediaItem.key() = Key(volume,id,dateModifiedSec,sizeBytes,orientation)
-    private val cache = object : LruCache<Key,List<FloatArray>>(2*1024*1024) {
-        override fun sizeOf(key: Key, value: List<FloatArray>) = 128+value.sumOf { it.size*4+32 }
+    private val cache = object : LruCache<Key,List<OfflineFaces.Observation>>(2*1024*1024) {
+        override fun sizeOf(key: Key, value: List<OfflineFaces.Observation>) = 128+value.sumOf { it.descriptor.size*4+64 }
     }
     fun clear() { cache.evictAll() }
     suspend fun scan(context: Context, items: List<MediaItem>, progress: suspend (Int)->Unit): FaceScan =
@@ -38,6 +47,7 @@ internal class FaceAlbums {
             val permitted = items.mapTo(HashSet()){it.key()}
             for (key in cache.snapshot().keys) if (key !in permitted) cache.remove(key)
             val vectors = ArrayList<FaceGrouping.Tag>()
+            val covers = ArrayList<FaceCover>()
             var missing = 0
             var model: OfflineFaces? = null
             try {
@@ -56,18 +66,25 @@ internal class FaceAlbums {
                         } catch (_: IOException) { null } catch (_: SecurityException) { null } catch (_: IllegalArgumentException) { null }
                         if (bitmap == null) { missing++; emptyList() } else try {
                             val m=model ?: OfflineFaces.open(context).also { model=it }
-                            val v=m.descriptors(bitmap)
+                            val v=m.observations(bitmap)
                             currentCoroutineContext().ensureActive()
                             cache.put(k,v)
                             v
                         } finally { bitmap.recycle() }
                     }
-                    for (v in found) vectors.add(FaceGrouping.Tag(i,v))
+                    for (v in found) {
+                        val token = covers.size
+                        covers.add(FaceCover(item,v.bounds))
+                        vectors.add(FaceGrouping.Tag(i,v.descriptor,token))
+                    }
                     if (i%10==0 || i==items.lastIndex) progress(i+1)
                 }
                 currentCoroutineContext().ensureActive()
-                val groups=FaceGrouping.groups(vectors.asSequence()).map { member -> member.map { items[it].id } }
-                FaceScan(groups,missing)
+                val clusters=FaceGrouping.clusters(vectors.asSequence())
+                FaceScan(
+                    clusters.map { g -> g.items.map { items[it].id } }, missing,
+                    clusters.map { g -> g.tokens.map { covers[it] } },
+                )
             } finally { model?.close() }
         }
 }
@@ -125,6 +142,12 @@ internal class FaceAlbumSession(context: Context) {
     }
 
     fun clear() {
+        if (_state.value.result != null) {
+            val images = coil3.SingletonImageLoader.get(app).memoryCache
+            images?.let { cache ->
+                cache.keys.filter { it.key.startsWith("face-crop:") }.forEach { cache.remove(it) }
+            }
+        }
         pause()
         requested = null
         scanner.clear()

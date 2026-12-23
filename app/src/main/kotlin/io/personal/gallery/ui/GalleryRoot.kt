@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.personal.gallery.AppContainer
 import io.personal.gallery.AttachmentActivity
 import io.personal.gallery.core.MediaItem
@@ -135,12 +136,30 @@ fun GalleryRoot(
         }
 
         val menu = listOf(
-            MenuAction("Открыть файл", "menu_open_file", ::openFile),
             MenuAction("Настройки", "menu_settings") { overlays.add(Overlay.Settings) },
         )
 
         // Индекс поиска дополняется новыми снимками, только если поиском уже пользовались, и не сразу после запуска.
         val libraryNow by container.media.library.collectAsStateWithLifecycle()
+        val faceConsent = remember(context) { io.personal.gallery.data.face.FaceConsent.forApp(context.applicationContext) }
+        val faceSaved by faceConsent.saved.collectAsStateWithLifecycle()
+        val facePaused by faceConsent.paused.collectAsStateWithLifecycle()
+        val faceItems = remember(libraryNow.items) { io.personal.gallery.data.face.eligibleFaceItems(libraryNow.items) }
+        LaunchedEffect(faceConsent) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { faceConsent.refresh() }
+        }
+        LaunchedEffect(libraryNow.loaded,faceItems,faceSaved,facePaused,faceVisibilityLifecycle) {
+            if(faceSaved!=true || facePaused) {
+                if(faceSaved==false || facePaused) container.faceAlbums.clear()
+                return@LaunchedEffect
+            }
+            if(!libraryNow.loaded) return@LaunchedEffect
+            faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                kotlinx.coroutines.delay(750)
+                container.faceAlbums.start(faceItems)
+            }
+        }
+
         LaunchedEffect(libraryNow.loaded, libraryNow.items) {
             if (!libraryNow.loaded) return@LaunchedEffect
             kotlinx.coroutines.delay(15_000)
@@ -309,34 +328,16 @@ private fun TabContent(
 @Composable
 private fun TrashTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit) {
     val container = LocalAppContainer.current
-    val ops = LocalMediaOps.current
     val library by container.media.library.collectAsStateWithLifecycle()
-    var confirmAll by remember { mutableStateOf(false) }
-    val trash = library.trash
-    val trashMenu = buildList {
-        if (trash.isNotEmpty()) {
-            add(MenuAction("Восстановить все", "trash_restore_all") { ops.restore(trash) })
-            add(MenuAction("Удалить все навсегда", "trash_delete_all") { confirmAll = true })
-        }
-        addAll(menu)
-    }
     MediaCollectionScreen(
         source = MediaSource.Trash,
         title = "Корзина",
         titleIcon = Icons.Outlined.DeleteOutline,
         onBack = null,
-        menu = trashMenu,
+        menu = emptyList(),
         onOpen = onOpen,
         reveal = reveal,
         header = {
-            if (trash.isNotEmpty()) {
-                Text(
-                    "Срок хранения в корзине определяет Android. Под миниатюрой — сколько осталось по данным системы.",
-                    color = GalleryColors.SecondaryText,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
             library.trashError?.let {
                 Text(
                     "Системная корзина недоступна: $it",
@@ -350,21 +351,11 @@ private fun TrashTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (Media
             EmptyState(
                 Icons.Outlined.DeleteOutline,
                 "Корзина пуста",
-                "Удалённые в этой галерее фото и видео можно будет восстановить отсюда. " +
-                    "Файлы, удалённые в других галереях с собственной корзиной, здесь могут не отображаться.",
+                "Здесь можно восстановить удалённые фото и видео.",
             )
         },
     )
-    if (confirmAll) {
-        io.personal.gallery.ui.gallery.ConfirmDeleteDialog(
-            count = trash.size,
-            onConfirm = {
-                confirmAll = false
-                ops.deleteForever(trash)
-            },
-            onDismiss = { confirmAll = false },
-        )
-    }
+
 }
 
 @Composable

@@ -6,6 +6,9 @@ import io.personal.gallery.core.MediaSorting
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +22,9 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -142,14 +148,7 @@ fun MediaCollectionScreen(
             } else null
             SelectionBar(count = selection.count, onClose = selection::clear,
                 subtitle = selectedBytes?.let { RuFormats.size(it) }) {
-                if (isTrash) {
-                    BarAction(Icons.Outlined.RestoreFromTrash, "Восстановить", "action_restore", selection.count > 0) {
-                        ops.restore(selectedItems()) { ok -> if (ok) selection.clear() }
-                    }
-                    BarAction(Icons.Outlined.DeleteForever, "Удалить навсегда", "action_delete_forever", selection.count > 0) {
-                        confirmDelete = selectedItems()
-                    }
-                } else {
+                if (!isTrash) {
                     val allFavorite = selection.count > 0 && selection.selected.all { it in favorites }
                     BarAction(Icons.Outlined.Share, "Поделиться", "action_share", selection.count > 0) {
                         ops.share(selectedItems())
@@ -166,7 +165,7 @@ fun MediaCollectionScreen(
                         ops.moveToTrash(selectedItems()) { ok -> if (ok) selection.clear() }
                     }
                 }
-                OverflowMenu(
+                if (!isTrash) OverflowMenu(
                     listOf(MenuAction("Выбрать все", "action_select_all") { selection.selectAll(items.map { it.id }) }),
                 )
             }
@@ -174,7 +173,7 @@ fun MediaCollectionScreen(
             topBar()
         } else {
             TitleBar(title = title, icon = titleIcon, onBack = onBack,
-                menu = listOf(MenuAction("Сетка · $columns", "menu_grid") { showGrid = true }) + sortMenu)
+                menu = if(isTrash) emptyList() else listOf(MenuAction("Сетка · $columns", "menu_grid") { showGrid = true }) + sortMenu)
         }
         header()
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -207,6 +206,26 @@ fun MediaCollectionScreen(
                 )
             }
         }
+        if(isTrash && items.isNotEmpty()) {
+            val targets = if(selection.active) selectedItems() else items.filterNot { it.ambiguousId }
+            Column(Modifier.fillMaxWidth().background(GalleryColors.Glass)
+                .padding(horizontal=16.dp,vertical=10.dp)) {
+                Text((if(selection.active) "Выбрано: " else "Все файлы: ")+targets.size,
+                    color=GalleryColors.SecondaryText,
+                    style=androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                    modifier=Modifier.padding(bottom=6.dp).testTag("trash_action_scope"))
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick={ops.restore(targets){ok->if(ok)selection.clear()}},
+                        enabled=targets.isNotEmpty(),modifier=Modifier.weight(1f).testTag("action_restore")) {
+                        Text("Восстановить")
+                    }
+                    Button(onClick={confirmDelete=targets},enabled=targets.isNotEmpty(),
+                        colors=ButtonDefaults.buttonColors(containerColor=GalleryColors.Danger.copy(alpha=.16f),
+                            contentColor=GalleryColors.Danger),
+                        modifier=Modifier.weight(1f).testTag("action_delete_forever")) { Text("Удалить") }
+                }
+            }
+        }
     }
 
     if (showGrid) GridColumnsDialog(profile, columns, choose = { n ->
@@ -231,10 +250,10 @@ fun MediaCollectionScreen(
 fun ConfirmDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Удалить навсегда ${RuFormats.plural(count, "файл", "файла", "файлов")}?") },
-        text = { Text("Файлы будут удалены с устройства без возможности восстановления. Android дополнительно запросит подтверждение.") },
+        title = { Text("Удалить ${RuFormats.plural(count, "файл", "файла", "файлов")}?") },
+        text = { Text("Безвозвратно. Восстановить эти файлы не получится.") },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Удалить навсегда", color = GalleryColors.Danger) }
+            TextButton(onClick = onConfirm) { Text("Удалить", color = GalleryColors.Danger) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
         containerColor = GalleryColors.SurfaceElevated,

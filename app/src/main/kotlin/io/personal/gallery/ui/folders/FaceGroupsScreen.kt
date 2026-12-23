@@ -41,26 +41,26 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
     val owner=LocalLifecycleOwner.current
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
-    val eligible=remember(library.items,parent) {
-        val ids=library.items.groupingBy { it.id }.eachCount()
-        library.items.filter { item -> !item.isVideo && ids[item.id]==1 && when(parent) {
+    val allEligible=remember(library.items) { io.personal.gallery.data.face.eligibleFaceItems(library.items) }
+    val eligible=remember(allEligible,parent) {
+        allEligible.filter { item -> when(parent) {
             null, MediaSource.All, MediaSource.AllPhotos -> true
             is MediaSource.Bucket -> item.bucketId==parent.bucketId
             else -> false
-        } }.sortedWith(compareBy<MediaItem> { it.volume }.thenBy { it.id })
+        } }
     }
     val scanner = container.faceAlbums
     val scan by scanner.state.collectAsStateWithLifecycle()
     // Remember the owner's opt-in on this device only. No descriptor or name is stored.
     val consent=remember(context){FaceConsent.forApp(context)}
     val paused by consent.paused.collectAsState()
-    var saved by remember(consent) { mutableStateOf<Boolean?>(null) }
+    val saved by consent.saved.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
     val enabled=saved==true && !paused
     var ready by remember { mutableStateOf(false) }
     var settingError by remember { mutableStateOf(false) }
     LaunchedEffect(consent){
-        saved=withContext(Dispatchers.IO){consent.read()}
+        withContext(Dispatchers.IO){consent.refresh()}
         ready=true
     }
     fun change(value:Boolean) {
@@ -71,23 +71,28 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
         if (!value) scanner.clear()
         scope.launch {
             val actual=withContext(Dispatchers.IO){consent.saveAndReadBack(value,ticket)}
-            saved=actual
             settingError=actual!=value
             ready=true
         }
     }
     var selected by remember(enabled) { mutableIntStateOf(-1) }
     var selectedItems by remember(enabled) { mutableStateOf<List<MediaItem>?>(null) }
-    LaunchedEffect(enabled,eligible,library.loaded,owner) {
+    LaunchedEffect(enabled,allEligible,library.loaded,owner) {
         if (!enabled || !library.loaded) return@LaunchedEffect
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { scanner.start(eligible) }
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { scanner.start(allEligible) }
     }
     val lookup = remember(eligible) { eligible.associateBy { it.id } }
     val groups = remember(scan.result, scan.scanned, lookup, enabled) {
         if (!enabled) emptyList() else {
             val scanned = scan.scanned.associateBy { it.id }
-            scan.result?.groups.orEmpty().mapNotNull { ids ->
-                ids.filter { id -> lookup[id] != null && lookup[id] == scanned[id] }.takeIf { it.size >= 2 }
+            scan.result?.groups.orEmpty().mapIndexedNotNull { index, ids ->
+                val valid = ids.filter { id -> lookup[id] != null && lookup[id] == scanned[id] }
+                if (valid.size < 2) null else {
+                    val cover = scan.result?.covers?.getOrNull(index)?.firstOrNull {
+                        lookup[it.item.id] == it.item && it.item.id in valid
+                    }
+                    VisibleFaceGroup(valid,cover)
+                }
             }
         }
     }
@@ -105,15 +110,9 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
             IconButton(onClick=onBack){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Назад")}
             Text("По лицам",style=MaterialTheme.typography.titleLarge)
         }
-        Surface(shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surfaceContainer) {
-            Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end=8.dp)) {
-                    Text("Группировать фото",style=MaterialTheme.typography.titleMedium)
-                    Text("Только на устройстве, без имён. Оригиналы останутся на месте.",style=MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked=saved==true,enabled=ready && saved!=null,onCheckedChange={ change(it) },modifier=Modifier.testTag("face_groups_enable"))
-            }
-        }
+        if (enabled) Text("На устройстве · без имён",
+            color=MaterialTheme.colorScheme.onSurfaceVariant,
+            style=MaterialTheme.typography.bodySmall, modifier=Modifier.padding(start=8.dp,bottom=4.dp))
         Spacer(Modifier.height(12.dp))
         when {
             !ready -> LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
@@ -126,7 +125,14 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
                 OutlinedButton(onClick={change(false)}) { Text("Выключить группировку") }
             }
             settingError -> Text("Не удалось сохранить выбор на этом устройстве.")
-            !enabled -> Text("Включите один раз, чтобы автоматически собирать фото с похожими лицами. Сами группы хранятся только в памяти.",style=MaterialTheme.typography.bodyMedium)
+            !enabled -> Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                Text("Похожие лица группируются только на устройстве, без имён и облака. Фото остаются на месте.",
+                    style=MaterialTheme.typography.bodyMedium)
+                TextButton(onClick={change(true)},enabled=ready && saved==false,
+                    modifier=Modifier.testTag("face_groups_enable")) { Text("Включить группировку") }
+                Text("Выключить можно в настройках.",style=MaterialTheme.typography.bodySmall,
+                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             scan.failed && scan.result == null ->
                 Text("Не удалось обработать фото на этом устройстве. Исходные файлы не изменены.",modifier=Modifier.testTag("face_groups_error"))
             else -> {
@@ -146,12 +152,23 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
                 if (groups.isNotEmpty()) {
                     LazyVerticalGrid(columns=GridCells.Adaptive(140.dp), horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(groups){i,g->
-                            Card(onClick={selected=i; selectedItems=g.mapNotNull(lookup::get)},shape=RoundedCornerShape(18.dp),modifier=Modifier.testTag("face_group_"+i)) {
-                                val item=lookup[g.first()]
-                                if(item!=null) AsyncImage(model=MediaStoreSource.uriOf(item),contentDescription=null,
-                                    contentScale=ContentScale.Crop,modifier=Modifier.fillMaxWidth().aspectRatio(1.3f))
+                            Card(onClick={selected=i; selectedItems=g.ids.mapNotNull(lookup::get)},shape=RoundedCornerShape(18.dp),
+                                colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow),
+                                modifier=Modifier.testTag("face_group_"+i)) {
+                                val cover=g.cover
+                                if(cover!=null) AsyncImage(
+                                    model=remember(cover) { io.personal.gallery.data.media.FaceCoverRequest(
+                                        MediaStoreSource.uriOf(cover.item),cover.item.dateModifiedSec,
+                                        cover.item.sizeBytes,cover.bounds,orientation=cover.item.orientation) },
+                                    contentDescription=null,contentScale=ContentScale.Crop,
+                                    modifier=Modifier.fillMaxWidth().aspectRatio(1f).testTag("face_crop_"+i))
+                                else Box(Modifier.fillMaxWidth().aspectRatio(1f),contentAlignment=Alignment.Center) {
+                                    Icon(Icons.Outlined.People,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 Text("Группа "+(i+1),style=MaterialTheme.typography.titleSmall,modifier=Modifier.padding(start=12.dp,top=8.dp))
-                                Text("Фото: "+g.size,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(start=12.dp,bottom=12.dp))
+                                Text(io.personal.gallery.core.RuFormats.plural(g.ids.size,"фото","фото","фото"),
+                                    color=MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(start=12.dp,bottom=10.dp))
                             }
                         }
                     }
@@ -160,3 +177,5 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
         }
     }
 }
+
+private data class VisibleFaceGroup(val ids:List<Long>,val cover:io.personal.gallery.data.face.FaceCover?)

@@ -19,6 +19,9 @@ object GalleryColors {
     val SelectionOverlay = Color(0x802B66B5)
     val Divider = Color(0xFF3C4043)
     val Danger = Color(0xFFF28B82)
+    val Glass = androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+        Color(0xED353E4C), Color(0xF52D3038), Color(0xED393343)))
+    val GlassEdge = Color(0x24FFFFFF)
 
     /** Чёрный фон только для полноэкранного просмотра фото и видео (решение владельца); остальной интерфейс — графитовый. */
     val ViewerBackground = Color(0xFF000000)

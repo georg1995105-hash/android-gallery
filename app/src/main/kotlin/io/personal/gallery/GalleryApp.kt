@@ -39,6 +39,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
+                add(io.personal.gallery.data.media.FaceCoverKeyer())
+                add(io.personal.gallery.data.media.FaceCoverFetcher.Factory())
                 add(ThumbnailKeyer())
                 add(ThumbnailFetcher.Factory())
             }

@@ -189,7 +189,7 @@ fun MediaGrid(
                             thumbPx = thumbPx,
                             selected = isSelected,
                             selectionActive = selection.active,
-                            trashDaysLeft = if (trashMode) TrashInfo.daysLeft(item.expiresSec, nowMs) else null,
+                            trashDaysLeft = null, // Android retention is unchanged; the owner requested no expiry badge.
                             sizeLabel = sizeLabels,
                             zone = zone,
                             onA11yClick = { callbacks.onTap(item.id) },

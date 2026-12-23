@@ -11,6 +11,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import io.personal.gallery.core.FaceGrouping
+import io.personal.gallery.core.FaceBounds
 import io.personal.gallery.data.smart.SmartAssets
 import java.io.Closeable
 import java.nio.FloatBuffer
@@ -93,14 +94,27 @@ internal class OfflineFaces private constructor(
         val m=Matrix().apply{setValues(floatArrayOf(a,-b,tx-a*sx+b*sy,b,a,ty-b*sx-a*sy,0f,0f,1f))}
         return Bitmap.createBitmap(112,112,Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(src,m,paint) }
     }
-    fun descriptors(src: Bitmap): List<FloatArray> = detect(src).mapNotNull { face ->
+    data class Observation(val descriptor: FloatArray, val bounds: FaceBounds)
+    fun descriptors(src: Bitmap): List<FloatArray> = observations(src).map { it.descriptor }
+
+    fun observations(src: Bitmap): List<Observation> = detect(src).mapNotNull { face ->
         val crop = align(src,face.points) ?: return@mapNotNull null
         val input = try { pixels(crop,true) } finally { crop.recycle() }
         OnnxTensor.createTensor(env,FloatBuffer.wrap(input),longArrayOf(1,3,112,112)).use { t ->
             feature.run(mapOf(embedInput to t)).use { result ->
                 val buf=(result[0] as OnnxTensor).floatBuffer
                 require(buf.remaining()==128)
-                FaceGrouping.normalize(FloatArray(128).also { buf.get(it) })
+                val vector = FaceGrouping.normalize(FloatArray(128).also { buf.get(it) }) ?: return@mapNotNull null
+                val scale = min(w.toFloat()/src.width, h.toFloat()/src.height)
+                val x0 = (w-src.width*scale)*.5f
+                val y0 = (h-src.height*scale)*.5f
+                val box = FaceBounds(
+                    ((face.box.left-x0)/scale/src.width).coerceIn(0f,1f),
+                    ((face.box.top-y0)/scale/src.height).coerceIn(0f,1f),
+                    ((face.box.right-x0)/scale/src.width).coerceIn(0f,1f),
+                    ((face.box.bottom-y0)/scale/src.height).coerceIn(0f,1f),
+                )
+                if (box.crop(src.width,src.height) == null) null else Observation(vector,box)
             }
         }
     }

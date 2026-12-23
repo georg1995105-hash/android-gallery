@@ -1,7 +1,12 @@
 package io.personal.gallery.ui.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,25 +51,30 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
-            SectionTitle("Жесты")
-            SettingsTile(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().toggleable(value = homeHold, role = Role.Switch,
-                    onValueChange = container.settings::setHoldPreviewHome)
-                    .testTag("home_hold_switch"), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("Предпросмотр на главной", color = GalleryColors.PrimaryText, fontSize = 16.sp)
-                        Text(if (homeHold) "Удерживайте миниатюру. Сдвиг в сторону включает выбор." else
-                            "Удерживайте миниатюру, чтобы выбрать файлы.", color = GalleryColors.SecondaryText, fontSize = 13.sp)
+            SectionTitle("Удобство")
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                SettingsTile(Modifier.weight(1f).fillMaxHeight()) {
+                    Column(Modifier.fillMaxWidth().toggleable(value=homeHold,role=Role.Switch,
+                        onValueChange=container.settings::setHoldPreviewHome).testTag("home_hold_switch")) {
+                        Text("Предпросмотр",color=GalleryColors.PrimaryText,fontSize=15.sp)
+                        Text(if(homeHold) "Удержание на главной. Сдвиг в сторону выбирает файлы." else
+                            "Удержание выбирает файлы.",color=GalleryColors.SecondaryText,fontSize=12.sp,
+                            modifier=Modifier.padding(top=6.dp))
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
+                            Switch(checked=homeHold,onCheckedChange=null)
+                        }
                     }
-                    Switch(checked = homeHold, onCheckedChange = null)
                 }
+                SettingsTile(Modifier.weight(1f).fillMaxHeight()) { FaceGroupingControl() }
             }
             SectionTitle("Данные")
-            LocalDataBackupControls()
+            SettingsTile(Modifier.fillMaxWidth()) { LocalDataBackupControls() }
 
             SectionTitle("О приложении")
-            GalleryUpdateControl()
-            Text("Галерея ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = GalleryColors.PrimaryText, fontSize = 15.sp)
+            SettingsTile(Modifier.fillMaxWidth()) {
+                GalleryUpdateControl()
+                Text("Галерея ${BuildConfig.VERSION_NAME}",color=GalleryColors.SecondaryText,fontSize=13.sp)
+            }
 
         }
     }
@@ -83,7 +93,8 @@ private fun SectionTitle(text: String) {
 
 @Composable
 private fun SettingsTile(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(18.dp), color = GalleryColors.SurfaceElevated) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), content = content)
+    Surface(modifier = modifier, shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent) {
+        Column(Modifier.fillMaxWidth().background(GalleryColors.Glass)
+            .border(.5.dp,GalleryColors.GlassEdge,RoundedCornerShape(18.dp)).padding(14.dp),content=content)
     }
 }

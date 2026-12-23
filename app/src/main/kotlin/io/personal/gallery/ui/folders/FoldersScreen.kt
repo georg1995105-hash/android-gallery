@@ -272,12 +272,22 @@ private fun rememberContentFolders(): List<ContentFolder> {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val results by container.searchIndex.albums.collectAsStateWithLifecycle()
+    val faces by container.faceAlbums.state.collectAsStateWithLifecycle()
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val consent = remember(appContext) { io.personal.gallery.data.face.FaceConsent.forApp(appContext) }
+    val faceEnabled by consent.saved.collectAsStateWithLifecycle()
+    val facePaused by consent.paused.collectAsStateWithLifecycle()
     // Reopening the tab or a folder shows the last available results immediately. Never show
     // an indexed item that disappeared, changed identity, or is no longer accessible.
-    return remember(results, library.byId, library.items) {
+    return remember(results, library.byId, library.items, faces.result, faces.scanned, faceEnabled, facePaused) {
         albumShortcuts.mapNotNull { shortcut ->
             val category = io.personal.gallery.core.search.ContentAlbum.entries.find { it.name == shortcut.id }
-            if (category == null) ContentFolder(shortcut)
+            if (category == null) {
+                val valid = if (faceEnabled == true && !facePaused) faces.result?.covers.orEmpty().flatten()
+                    .filter { library.byId[it.item.id] == it.item } else emptyList()
+                ContentFolder(shortcut,valid.firstOrNull()?.item,
+                    if (valid.isNotEmpty()) valid.map { it.item.id }.distinct().size else null)
+            }
             else {
                 val matches = results[category]?.filter { library.byId[it.id] == it }
                 // A physical screenshot folder already represents this exact set on many devices.

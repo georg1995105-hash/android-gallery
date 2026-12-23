@@ -1,5 +1,6 @@
 package io.personal.gallery.ui.common
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -199,7 +200,8 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(GalleryColors.Navigation)
+            .background(GalleryColors.Glass)
+            .border(0.5.dp, GalleryColors.GlassEdge)
             .navigationBarsPadding()
             .heightIn(min = 64.dp)
             .testTag("bottom_bar"),
@@ -208,7 +210,12 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
     ) {
         Tab.entries.forEach { tab ->
             val selected = tab == current
-            val color = if (selected) GalleryColors.Accent else GalleryColors.SecondaryText
+            val color by androidx.compose.animation.animateColorAsState(
+                if (selected) GalleryColors.Accent else GalleryColors.SecondaryText,
+                animationSpec=androidx.compose.animation.core.tween(150),label="navigationColor")
+            val emphasis by androidx.compose.animation.core.animateFloatAsState(
+                if(selected) 1f else 0f, animationSpec=androidx.compose.animation.core.spring(
+                    dampingRatio=.85f,stiffness=650f), label="navigationSelection")
             Column(
                 Modifier
                     .weight(1f)
@@ -219,7 +226,12 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(tab.icon(selected), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+                Box(Modifier.size(width=50.dp,height=30.dp)
+                    .background(GalleryColors.Accent.copy(alpha=.12f*emphasis.coerceIn(0f,1f)),RoundedCornerShape(14.dp)),
+                    contentAlignment=Alignment.Center) {
+                    Icon(tab.icon(selected), contentDescription=null,tint=color,
+                        modifier=Modifier.size(24.dp))
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(tab.title, color = color, fontSize = 12.sp, maxLines = 1)
             }

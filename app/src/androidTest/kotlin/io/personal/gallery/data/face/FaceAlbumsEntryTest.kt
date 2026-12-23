@@ -71,19 +71,21 @@ class FaceAlbumsEntryTest {
             compose.waitUntil(30_000){(ctx.applicationContext as GalleryApp).container.media.library.value.folders.any{it.name==name}}
             compose.onNodeWithTag("folders_grid").performScrollToNode(hasTestTag("content_album_face_groups"))
             compose.onNodeWithTag("content_album_face_groups").performClick()
-            compose.onNodeWithTag("face_groups_enable").assertIsOff()
-            back()
-            compose.onNodeWithTag("folders_grid").performScrollToNode(hasTestTag("folder_"+name))
-            compose.onNodeWithTag("folder_"+name).performClick()
-            compose.onNodeWithTag("content_album_face_groups").performClick()
-            compose.onNodeWithTag("face_groups_enable").assertIsOff().performClick()
+            compose.onNodeWithTag("face_groups_enable").assertIsEnabled().performClick()
             compose.waitUntil(75_000){compose.onAllNodesWithTag("face_group_0").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithTag("face_groups_error").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithTag("face_groups_empty").fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithTag("face_group_0").assertIsDisplayed().performClick()
             compose.onNodeWithTag("media_grid").assertExists()
             back()
+            back()
+            compose.onNodeWithTag("menu").performClick()
+            compose.onNodeWithTag("menu_settings").performClick()
             compose.onNodeWithTag("face_groups_enable").assertIsOn().performClick()
+            back()
+            compose.onNodeWithTag("folders_grid").performScrollToNode(hasTestTag("content_album_face_groups"))
+            compose.onNodeWithTag("content_album_face_groups").performClick()
+            compose.onNodeWithTag("face_groups_enable").assertIsEnabled()
             compose.onNodeWithTag("face_group_0").assertDoesNotExist()
             assertTrue(inserted.all{uri->resolver.openInputStream(uri)?.use{it.read()>=0}==true})
         } finally { inserted.forEach{resolver.delete(it,null,null)} }
