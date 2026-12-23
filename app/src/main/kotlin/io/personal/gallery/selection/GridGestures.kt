@@ -86,8 +86,8 @@ fun Modifier.mediaGridGestures(
                     var rangeStart: Offset? = down.position
                     val cell = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
                     val inPreviewZone = cell != null &&
-                        io.personal.gallery.core.selection.HoldPreviewZone.inLeftQuarter(
-                            down.position.x-cell.offset.x,cell.size.width.toFloat())
+                        HoldReview.inPreviewHalf(
+                            down.position.y-cell.offset.y,cell.size.height.toFloat())
                     if (inPreviewZone && callbacks.onPreviewStart(id)) {
                         rangeStart = trackPreview(down.id, down.position, id, callbacks,
                             allowRange=false, selectOnStill=false) {
@@ -127,7 +127,7 @@ private suspend fun AwaitPointerEventScope.awaitPhase(pointer: PointerId, start:
     return result ?: Phase.LONG_PRESS
 }
 
-/** Cleanup uses the same left-quarter rule, retaining its independent top-end check box.
+/** Cleanup uses the same vertical split, retaining its independent top-end check box.
  * This detector owns long presses; combinedClickable below only owns short taps and semantics. */
 @Composable
 fun Modifier.heldReviewTile(id: Long, callbacks: ReviewCallbacks?, onSelect: (Long) -> Unit): Modifier {
@@ -141,11 +141,11 @@ fun Modifier.heldReviewTile(id: Long, callbacks: ReviewCallbacks?, onSelect: (Lo
             val edge = 48.dp.toPx()
             val inEnd = if (layout == LayoutDirection.Ltr) down.position.x >= size.width - edge
                         else down.position.x < edge
-            if (inEnd && down.position.y < edge) return@awaitEachGesture
+            if (inEnd && down.position.y < minOf(edge, size.height * .5f)) return@awaitEachGesture
             if (awaitPhase(down.id, down.position) != Phase.LONG_PRESS) return@awaitEachGesture
             val cb = latest
-            val inPreviewZone = io.personal.gallery.core.selection.HoldPreviewZone.inLeftQuarter(
-                down.position.x, size.width.toFloat())
+            val inPreviewZone = HoldReview.inPreviewHalf(
+                down.position.y, size.height.toFloat())
             if (inPreviewZone && cb != null && cb.onPreviewStart(id)) {
                 trackPreview(down.id, down.position, id, cb, allowRange = false, selectOnStill = false) { pos ->
                     coordinates[0]?.takeIf { it.isAttached }?.localToRoot(pos)
@@ -168,10 +168,9 @@ private suspend fun AwaitPointerEventScope.trackPreview(
     selectOnStill: Boolean = true,
     toRoot: (Offset) -> Offset?,
 ): Offset? {
-    val threshold = maxOf(64.dp.toPx(), viewConfiguration.touchSlop * 3f)
+    val threshold = viewConfiguration.touchSlop.coerceAtLeast(1f)
     val lateralThreshold = maxOf(32.dp.toPx(), viewConfiguration.touchSlop * 2f)
     var stayedStill = true
-    var hovered = HoldReview.Choice.NEUTRAL
     var verticalIntent = false
     var committed = HoldReview.Choice.NEUTRAL
     var select = false
@@ -189,11 +188,12 @@ private suspend fun AwaitPointerEventScope.trackPreview(
             ch.consume()
             callbacks.onPreviewDirection(direction)
             if (released) {
-                committed = if (direction == hovered) direction else HoldReview.Choice.NEUTRAL
+                // An UP can be the first event that touches the target. Re-evaluate the
+                // actual release point instead of requiring a previous MOVE inside it.
+                committed = direction
                 select = stayedStill && selectOnStill
                 return null
             }
-            hovered = direction
             if (!ch.pressed) return null
             if (allowRange && !verticalIntent && abs(delta.x) >= lateralThreshold && abs(delta.y) <= maxOf(viewConfiguration.touchSlop, abs(delta.x) * .20f)) {
                 return ch.position // Continue the established range-selection gesture, never trash.

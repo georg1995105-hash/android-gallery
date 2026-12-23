@@ -16,7 +16,7 @@ import org.junit.Test
 class HeldHorizontalRangeUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun centerHoldStartsSelectionWithoutPreviewThenDragSelectsTwoItems() {
+    @Test fun topHalfHoldStartsSelectionWithoutPreviewThenDragSelectsTwoItems() {
         val a = Long.MAX_VALUE - 100
         val b = a + 1
         fun row(id: Long) = MediaItem(id, "external_primary", false, "image/png", "QA-$id", 1L,
@@ -31,8 +31,12 @@ class HeldHorizontalRangeUiTest {
         }
         val grid = compose.onNodeWithTag("media_grid")
         val bounds = grid.fetchSemanticsNode().boundsInRoot
-        val start = compose.onNodeWithTag("media_$a").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
-        val finish = compose.onNodeWithTag("media_$b").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
+        val start = compose.onNodeWithTag("media_$a").fetchSemanticsNode().boundsInRoot.let {
+            Offset(it.center.x, it.top + it.height * .25f) - bounds.topLeft
+        }
+        val finish = compose.onNodeWithTag("media_$b").fetchSemanticsNode().boundsInRoot.let {
+            Offset(it.center.x, it.top + it.height * .25f) - bounds.topLeft
+        }
         assertEquals(start.y, finish.y, 1f)
         grid.performTouchInput { down(start) }
         compose.mainClock.advanceTimeBy(1500)

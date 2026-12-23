@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -39,7 +40,7 @@ class HeldReviewGestureUiTest {
                 events += "finish:$id:$choice:$stationary"
             }
             override fun onTap(id: Long) { events += "tap:$id" }
-            override fun onLongPress(id: Long) = false
+            override fun onLongPress(id: Long): Boolean { events += "select:$id"; return false }
             override fun onDragOver(id: Long) = Unit
             override fun onDragEnd() = Unit
             override fun onPinch(zoomIn: Boolean) = Unit
@@ -48,16 +49,23 @@ class HeldReviewGestureUiTest {
             if (grid) {
                 val state = rememberLazyGridState()
                 val scope = rememberCoroutineScope()
-                LazyVerticalGrid(GridCells.Fixed(1), state = state, modifier = Modifier.fillMaxSize()
+                LazyVerticalGrid(GridCells.Fixed(1), state = state, modifier = Modifier.size(220.dp)
                     .testTag("target").mediaGridGestures(state, cb, scope, 50f, 500f)) {
-                    item(key = 37L) { Box(Modifier.fillMaxWidth().height(1600.dp)) }
+                    item(key = 37L) { Box(Modifier.fillMaxWidth().height(220.dp)) }
                 }
-            } else Box(Modifier.fillMaxSize().testTag("target").heldReviewTile(37L, cb))
+            } else Box(Modifier.size(220.dp).testTag("target").heldReviewTile(37L, cb) { events += "select:$it" })
         }
         val node = compose.onNodeWithTag("target")
+        val bounds = node.fetchSemanticsNode().boundsInRoot
+        // At the leftmost two pixels: the horizontal position must not select a mode.
+        val anchor = Offset(2f, bounds.height * .63f)
+        node.performTouchInput { down(Offset(bounds.width - 2f, bounds.height * .4f)) }
+        compose.mainClock.advanceTimeBy(1500)
+        node.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(listOf("select:37"), events) }
         fun begin() {
             compose.runOnIdle { events.clear() }
-            node.performTouchInput { down(center) }
+            node.performTouchInput { down(anchor) }
             compose.mainClock.advanceTimeBy(1500)
             compose.runOnIdle { assertEquals(listOf("start:37"), events) }
         }
@@ -65,19 +73,21 @@ class HeldReviewGestureUiTest {
             compose.runOnIdle { assertEquals(listOf("start:37", "finish:37:$choice:$still"), events) }
         }
         begin()
-        node.performTouchInput { moveTo(center - Offset(0f, 96.dp.toPx())); up() }
+        node.performTouchInput { moveTo(anchor - Offset(0f, 64.dp.toPx())) }
+        compose.runOnIdle { assertEquals(listOf("start:37"), events) } // never commit on MOVE
+        node.performTouchInput { up() }
         done("TRASH")
         begin()
-        node.performTouchInput { moveTo(center + Offset(0f, 96.dp.toPx())); up() }
+        node.performTouchInput { moveTo(anchor + Offset(0f, 64.dp.toPx())); up() }
         done("KEEP")
         begin()
-        node.performTouchInput { moveTo(center - Offset(0f, 96.dp.toPx())); moveTo(center); up() }
+        node.performTouchInput { moveTo(anchor - Offset(0f, 64.dp.toPx())); moveTo(anchor); up() }
         done("NEUTRAL")
         begin()
         node.performTouchInput { up() }
-        done("NEUTRAL", true)
+        done("NEUTRAL")
         begin()
-        node.performTouchInput { moveTo(center - Offset(0f, 96.dp.toPx())); down(1, center + Offset(15f, 0f)); up(1); up(0) }
+        node.performTouchInput { moveTo(anchor - Offset(0f, 64.dp.toPx())); down(1, anchor + Offset(15f, 0f)); up(1); up(0) }
         done("NEUTRAL")
     }
 }

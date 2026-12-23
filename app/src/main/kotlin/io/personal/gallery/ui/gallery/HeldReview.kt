@@ -89,9 +89,9 @@ internal class HeldSession(
         val center = frame.center + Offset(delta.x.coerceIn(-limitX, limitX), delta.y.coerceIn(-limitY, limitY))
         val top = upper ?: return HoldReview.Choice.NEUTRAL
         val bottom = lower ?: return HoldReview.Choice.NEUTRAL
-        return io.personal.gallery.core.selection.HoldDropTarget.choice(
-            delta.x,delta.y,minimumTravel,center.x,center.y,cardSize.height/2f,
-            top.left,top.right,top.center.y,bottom.left,bottom.right,bottom.center.y,
+        return HoldReview.drop(
+            delta.x,delta.y,minimumTravel,center.x,center.y,cardSize.width/2f,cardSize.height/2f,
+            top.left,top.right,top.bottom,bottom.left,bottom.right,bottom.top,
         )
     }
 
@@ -140,6 +140,7 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
     val item = session.item ?: return
     key(item.volume, item.id) {
         val density = LocalDensity.current
+        val touchSlop = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
         val owner = LocalLifecycleOwner.current
         DisposableEffect(owner, item) {
             val observer = LifecycleEventObserver { _, e ->
@@ -177,7 +178,7 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             var visible by remember { mutableStateOf(false) }
             LaunchedEffect(item) { visible = true }
             val appearance by animateFloatAsState(if (visible) 1f else 0f,
-                animationSpec = androidx.compose.animation.core.tween(140), label = "previewAppear")
+                animationSpec = androidx.compose.animation.core.tween(75), label = "previewAppear")
             Box(Modifier.align(Alignment.Center)
                 .offset { IntOffset(session.drag.x.coerceIn(-travelX, travelX).roundToInt(),
                     session.drag.y.coerceIn(-travelY, travelY).roundToInt()) }
@@ -201,14 +202,17 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             if (session.ready) Box(Modifier.size(0.dp).testTag("hold_frame_ready"))
             SideEffect {
                 with(density) {
-                    session.minimumTravel = 28.dp.toPx()
+                    session.minimumTravel = touchSlop.coerceAtLeast(1f)
                     session.cardSize = androidx.compose.ui.geometry.Size(w.toPx(), h.toPx())
                 }
             }
-            HeldTarget(false, session.direction == HoldReview.Choice.KEEP, Modifier.align(Alignment.TopCenter)
-                .padding(top = 8.dp)) { session.upper = it }
-            HeldTarget(true, session.direction == HoldReview.Choice.TRASH, Modifier.align(Alignment.BottomCenter)
-                .navigationBarsPadding().padding(bottom = 8.dp)) { session.lower = it }
+            // Preserve exact 1:1 motion. Put the inner edges one short drag from
+            // the resting card on both phone and tablet, independent of screen height.
+            val targetInset = ((maxHeight - h) / 2f - 48.dp - 16.dp).coerceAtLeast(0.dp)
+            HeldTarget(true, session.direction == HoldReview.Choice.TRASH, Modifier.align(Alignment.TopCenter)
+                .padding(top = targetInset)) { session.upper = it }
+            HeldTarget(false, session.direction == HoldReview.Choice.KEEP, Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = targetInset)) { session.lower = it }
         }
     }
 }
@@ -222,7 +226,7 @@ private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier, boun
         else -> Color(0xeb303642)
     }
     val badgeColor by androidx.compose.animation.animateColorAsState(targetColor,
-        animationSpec=androidx.compose.animation.core.tween(110),label="dropTargetColor")
+        animationSpec=androidx.compose.animation.core.tween(60),label="dropTargetColor")
     val shape = RoundedCornerShape(26.dp)
     val label = if (trash) "В корзину" else "Оставить"
     Box(modifier, contentAlignment = Alignment.Center) {
