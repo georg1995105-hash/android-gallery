@@ -164,9 +164,9 @@ fun OverflowMenu(items: List<MenuAction>, tint: Color = GalleryColors.PrimaryTex
     }
 }
 
-/** Только закрытие режима выбора и счётчик. Действия принадлежат SelectionActionRail. */
+/** Compact selected count and direct secondary actions; primary share/trash float in the grid. */
 @Composable
-fun SelectionBar(count: Int, onClose: () -> Unit) {
+fun SelectionBar(count: Int, onClose: () -> Unit, secondaryActions: List<SelectionAction> = emptyList()) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -186,6 +186,9 @@ fun SelectionBar(count: Int, onClose: () -> Unit) {
                 fontSize = 19.sp,
                 modifier = Modifier.testTag("selection_count"),
             )
+        }
+        secondaryActions.forEach { action ->
+            BarAction(action.icon, action.label, action.tag, action.enabled, action.onClick)
         }
     }
 }

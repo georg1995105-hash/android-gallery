@@ -123,8 +123,19 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
         allowed = { io.personal.gallery.core.selection.HoldPreviewZone.allowed(previewEnabled, selected.isNotEmpty(), false) }, resolve = { library.byId[it] },
         requestTrash = { ops.moveToTrash(listOf(it)) }, selectOne = { selected = listOf(it) },
     )
+    val allFavorite = selectedItems.isNotEmpty() && selectedItems.all { it.id in favorites }
+    val secondaryActions = listOf(
+        SelectionAction(if (allFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+            if (allFavorite) "Убрать из избранного" else "В избранное", "action_favorite", selectedItems.isNotEmpty()) {
+            ops.setFavorite(selectedItems, favorite = !allFavorite)
+        },
+        SelectionAction(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+            if (allSelected) "Снять выделение" else "Выбрать все", "action_select_all", eligibleIds.isNotEmpty()) {
+            selected = if (allSelected) emptyList() else eligibleIds
+        },
+    )
     Column(Modifier.fillMaxSize().background(GalleryColors.Background)) {
-        if (selected.isNotEmpty()) SelectionBar(count = selectedItems.size, onClose = { selected = emptyList() })
+        if (selected.isNotEmpty()) SelectionBar(count = selectedItems.size, onClose = { selected = emptyList() }, secondaryActions = secondaryActions)
         else TitleBar(title = "Разобрать", onBack = onBack)
         if (state.running) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("cleanup_progress")) {
@@ -171,19 +182,12 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
             HeldReviewOverlay(review, with(LocalDensity.current) { 112.dp.toPx().toInt() },
                 designation = keepGroup?.let { if (it.kind == GroupKind.DUPLICATE) "Оригинал" else "Лучший" })
             if (selected.isNotEmpty()) {
-                val allFavorite = selectedItems.isNotEmpty() && selectedItems.all { it.id in favorites }
                 SelectionActionRail(listOf(
+                    SelectionAction(Icons.Outlined.Share, "Поделиться", "action_share", selectedItems.isNotEmpty()) {
+                        ops.share(selectedItems)
+                    },
                     SelectionAction(Icons.Outlined.Delete, "В корзину", "cleanup_trash", selectedItems.isNotEmpty(), danger = true) {
                         ops.moveToTrash(selectedItems) { ok -> if (ok) selected = emptyList() }
-                    },
-                    SelectionAction(Icons.Outlined.Share, "Поделиться", "action_share", selectedItems.isNotEmpty()) { ops.share(selectedItems) },
-                    SelectionAction(if (allFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                        if (allFavorite) "Убрать из избранного" else "В избранное", "action_favorite", selectedItems.isNotEmpty()) {
-                        ops.setFavorite(selectedItems, favorite = !allFavorite)
-                    },
-                    SelectionAction(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
-                        if (allSelected) "Снять выделение" else "Выбрать все", "action_select_all", eligibleIds.isNotEmpty()) {
-                        selected = if (allSelected) emptyList() else eligibleIds
                     },
                 ))
             }

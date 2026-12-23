@@ -1,7 +1,7 @@
 package io.personal.gallery.ui.common
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Box
@@ -14,17 +14,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
 
@@ -51,21 +52,21 @@ fun BoxScope.SelectionActionRail(actions: List<SelectionAction>) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         actions.forEach { action ->
-            IconButton(
-                onClick = action.onClick,
-                enabled = action.enabled,
-                modifier = Modifier.size(48.dp).testTag(action.tag),
+            Box(
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(7.dp))
+                    .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
+                    .testTag(action.tag),
+                contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(42.dp).clip(CircleShape)
-                        .background(GalleryColors.Glass)
-                        .border(.5.dp, GalleryColors.GlassEdge, CircleShape),
+                    Modifier.size(34.dp).clip(RoundedCornerShape(7.dp))
+                        .background(Color.Black.copy(alpha = if (action.danger) .65f else .46f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(action.icon, action.label, tint = when {
                         !action.enabled -> GalleryColors.MutedText
                         action.danger -> GalleryColors.Danger
-                        else -> GalleryColors.PrimaryText
+                        else -> Color.White
                     }, modifier = Modifier.size(23.dp))
                 }
             }

@@ -150,9 +150,21 @@ fun MediaCollectionScreen(
 
     fun selectedItems(): List<MediaItem> = items.actionableSelection(selection.selected)
 
+    val allFavorite = selectedTargets.isNotEmpty() && selectedTargets.all { it.id in favorites }
+    val selectionSecondary = buildList {
+        if (!isTrash) add(SelectionAction(if (allFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+            if (allFavorite) "Убрать из избранного" else "В избранное", "action_favorite", selectedTargets.isNotEmpty()) {
+            ops.setFavorite(selectedTargets, favorite = !allFavorite)
+        })
+        add(SelectionAction(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+            if (allSelected) "Снять выделение" else "Выбрать все", "action_select_all", selectableIds.isNotEmpty()) {
+            if (allSelected) selection.clear() else selection.selectAll(selectableIds)
+        })
+    }
+
     Column(Modifier.fillMaxSize()) {
         if (selection.active) {
-            SelectionBar(count = selectedTargets.size, onClose = selection::clear)
+            SelectionBar(count = selectedTargets.size, onClose = selection::clear, secondaryActions = selectionSecondary)
         } else if (topBar != null) {
             topBar()
         } else {
@@ -190,32 +202,12 @@ fun MediaCollectionScreen(
                 )
             }
             if (selection.active && !isTrash) {
-                val allFavorite = selectedTargets.isNotEmpty() && selectedTargets.all { it.id in favorites }
-                SelectionActionRail(
-                    actions = listOf(
-                        SelectionAction(Icons.Outlined.Delete, "В корзину", "action_trash", selectedTargets.isNotEmpty(), danger = true) {
-                            ops.moveToTrash(selectedTargets) { ok -> if (ok) selection.clear() }
-                        },
-                        SelectionAction(Icons.Outlined.Share, "Поделиться", "action_share", selectedTargets.isNotEmpty()) {
-                            ops.share(selectedTargets)
-                        },
-                        SelectionAction(if (allFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                            if (allFavorite) "Убрать из избранного" else "В избранное", "action_favorite", selectedTargets.isNotEmpty()) {
-                            ops.setFavorite(selectedTargets, favorite = !allFavorite)
-                        },
-                        SelectionAction(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
-                            if (allSelected) "Снять выделение" else "Выбрать все", "action_select_all", selectableIds.isNotEmpty()) {
-                            if (allSelected) selection.clear() else selection.selectAll(selectableIds)
-                        },
-                    ),
-                )
-            }
-            if (selection.active && isTrash) {
-                // Restore/delete remain the two explicit bottom actions, never duplicated here.
                 SelectionActionRail(listOf(
-                    SelectionAction(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
-                        if (allSelected) "Снять выделение" else "Выбрать все", "action_select_all", selectableIds.isNotEmpty()) {
-                        if (allSelected) selection.clear() else selection.selectAll(selectableIds)
+                    SelectionAction(Icons.Outlined.Share, "Поделиться", "action_share", selectedTargets.isNotEmpty()) {
+                        ops.share(selectedTargets)
+                    },
+                    SelectionAction(Icons.Outlined.Delete, "В корзину", "action_trash", selectedTargets.isNotEmpty(), danger = true) {
+                        ops.moveToTrash(selectedTargets) { ok -> if (ok) selection.clear() }
                     },
                 ))
             }
