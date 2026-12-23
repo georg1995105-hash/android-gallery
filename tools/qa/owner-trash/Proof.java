@@ -28,6 +28,10 @@ public final class Proof extends Instrumentation {
             ctx=getTargetContext(); ui=getUiAutomation(); gallery=arg.getString("gallery");
             android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
             info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS|android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            info.notificationTimeout=0;
+            info.eventTypes|=android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED|
+                android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED|
+                android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT;
             ui.setServiceInfo(info);
             check("io.personal.gallery.fixture".equals(ctx.getPackageName()), "wrong fixture");
             check(gallery!=null && !gallery.equals(ctx.getPackageName()), "invalid Gallery package");
@@ -37,7 +41,7 @@ public final class Proof extends Instrumentation {
             else {
                 check("old".equals(phase) || "candidate".equals(phase), "invalid phase");
                 ui.setOnAccessibilityEventListener(e->{
-                    if(!armed||!gallery.equals(str(e.getPackageName())))return;
+                    if(!armed||e.getEventTime()<observationStart||!gallery.equals(str(e.getPackageName())))return;
                     for(CharSequence s:e.getText())observe(str(s));observe(str(e.getContentDescription()));
                     AccessibilityNodeInfo src=e.getSource();
                     if(src!=null && gallery(src)){observe(str(src.getText()));observe(str(src.getContentDescription()));}
@@ -67,6 +71,7 @@ public final class Proof extends Instrumentation {
                     boolean actual=false, nativeRecovery=false;
                     long until=SystemClock.uptimeMillis()+14000;
                     while (SystemClock.uptimeMillis()<until) {
+                        scanGalleryMessages();
                         scan(activeRoot(),0);
                         actual=state(true)==1;
                         if(strict && !actual && !nativeRecovery)nativeRecovery=allowVisibleRecoveryForFixtureVideo();
@@ -816,6 +821,23 @@ public final class Proof extends Instrumentation {
     synchronized String observedFeedback(){
         return feedbackTimeline.isEmpty()?"none observed":feedbackTimeline.toString();
     }
+    boolean scanGalleryMessages() {
+        boolean visibleFeedback=false;
+        // Look up actual Snackbar text in the app windows, including while Android's return
+        // animation still owns focus. No inferred success from merely hiding or trashing the row.
+        for(android.view.accessibility.AccessibilityWindowInfo win:ui.getWindows()) {
+            AccessibilityNodeInfo root=win.getRoot(); if(root==null||!gallery(root)||!root.refresh())continue;
+            for(String token:new String[]{"корзину","подтверд","проверить","Отменено","Выполнено","отклонил"}){
+                java.util.List<AccessibilityNodeInfo> xs=root.findAccessibilityNodeInfosByText(token);
+                if(xs!=null)for(AccessibilityNodeInfo x:xs)if(gallery(x)&&x.isVisibleToUser()){
+                    String text=str(x.getText()), description=str(x.getContentDescription());
+                    if(!feedbackKind(text).isEmpty()||!feedbackKind(description).isEmpty())visibleFeedback=true;
+                    if(armed){ observe(text); observe(description); }
+                }
+            }
+        }
+        return visibleFeedback;
+    }
     void scan(AccessibilityNodeInfo n,int d){
         if(n==null || d>32)return; if(gallery(n)){observe(str(n.getText()));observe(str(n.getContentDescription()));}
         for(int i=0;i<n.getChildCount();i++)scan(n.getChild(i),d+1);
@@ -824,7 +846,7 @@ public final class Proof extends Instrumentation {
         // Do not attribute a snackbar still visible from the preceding action to this action.
         for(long stop=now()+6000;now()<stop;){
             AccessibilityNodeInfo old=get(x->gallery(x)&&(!feedbackKind(str(x.getText())).isEmpty()||!feedbackKind(str(x.getContentDescription())).isEmpty()));
-            if(old==null){armFeedback();return;} SystemClock.sleep(120);
+            if(old==null&&!scanGalleryMessages()){armFeedback();return;} SystemClock.sleep(120);
         }
         throw new AssertionError("previous feedback did not clear");
     }
@@ -855,7 +877,26 @@ public final class Proof extends Instrumentation {
             AccessibilityNodeInfo ownThumb=find(top,x->mediaDialog(x)&&filename.equals(str(x.getContentDescription())),0);
             if(dialog!=null&&btn!=null&&ownThumb!=null&&btn.getWindowId()==top.getWindowId()&&dialog.getWindowId()==top.getWindowId()){
                 check("io.personal.gallery.fixture".equals(ctx.getPackageName()) && state(allow)==0 && normalVisible(allow),"not an active, fixture-owned synthetic row");
-                evidence("native-trash-consent");touch(btn,false);return true;
+                evidence("native-trash-consent");
+                // Screenshot & UI dump may outlive the bounds of an animating permission window.
+                // Re-fetch the exact OS window, filename and genuine enabled action, click ONCE.
+                AccessibilityNodeInfo live=activeRoot();
+                check(live!=null&&mediaDialog(live)&&live.getWindowId()==top.getWindowId(),"original consent window changed before click");
+                AccessibilityNodeInfo thumb=find(live,n->mediaDialog(n)&&filename.equals(str(n.getContentDescription())),0);
+                AccessibilityNodeInfo action=find(live,n->mediaDialog(n)&&n.isVisibleToUser()&&n.isEnabled()&&n.isClickable()&&
+                    (allow?has(n,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(n,"button2","negative","Cancel","Отмена","Deny","Не разрешать")),0);
+                check(thumb!=null&&action!=null&&action.getWindowId()==live.getWindowId()&&action.refresh()&&action.isVisibleToUser()&&
+                    action.performAction(AccessibilityNodeInfo.ACTION_CLICK),"exact OS consent action did not dispatch for original synthetic media");
+                // Decline or accept must actually close this exact request, not just queue a tap.
+                for(long until=now()+5500;now()<until;){
+                    scanGalleryMessages();
+                    AccessibilityNodeInfo cur=activeRoot();
+                    if(cur!=null&&(!mediaDialog(cur)||cur.getWindowId()!=live.getWindowId()||
+                        find(cur,n->mediaDialog(n)&&filename.equals(str(n.getContentDescription())),0)==null))return true;
+                    SystemClock.sleep(60);
+                }
+                evidence("original-consent-still-open");throw new AssertionError("exact original MediaProvider request remained after one OS action");
+
             }
             scan(activeRoot(),0); if(!strict && seenZero)return false; SystemClock.sleep(75);
         }
