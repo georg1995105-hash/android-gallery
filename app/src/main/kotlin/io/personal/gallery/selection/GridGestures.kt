@@ -11,6 +11,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.composed
+import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -26,6 +30,7 @@ import kotlinx.coroutines.launch
 /** Обработчики жестов сетки. Реализация должна читать актуальное состояние (rememberUpdatedState). */
 interface ReviewCallbacks {
     fun onPreviewStart(id: Long): Boolean = false
+    fun hitTarget(pointInRoot: Offset?, delta: Offset, inferred: HoldReview.Choice): HoldReview.Choice = inferred
     fun onPreviewDirection(choice: HoldReview.Choice) {}
     fun onPreviewFinish(id: Long, choice: HoldReview.Choice, stationary: Boolean) {}
 }
@@ -63,7 +68,9 @@ fun Modifier.mediaGridGestures(
     frameScope: CoroutineScope,
     edgePx: Float,
     maxSpeedPxPerSec: Float,
-): Modifier = pointerInput(state, callbacks) {
+): Modifier = composed {
+    val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    onGloballyPositioned { coordinates[0] = it }.pointerInput(state, callbacks) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val scrollingAtDown = state.isScrollInProgress
@@ -78,7 +85,9 @@ fun Modifier.mediaGridGestures(
                 if (id != null && !scrollingAtDown) {
                     var rangeStart: Offset? = down.position
                     if (callbacks.onPreviewStart(id)) {
-                        rangeStart = trackPreview(down.id, down.position, id, callbacks)
+                        rangeStart = trackPreview(down.id, down.position, id, callbacks) {
+                            coordinates[0]?.takeIf { it.isAttached }?.localToRoot(it)
+                        }
                     }
                     if (rangeStart != null && callbacks.onLongPress(id)) {
                         state.mediaIdAt(rangeStart)?.let(callbacks::onDragOver)
@@ -89,6 +98,8 @@ fun Modifier.mediaGridGestures(
         }
         Unit
     }
+}
+
 }
 
 private suspend fun AwaitPointerEventScope.awaitPhase(pointer: PointerId, start: Offset): Phase {
@@ -116,7 +127,8 @@ private suspend fun AwaitPointerEventScope.awaitPhase(pointer: PointerId, start:
 fun Modifier.heldReviewTile(id: Long, callbacks: ReviewCallbacks?): Modifier {
     val latest by rememberUpdatedState(callbacks)
     val layout = LocalLayoutDirection.current
-    return pointerInput(id, layout) {
+    val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    return onGloballyPositioned { coordinates[0] = it }.pointerInput(id, layout) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val cb = latest ?: return@awaitEachGesture
@@ -126,7 +138,9 @@ fun Modifier.heldReviewTile(id: Long, callbacks: ReviewCallbacks?): Modifier {
                         else down.position.x < edge
             if (inEnd && down.position.y < edge) return@awaitEachGesture
             if (awaitPhase(down.id, down.position) == Phase.LONG_PRESS && cb.onPreviewStart(id)) {
-                trackPreview(down.id, down.position, id, cb, allowRange = false)
+                trackPreview(down.id, down.position, id, cb, allowRange = false) { pos ->
+                    coordinates[0]?.takeIf { it.isAttached }?.localToRoot(pos)
+                }
             }
         }
     }
@@ -135,6 +149,7 @@ fun Modifier.heldReviewTile(id: Long, callbacks: ReviewCallbacks?): Modifier {
 /** The overlay does not replace the target under the finger. Only a genuine up may commit. */
 private suspend fun AwaitPointerEventScope.trackPreview(
     pointer: PointerId, start: Offset, id: Long, callbacks: ReviewCallbacks, allowRange: Boolean = true,
+    toRoot: (Offset) -> Offset?,
 ): Offset? {
     val threshold = maxOf(64.dp.toPx(), viewConfiguration.touchSlop * 3f)
     val lateralThreshold = maxOf(32.dp.toPx(), viewConfiguration.touchSlop * 2f)
@@ -151,7 +166,7 @@ private suspend fun AwaitPointerEventScope.trackPreview(
             val delta = ch.position - start
             if (delta.getDistance() > viewConfiguration.touchSlop) stayedStill = false
             if (abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) > abs(delta.x)) verticalIntent = true
-            val direction = HoldReview.choice(delta.x, delta.y, threshold)
+            val direction = callbacks.hitTarget(toRoot(ch.position), delta, HoldReview.choice(delta.x, delta.y, threshold))
             val released = !ch.pressed && ch.previousPressed
             ch.consume()
             callbacks.onPreviewDirection(direction)

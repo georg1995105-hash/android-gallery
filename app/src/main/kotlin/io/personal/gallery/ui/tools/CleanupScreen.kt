@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -124,7 +125,7 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (state.analyzed && groups.isEmpty()) {
                 EmptyState(Icons.Outlined.AutoAwesomeMosaic, "Всё в порядке", "Копий, серий и похожих снимков не найдено.")
-            } else LazyColumn(Modifier.fillMaxSize().testTag("cleanup_list")) {
+            } else LazyColumn(Modifier.fillMaxSize().blur(if (review.item != null) 12.dp else 0.dp).testTag("cleanup_list")) {
                 for (kind in GroupKind.entries) {
                     val ofKind = groups.filter { it.kind == kind }
                     if (ofKind.isEmpty()) continue

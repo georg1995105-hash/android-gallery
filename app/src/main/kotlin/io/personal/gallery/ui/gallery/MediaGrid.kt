@@ -35,6 +35,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -108,6 +110,8 @@ fun MediaGrid(
     val callbacks = remember(selection, review) {
         object : GridGestureCallbacks {
             override fun onPreviewStart(id: Long) = review.onPreviewStart(id)
+            override fun hitTarget(pointInRoot: Offset?, delta: Offset, inferred: HoldReview.Choice) =
+                review.hitTarget(pointInRoot, delta, inferred)
             override fun onPreviewDirection(choice: HoldReview.Choice) = review.onPreviewDirection(choice)
             override fun onPreviewFinish(id: Long, choice: HoldReview.Choice, stationary: Boolean) =
                 review.onPreviewFinish(id, choice, stationary)
@@ -154,6 +158,7 @@ fun MediaGrid(
             state = state,
             modifier = Modifier
                 .fillMaxSize()
+                .blur(if (review.item != null) 12.dp else 0.dp)
                 .testTag("media_grid")
                 .mediaGridGestures(state, callbacks, frameScope, edgePx, maxSpeed),
             horizontalArrangement = Arrangement.spacedBy(GAP),

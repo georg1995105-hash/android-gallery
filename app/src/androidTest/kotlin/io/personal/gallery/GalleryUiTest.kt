@@ -117,6 +117,17 @@ class GalleryUiTest {
 
     @Test
     fun longPressDragWithAutoScrollSelectsMany() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+        val before = prefs.getBoolean("home_hold_preview",true)
+        fun setHome(value: Boolean) {
+            compose.activityRule.scenario.onActivity { activity ->
+                val container = (activity.application as GalleryApp).container
+                container.settings.setHoldPreviewHome(value)
+            }
+        }
+        setHome(false)
+        try {
         waitForGrid()
         val grid = compose.onNodeWithTag("media_grid")
         val bounds = grid.fetchSemanticsNode().size
@@ -157,6 +168,7 @@ class GalleryUiTest {
         back()
         assertEquals(0, compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().size)
         assertEquals(FIXTURES, countFixtures())
+        } finally { setHome(before) }
     }
 
     private fun dragActive(): Boolean = compose.onAllNodesWithTag("drag_active").fetchSemanticsNodes().isNotEmpty()
@@ -164,14 +176,45 @@ class GalleryUiTest {
     private fun selectionCountOrNull(): Int? =
         if (compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().isEmpty()) null else selectionCount()
 
-    private fun assertTrashAboveClose() {
+    private fun assertOrdinaryViewerControls() {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isNotEmpty() }
         val trash = compose.onNodeWithTag("viewer_trash").fetchSemanticsNode().boundsInRoot
         val close = compose.onNodeWithTag("viewer_back").fetchSemanticsNode().boundsInRoot
         val viewer = compose.onNodeWithTag("viewer").fetchSemanticsNode().boundsInRoot
-        assertTrue("Корзина сверху", trash.center.y < viewer.center.y)
-        assertTrue("Закрыть снизу", close.center.y > viewer.center.y)
-        assertTrue("Закрыть по центру", kotlin.math.abs(close.center.x - viewer.center.x) <= 2f)
+        assertTrue("Корзина внизу", trash.center.y > viewer.center.y)
+        assertTrue("Назад сверху", close.center.y < viewer.center.y)
+        assertTrue("Корзина по центру", kotlin.math.abs(trash.center.x - viewer.center.x) <= 2f)
+        assertTrue("Назад слева", close.center.x < viewer.center.x)
+        compose.onNodeWithTag("hold_review").assertDoesNotExist()
+    }
+
+    @Test
+    fun mainHoldShowsSmallCardActivatesExactTrashTargetThenCancelsWithoutDeleting() {
+        waitForGrid()
+        val grid = compose.onNodeWithTag("media_grid")
+        val bounds = grid.fetchSemanticsNode().boundsInRoot
+        val candidates = (fixtureIds.take(12) + fixtureIds.takeLast(12)).distinct()
+        val cell = candidates.mapNotNull { id ->
+            compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+        }.minByOrNull { kotlin.math.abs(it.center.x - bounds.center.x) + kotlin.math.abs(it.center.y - bounds.center.y) }
+        checkNotNull(cell)
+        val start = cell.center - bounds.topLeft
+        grid.performTouchInput { down(start) }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("hold_frame_ready").fetchSemanticsNodes().isNotEmpty() }
+        val card = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Карточка не разворачивается на весь экран", card.width < .8f*bounds.width && card.height < .60f*bounds.height)
+        val upper = compose.onNodeWithTag("hold_trash").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
+        val lower = compose.onNodeWithTag("hold_keep").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
+        assertTrue(upper.y < card.top - bounds.top && lower.y > card.bottom - bounds.top)
+        grid.performTouchInput { for (i in 1..8) moveTo(start+(upper-start)*(i/8f)) }
+        compose.mainClock.advanceTimeBy(400)
+        val graphic = compose.onNodeWithTag("hold_trash").captureToImage().asAndroidBitmap()
+        val red = graphic.getPixel((graphic.width*.68f).toInt(), graphic.height/2)
+        assertTrue("Активная корзина должна быть красной", Color.red(red) > Color.green(red)*1.6f)
+        grid.performTouchInput { for(i in 1..8) moveTo(upper+(lower-upper)*(i/8f)); up() }
+        compose.onNodeWithTag("hold_review").assertDoesNotExist()
+        assertEquals(FIXTURES, countFixtures())
     }
 
     @Test
@@ -186,7 +229,7 @@ class GalleryUiTest {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
         val before = resolver.openInputStream(uri)!!.use { it.readBytes() }
         compose.onNodeWithTag("media_$id").performClick()
-        assertTrashAboveClose()
+        assertOrdinaryViewerControls()
         compose.onNodeWithTag("viewer_back").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("media_$id").assertExists()
@@ -212,7 +255,7 @@ class GalleryUiTest {
         val favorites = (compose.activity.application as GalleryApp).container.favorites
         compose.onNodeWithTag("media_$id").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_favorite").fetchSemanticsNodes().isNotEmpty() }
-        assertTrashAboveClose()
+        assertOrdinaryViewerControls()
         compose.onNodeWithTag("viewer_favorite").performClick()
         compose.waitUntil(10_000) { id in favorites.ids.value }
         compose.onNodeWithTag("viewer_back").performClick()
@@ -220,7 +263,7 @@ class GalleryUiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("media_$id").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_favorite").fetchSemanticsNodes().isNotEmpty() }
-        assertTrashAboveClose()
+        assertOrdinaryViewerControls()
         compose.onNodeWithTag("viewer_favorite").performClick()
         compose.waitUntil(10_000) { id !in favorites.ids.value }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }

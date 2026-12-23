@@ -87,6 +87,7 @@ fun MediaCollectionScreen(
     val ops = LocalMediaOps.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val favorites by container.favorites.ids.collectAsStateWithLifecycle()
+    val homeHoldPreview by container.settings.holdPreviewHome.collectAsStateWithLifecycle()
     val columnsMap by container.settings.columns.collectAsStateWithLifecycle()
 
     // A fixed set of contexts, not file or folder identifiers. No history of opened media.
@@ -189,8 +190,8 @@ fun MediaCollectionScreen(
                     onPinch = { zoomIn -> container.settings.setColumns(profile, profile.step(columns, zoomIn)) },
                     trashMode = isTrash,
                     sizeLabels = shown.showsSizes(),
-                    // Dedicated Large Files and explicit file sorting; the default timeline and Trash are unchanged.
-                    onReviewTrash = if (shown is MediaSource.Large || shown is MediaSource.Sorted)
+                    // The gesture belongs to the source, not a particular sort order.
+                    onReviewTrash = if (!isTrash && (source != MediaSource.All || homeHoldPreview))
                         { item -> ops.moveToTrash(listOf(item)); Unit } else null,
                     revealId = reveal.id,
                     onRevealHandled = { reveal.id = null },

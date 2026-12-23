@@ -18,6 +18,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,9 +54,11 @@ private fun GridProfile.title(): String = when (this) {
     GridProfile.TABLET_LANDSCAPE -> "Планшет, горизонтально"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onOpenDiagnostics: () -> Unit) {
     val container = LocalAppContainer.current
+    val homeHold by container.settings.holdPreviewHome.collectAsStateWithLifecycle()
     val columns by container.settings.columns.collectAsStateWithLifecycle()
     val currentProfile = currentGridProfile()
     BackHandler(onBack = onBack)
@@ -60,44 +72,63 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDiagnostics: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
-            SectionTitle("Размер сетки (колонок)")
-            Text(
-                "Также меняется щипком двумя пальцами в сетке. Для каждой ориентации и типа устройства — своё значение.",
-                color = GalleryColors.SecondaryText,
-                fontSize = 13.sp,
-            )
-            GridProfile.entries.forEach { profile ->
-                val value = columns[profile] ?: profile.default
-                Text(
-                    profile.title() + if (profile == currentProfile) " — сейчас" else "",
-                    color = GalleryColors.PrimaryText,
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (profile.min..profile.max).forEach { n ->
-                        val selected = n == value
-                        Box(
-                            Modifier
-                                .size(48.dp)
-                                .background(if (selected) GalleryColors.Accent else GalleryColors.SurfaceElevated, CircleShape)
-                                .selectable(selected = selected, role = Role.RadioButton) {
-                                    container.settings.setColumns(profile, n)
+            SectionTitle("Жесты")
+            SettingsTile(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().toggleable(value = homeHold, role = Role.Switch,
+                    onValueChange = container.settings::setHoldPreviewHome)
+                    .testTag("home_hold_switch"), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Предпросмотр на главной", color = GalleryColors.PrimaryText, fontSize = 16.sp)
+                        Text(if (homeHold) "Удерживайте миниатюру. Сдвиг в сторону включает выбор." else
+                            "Удерживайте миниатюру, чтобы выбрать файлы.", color = GalleryColors.SecondaryText, fontSize = 13.sp)
+                    }
+                    Switch(checked = homeHold, onCheckedChange = null)
+                }
+            }
+            SectionTitle("Сетка фотографий")
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val two = maxWidth >= 304.dp && LocalDensity.current.fontScale <= 1.3f
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GridProfile.entries.chunked(if (two) 2 else 1).forEach { profiles ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            profiles.forEach { profile ->
+                                val value = columns[profile] ?: profile.default
+                                SettingsTile(Modifier.weight(1f)) {
+                                    val phone = profile == GridProfile.PHONE_PORTRAIT || profile == GridProfile.PHONE_LANDSCAPE
+                                    Text(if (phone) "Телефон" else "Планшет", color=GalleryColors.PrimaryText,
+                                        fontSize=15.sp, fontWeight=FontWeight.Medium)
+                                    Text(if (profile == GridProfile.PHONE_PORTRAIT || profile == GridProfile.TABLET_PORTRAIT)
+                                        "Вертикально" else "Горизонтально",
+                                        color=if (profile == currentProfile) GalleryColors.Accent else GalleryColors.SecondaryText,
+                                        fontSize=13.sp)
+                                    FlowRow(horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                                        (profile.min..profile.max).forEach { n ->
+                                            val checked = n == value
+                                            Box(Modifier.size(48.dp)
+                                                .selectable(selected=checked, role=Role.RadioButton) { container.settings.setColumns(profile,n) }
+                                                .testTag("columns_${profile.name}_$n"), contentAlignment=Alignment.Center) {
+                                                Box(Modifier.size(34.dp).background(if (checked) GalleryColors.Accent else GalleryColors.Surface, CircleShape),
+                                                    contentAlignment=Alignment.Center) {
+                                                    Text("$n", color=if (checked) GalleryColors.Background else GalleryColors.PrimaryText,
+                                                        fontWeight=if (checked) FontWeight.Bold else FontWeight.Normal)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                .testTag("columns_${profile.name}_$n"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "$n",
-                                color = if (selected) GalleryColors.Background else GalleryColors.PrimaryText,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            )
+                            }
                         }
                     }
                 }
             }
 
-            SectionTitle("Устройство")
+            SectionTitle("Ластик")
+            SettingsTile(Modifier.fillMaxWidth()) { CloudEraserSettings() }
+
+            SectionTitle("Резервная копия локальных данных")
+            SettingsTile(Modifier.fillMaxWidth()) { LocalDataBackupControls() }
+
+            SectionTitle("Дополнительно")
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -116,12 +147,6 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDiagnostics: () -> Unit) {
                 }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = GalleryColors.MutedText)
             }
-
-            SectionTitle("Ластик")
-            CloudEraserSettings()
-
-            SectionTitle("Резервная копия локальных данных")
-            LocalDataBackupControls()
 
             SectionTitle("О приложении")
             GalleryUpdateControl()
@@ -146,4 +171,11 @@ private fun SectionTitle(text: String) {
         fontWeight = FontWeight.Medium,
         modifier = Modifier.padding(top = 20.dp, bottom = 6.dp),
     )
+}
+
+@Composable
+private fun SettingsTile(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier = modifier, shape = RoundedCornerShape(18.dp), color = GalleryColors.SurfaceElevated) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), content = content)
+    }
 }

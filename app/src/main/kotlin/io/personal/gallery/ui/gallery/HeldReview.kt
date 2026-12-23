@@ -2,7 +2,34 @@ package io.personal.gallery.ui.gallery
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import android.view.TextureView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
+import kotlin.math.roundToInt
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,11 +61,30 @@ internal class HeldSession(
     var ready by mutableStateOf(false)
         private set
 
+    var drag by mutableStateOf(Offset.Zero)
+        private set
+    var minimumTravel = Float.POSITIVE_INFINITY
+    var upper: Rect? = null
+    var lower: Rect? = null
+    override fun hitTarget(pointInRoot: Offset?, delta: Offset, inferred: HoldReview.Choice): HoldReview.Choice {
+        drag = delta
+        if (pointInRoot == null || !ready || item == null || kotlin.math.abs(delta.y) < minimumTravel) return HoldReview.Choice.NEUTRAL
+        return when {
+            delta.y < 0 && upper?.contains(pointInRoot) == true && inferred != HoldReview.Choice.KEEP ->
+                HoldReview.Choice.TRASH
+            delta.y > 0 && lower?.contains(pointInRoot) == true -> HoldReview.Choice.KEEP
+            else -> HoldReview.Choice.NEUTRAL
+        }
+    }
+
     override fun onPreviewStart(id: Long): Boolean {
         if (!allowed()) return false
         val current = resolve(id) ?: return false
         ready = false
         direction = HoldReview.Choice.NEUTRAL
+        drag = Offset.Zero
+        upper = null
+        lower = null
         item = current
         haptic()
         return true
@@ -68,36 +114,108 @@ internal fun rememberHeldSession(
     return remember { HeldSession({ a() }, { r(it) }, { t(it) }, { s(it) }, { h.performHapticFeedback(HapticFeedbackType.LongPress) }) }
 }
 
-/** Photo or video frame only; never starts playback or intercepts the held pointer. */
+/** Temporary noninteractive overlay; the original grid owns the pointer through release. */
 @Composable
-internal fun HeldReviewOverlay(
-    session: HeldSession, thumbPx: Int, designation: String? = null,
-) {
+internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: String? = null) {
     val item = session.item ?: return
-    val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val px = with(density) { maxOf(maxWidth, maxHeight).roundToPx() }.coerceIn(256, 1280)
-        val request = remember(item, px) { ThumbRequest(MediaStoreSource.uriOf(item), item.dateModifiedSec, px) }
-        val small = remember(item, thumbPx) { ThumbRequest(MediaStoreSource.uriOf(item), item.dateModifiedSec, thumbPx) }
-        val frames = remember(small, request) { listOf(small, request).distinct() }
-        var failed by remember(item) { mutableStateOf(emptySet<ThumbRequest>()) }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .94f)).testTag("hold_review")) {
-            // Reuse the visible cell's cached frame immediately; then replace it with a larger frame.
-            for (image in frames) {
-                AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Fit,
-                    onSuccess = { session.markReady(item) },
-                    onError = { failed = failed + image },
-                    modifier = Modifier.fillMaxSize().padding(vertical = 44.dp))
+    key(item.volume, item.id) {
+        val density = LocalDensity.current
+        val owner = LocalLifecycleOwner.current
+        DisposableEffect(owner, item) {
+            val observer = LifecycleEventObserver { _, e ->
+                if (e == Lifecycle.Event.ON_STOP) session.onPreviewFinish(item.id, HoldReview.Choice.NEUTRAL, false)
             }
-            val top = when {
-                !session.ready && failed.size == frames.size -> "Предпросмотр недоступен. Файл останется на месте"
-                !session.ready -> "Загружается предпросмотр…"
-                session.direction == HoldReview.Choice.TRASH -> "Отпустите, чтобы переместить в корзину"
-                else -> "↑ В корзину"
+            owner.lifecycle.addObserver(observer)
+            onDispose { owner.lifecycle.removeObserver(observer) }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().testTag("hold_review")
+            .background(Brush.radialGradient(listOf(Color.Black.copy(alpha = .24f), Color.Black.copy(alpha = .62f))))) {
+            var aspect by remember { mutableFloatStateOf(if (item.displayHeight > 0 && item.displayWidth > 0) item.displayWidth.toFloat() / item.displayHeight else .82f) }
+            val safeAspect = aspect.coerceIn(.48f, 2.2f)
+            val h = minOf(maxHeight * .54f, 440.dp, minOf(maxWidth * .74f, 420.dp) / safeAspect)
+            val w = h * safeAspect
+            val radius = RoundedCornerShape(22.dp)
+            val maxNudge = with(density) { 22.dp.toPx() }
+            val px = with(density) { maxOf(w, h).roundToPx() }.coerceIn(192, 1280)
+            val uri = remember(item) { MediaStoreSource.uriOf(item) }
+            val requests = remember(uri, thumbPx, px) {
+                listOf(thumbPx, px).distinct().map { ThumbRequest(uri, item.dateModifiedSec, it) }
             }
-            Text(if (designation == null) top else "$designation · $top", color = Color.White, modifier = Modifier.align(Alignment.TopCenter).padding(10.dp))
-            Text(if (session.direction == HoldReview.Choice.KEEP) "Отпустите, чтобы оставить" else "↓ Оставить",
-                color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp))
+            var failed by remember { mutableStateOf(emptySet<ThumbRequest>()) }
+            Box(Modifier.align(Alignment.Center)
+                .offset { IntOffset((session.drag.x * .10f).coerceIn(-maxNudge, maxNudge).roundToInt(),
+                    (session.drag.y * .14f).coerceIn(-maxNudge, maxNudge).roundToInt()) }
+                .size(w,h).shadow(16.dp, radius).clip(radius)
+                .background(Color(0xff17191d)).border(1.dp, Color.White.copy(alpha=.20f),radius)
+                .testTag("hold_review_card"), contentAlignment = Alignment.Center) {
+                for (request in requests) {
+                    AsyncImage(model=request, contentDescription=null, contentScale=ContentScale.Fit,
+                        onSuccess={ val image = it.result.image
+                            if (item.displayWidth <= 0 && image.width > 0 && image.height > 0) aspect = image.width.toFloat()/image.height
+                            session.markReady(item) },
+                        onError={ failed = failed + request }, modifier=Modifier.fillMaxSize())
+                }
+                if (item.isVideo) HeldVideo(uri, onFrame = { session.markReady(item) }, onAspect = { aspect = it })
+                if (!session.ready) Text(if (failed.size == requests.size) "Нет предпросмотра" else "Загрузка…",
+                    color = Color.White, modifier=Modifier.padding(12.dp))
+                if (designation != null) Text(designation, color=Color.White, modifier=Modifier
+                    .align(Alignment.BottomCenter).background(Color.Black.copy(alpha=.60f), CircleShape)
+                    .padding(horizontal=10.dp, vertical=3.dp))
+            }
+            if (session.ready) Box(Modifier.size(0.dp).testTag("hold_frame_ready"))
+            SideEffect { session.minimumTravel = with(density) { 22.dp.toPx() } }
+            HeldTarget(true, session.direction == HoldReview.Choice.TRASH, Modifier.align(Alignment.TopCenter)
+                .padding(top = 8.dp).onGloballyPositioned { session.upper = it.boundsInRoot() })
+            HeldTarget(false, session.direction == HoldReview.Choice.KEEP, Modifier.align(Alignment.BottomCenter)
+                .navigationBarsPadding().padding(bottom = 8.dp).onGloballyPositioned { session.lower = it.boundsInRoot() })
         }
     }
+}
+
+@Composable
+private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier) {
+    val scale by animateFloatAsState(if (active) 1.12f else 1f, label="heldTarget")
+    val bg = when { active && trash -> Color(0xffd73545); active -> Color(0xff52647c); else -> Color(0xe52c3038) }
+    Box(modifier.size(width=72.dp, height=54.dp).testTag(if (trash) "hold_trash" else "hold_keep"),
+        contentAlignment=Alignment.Center) {
+        Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.size(48.dp)
+            .background(bg, CircleShape).border(1.dp,Color.White.copy(alpha=.32f),CircleShape), contentAlignment=Alignment.Center) {
+            Icon(if (trash) Icons.Outlined.Delete else Icons.Filled.Close,
+                contentDescription=if (trash) "В корзину" else "Оставить", tint=Color.White, modifier=Modifier.size(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun HeldVideo(uri: android.net.Uri, onFrame: () -> Unit, onAspect: (Float) -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val owner = LocalLifecycleOwner.current
+    val frame by rememberUpdatedState(onFrame)
+    val ratio by rememberUpdatedState(onAspect)
+    val player = remember(uri) { ExoPlayer.Builder(app).build() }
+    var hasFrame by remember(uri) { mutableStateOf(false) }
+    DisposableEffect(player, owner) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() { hasFrame = true; frame() }
+            override fun onVideoSizeChanged(size: VideoSize) {
+                if (size.width > 0 && size.height > 0) ratio(size.width * size.pixelWidthHeightRatio / size.height)
+            }
+        }
+        player.volume = 0f
+        player.repeatMode = Player.REPEAT_MODE_ONE
+        player.addListener(listener)
+        player.setMediaItem(androidx.media3.common.MediaItem.fromUri(uri))
+        player.prepare()
+        player.playWhenReady = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        val obs = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) player.pause() }
+        owner.lifecycle.addObserver(obs)
+        onDispose {
+            owner.lifecycle.removeObserver(obs)
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+    AndroidView(factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
+        modifier=Modifier.fillMaxSize().graphicsLayer { alpha = if (hasFrame) 1f else 0f }
+            .testTag("hold_video"))
 }

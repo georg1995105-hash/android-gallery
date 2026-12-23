@@ -25,6 +25,14 @@ class SettingsStore(context: Context) {
         _columns.value = _columns.value + (profile to v)
     }
 
+    private val _holdPreviewHome = MutableStateFlow(prefs.getBoolean("home_hold_preview", true))
+    val holdPreviewHome: StateFlow<Boolean> = _holdPreviewHome
+
+    fun setHoldPreviewHome(enabled: Boolean) {
+        prefs.edit { putBoolean("home_hold_preview", enabled) }
+        _holdPreviewHome.value = enabled
+    }
+
     var lastTab: String?
         get() = prefs.getString("last_tab", null)
         set(value) = prefs.edit { putString("last_tab", value) }
