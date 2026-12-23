@@ -220,8 +220,11 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
         // Preserve the approved floating geometry and ink, but draw one
         // static plate like the pre-redesign bar. No separate blurred/shadow
         // graphics layer is allocated during the first visible frame.
+        // Paint shape/ink/edge directly: no clipping graphics layer either.
         Box(Modifier.widthIn(max = 620.dp).fillMaxWidth()
-            .matteBento(MatteBento.floating, MatteBento.navigationRadius)) {
+            .background(MatteBento.floating.base, MatteBento.navigationRadius)
+            .background(MatteBento.floating.fill, MatteBento.navigationRadius)
+            .border(.75.dp, MatteBento.floating.edge, MatteBento.navigationRadius)) {
             Row(Modifier.fillMaxWidth().padding(horizontal=5.dp,vertical=3.dp).testTag("bottom_bar"),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {
