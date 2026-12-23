@@ -129,7 +129,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         clipboard?.setPrimaryClip(ClipData.newPlainText("Диагностика галереи", report))
                         container.media.requestRefresh()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent, contentColor = GalleryColors.Background),
+                    colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
                     modifier = Modifier.testTag("copy_report"),
                 ) { Text("Скопировать отчёт") }
                 OutlinedButton(

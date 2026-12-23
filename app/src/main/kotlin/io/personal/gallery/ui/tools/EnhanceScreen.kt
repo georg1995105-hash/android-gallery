@@ -143,7 +143,7 @@ fun EnhanceScreen(
             IconButton(onClick = { cancelled = true; onBack() }, modifier = Modifier.testTag("enhance_back")) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад", tint = Color.White)
             }
-            Text("Улучшить · режим ${scale}×", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
+            Text("Улучшить · ${scale}×", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             when (val s = step) {
@@ -160,7 +160,7 @@ fun EnhanceScreen(
         }
         val ready = step as? EnhanceStep.Ready
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(ready?.let { "Итог ${it.after.width}×${it.after.height} · ${it.seconds} с" } ?: "", color = GalleryColors.SecondaryText,
+            Text(ready?.let { "${it.after.width}×${it.after.height} · ${it.seconds} с" } ?: "", color = GalleryColors.SecondaryText,
                 fontSize = 12.sp, modifier = Modifier.weight(1f).testTag("enhance_info"))
             Button(
                 onClick = {
@@ -175,7 +175,7 @@ fun EnhanceScreen(
                     }
                 },
                 enabled = ready != null && !saving,
-                colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent, contentColor = GalleryColors.Background),
+                colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
                 modifier = Modifier.testTag("enhance_save"),
             ) { Text(if (saving) "Сохранение…" else "Сохранить копию") }
         }

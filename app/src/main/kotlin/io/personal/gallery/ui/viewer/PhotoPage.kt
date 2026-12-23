@@ -1,7 +1,5 @@
 package io.personal.gallery.ui.viewer
 
-import io.personal.gallery.ui.common.PhotoOpeningPreview
-import io.personal.gallery.ui.common.fullPhotoCacheKey
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -44,9 +42,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.data.media.MediaStoreSource
+import io.personal.gallery.data.media.ThumbRequest
 import io.personal.gallery.ui.theme.GalleryColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,9 +68,9 @@ fun PhotoPage(
     dismissEnabled: Boolean = false,
 ) {
     val context = LocalContext.current
-    val uri = remember(item.id, item.volume, item.dateModifiedSec) { MediaStoreSource.uriOf(item) }
-    var decodable by remember(uri, item.dateModifiedSec) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(uri, item.dateModifiedSec) {
+    val uri = remember(item.id) { MediaStoreSource.uriOf(item) }
+    var decodable by remember(item.id) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(item.id, item.dateModifiedSec) {
         decodable = withContext(Dispatchers.IO) { ImageProbe.canDecode(context, uri) }
     }
     val zoomState = rememberZoomableImageState(rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 12f)))
@@ -84,7 +84,12 @@ fun PhotoPage(
     ) {
         // Миниатюра из системного кэша, пока декодируется полное изображение.
         if (!zoomState.isImageDisplayed) {
-            PhotoOpeningPreview(item, Modifier.fillMaxSize())
+            AsyncImage(
+                model = remember(item.id) { ThumbRequest(uri, item.dateModifiedSec, 640) },
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         if (decodable == false) {
             Column(
@@ -106,10 +111,10 @@ fun PhotoPage(
             }
         } else if (decodable == true) {
             ZoomableAsyncImage(
-                model = remember(uri, item.dateModifiedSec, item.sizeBytes) {
+                model = remember(item.id, item.dateModifiedSec) {
                     ImageRequest.Builder(context)
                         .data(uri)
-                        .memoryCacheKey(fullPhotoCacheKey(item))
+                        .memoryCacheKey("full:${item.id}:${item.dateModifiedSec}")
                         .build()
                 },
                 contentDescription = item.displayName,

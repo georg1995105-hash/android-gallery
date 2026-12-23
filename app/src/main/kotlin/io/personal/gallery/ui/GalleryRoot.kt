@@ -1,6 +1,5 @@
 package io.personal.gallery.ui
 
-import androidx.compose.ui.draw.drawWithContent
 import io.personal.gallery.ui.tools.CleanupScreen
 import io.personal.gallery.ui.tools.LargeFilesScreen
 import android.content.ActivityNotFoundException
@@ -185,11 +184,7 @@ fun GalleryRoot(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)
-                    // The overlay below is opaque. Keep the tab alive (scroll,
-                    // selection, saved state) but avoid hidden thumbnail/frosted
-                    // surface draw while a viewer, editor or tool is on top.
-                    .drawWithContent { if (!covered) drawContent() },
+                    .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (access == MediaAccess.NONE) {
@@ -408,7 +403,7 @@ private fun PermissionScreen(canAsk: Boolean, onRequestAccess: () -> Unit, onOpe
             action = {
                 Button(
                     onClick = onRequestAccess,
-                    colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent, contentColor = GalleryColors.Background),
+                    colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
                 ) { Text(if (canAsk) "Разрешить доступ" else "Открыть настройки") }
                 TextButton(onClick = onOpenFile) { Text("Открыть файл") }
             },

@@ -63,7 +63,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        container.galleryStarted()
         // Разрешение могли отозвать или выдать в настройках, пока приложение было в фоне.
         updateAccess()
         container.media.startObserving()
@@ -71,7 +70,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         container.media.stopObserving()
-        container.galleryStopped()
         super.onStop()
     }
 

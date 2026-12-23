@@ -142,11 +142,9 @@ class LamaInpainter(private val context: Context) : Closeable {
             BooleanArray(plane) { (bytes.get((it / SIZE) * visible.rowBytes + it % SIZE).toInt() and 255) > 127 }
         } ?: selected
         // A confirmed surface does not need a neural guess, model loading or a gigabyte of free RAM.
-        val surface = IntArray(plane) // opaque fitted pixels; zero means this component needs LaMa
+        val surface = read.copyOf()
         val restored = FlatSurfaceInpaint.restore(read, surfaceSelected, SIZE, surface)
-        if (closed || cancelRequested || isCancelled()) throw InpaintException("Отменено")
         if (restored > 0 && restored == surfaceSelected.count { it }) {
-            for (i in surface.indices) if (surface[i] == 0) surface[i] = read[i]
             return synchronized(workLock) {
                 if (closed || cancelRequested || isCancelled()) throw InpaintException("Отменено")
                 // The bitmap is sampled bilinearly during compositing. Extend its colours by two cells
@@ -220,7 +218,7 @@ class LamaInpainter(private val context: Context) : Closeable {
                     }
                 }
                 if (cancelRequested || isCancelled()) throw InpaintException("Отменено")
-                toBitmap(output, if (restored > 0) surface else null, isCancelled)
+                toBitmap(output, read, surfaceSelected)
             } catch (e: OrtException) {
                 throw describe(e, "обработать фото")
             } catch (e: OutOfMemoryError) {
@@ -234,26 +232,21 @@ class LamaInpainter(private val context: Context) : Closeable {
     }
 
     /** Выход модели [1,3,512,512]: значения 0..255 (или 0..1 — определяется по диапазону). */
-    private fun toBitmap(out: FloatBuffer, fitted: IntArray?, isCancelled: () -> Boolean): Bitmap {
+    private fun toBitmap(out: FloatBuffer, source: IntArray, selected: BooleanArray): Bitmap {
         val plane = SIZE * SIZE
         require(out.remaining() >= plane * 3) { "Неожиданный размер результата модели" }
         var max = 0f
-        for (i in 0 until plane * 3) {
-            max = maxOf(max, out.get(i))
-            if (max > 1.5f) break
-        }
+        for (i in 0 until plane * 3) max = maxOf(max, out.get(i))
         val k = if (max <= 1.5f) 255f else 1f
         val pixels = IntArray(plane)
         for (i in 0 until plane) {
-            if ((i and 8191) == 0 && (closed || cancelRequested || isCancelled())) throw InpaintException("Отменено")
-            val pixel = fitted?.get(i) ?: 0
-            if (pixel != 0) { pixels[i] = pixel; continue }
             val r = (out.get(i) * k).roundToInt().coerceIn(0, 255)
             val g = (out.get(plane + i) * k).roundToInt().coerceIn(0, 255)
             val b = (out.get(2 * plane + i) * k).roundToInt().coerceIn(0, 255)
             pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
-        // The fit was already computed against the unchanged source+mask before inference.
+        val restored = FlatSurfaceInpaint.restore(source, selected, SIZE, pixels)
+        lastSurfaceComplete = restored > 0 && restored == selected.count { it }
         return Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888)
     }
 
