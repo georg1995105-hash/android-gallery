@@ -56,14 +56,14 @@ internal class FaceIndexDisk(private val app: Context) : AutoCloseable {
             }
         } catch (_: Exception) { null } // Treat unavailable, obsolete or invalid cache as a miss, never as an empty result.
     }
-    private fun write(k: String, data: ByteArray) = synchronized(lock) {
+    private fun write(k: String, data: ByteArray): Unit = synchronized(lock) {
         if (allowed()) try {
             database().insertWithOnConflict("face_cache_v1", null, ContentValues().apply {
                 put("k",k);put("v",seal(k,data))
             }, SQLiteDatabase.CONFLICT_REPLACE)
         } catch (_: Exception) { /* analysis still works without a disk cache */ }
     }
-    fun prune(live: Set<String>) = synchronized(lock) {
+    fun prune(live: Set<String>): Unit = synchronized(lock) {
         if (allowed()) try {
             val d=database()
             val old=mutableListOf<String>()
@@ -140,7 +140,7 @@ internal class FaceIndexDisk(private val app: Context) : AutoCloseable {
         }
 
         /** Called on the same IO path as the opt-out marker. Old workers may not read or write after this point. */
-        fun erase(c: Context) = synchronized(lock) {
+        fun erase(c: Context): Unit = synchronized(lock) {
             epoch++
             openStores.toList().forEach { it.close() }
             val f=file(c)
