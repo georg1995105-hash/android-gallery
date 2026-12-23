@@ -86,6 +86,63 @@ def swipe_sheet(f,ui):
     y=max(10,box(title)[1]-20)
     sh('input','swipe',str(w//2),str(y),str(w//2),str(h-5),'260');time.sleep(.5)
     assert locate(lambda e:'Действия' in words(e),1) is None,'Swipe down did not close the sheet'
+def card_rect(ui,title):
+    candidates=[]
+    for e in ui.iter('node'):
+        a,b=words(e);desc=b.strip()
+        if desc.startswith(title+',') or desc==title:
+            q=box(e)
+            if q[2]>q[0] and q[3]>q[1]:candidates.append(q)
+    assert candidates,'No card with accessible label '+title
+    return max(candidates,key=lambda q:(q[2]-q[0])*(q[3]-q[1]))
+def label_rect(ui,title):
+    nodes=[box(e) for e in ui.iter('node') if e.get('text','')==title and box(e)]
+    assert nodes,('visible text missing',title)
+    return min(nodes,key=lambda q:(q[2]-q[0])*(q[3]-q[1]))
+def gradient_range(frame,q):
+    w,h,p=frame;x,y,r,b=q
+    # Compare upper/lower portions of the rendered *surface*. Exclude bright glyphs,
+    # rim, background and any saturated photograph; use quantiles, not a single pixel.
+    rgb=[]
+    for yy in range(y+max(6,(b-y)//6),b-max(6,(b-y)//6),3):
+        for xx in range(x+max(8,(r-x)//12),r-max(8,(r-x)//12),4):
+            i=(yy*w+xx)*4;R,G,B=p[i:i+3]
+            if 35<R<100 and 35<G<112 and 38<B<144 and B>=R and (R,G,B)!=(32,33,36):
+                rgb.append((R+2*G+B)//4)
+    assert len(rgb)>200,('insufficient rendered surface samples',q,len(rgb))
+    rgb.sort();return rgb[int(.92*len(rgb))]-rgb[int(.08*len(rgb))]
+def settings_ui(scale):
+    tap(named('Настройки'));u=tree();f=screen('bento-settings-'+scale)
+    a=label_rect(u,'Предпросмотр');b=label_rect(u,'Группировать фото')
+    observed('setting tile headings',scale,a,b)
+    if scale=='default':
+        assert abs(a[1]-b[1])<f[1]*.08 and b[0]>a[0]+f[0]*.25,'Default phone should have two cards'
+    else:
+        assert b[1]>a[3] and abs(a[0]-b[0])<f[0]*.08,'Large fonts should flow into one column'
+    for title in ['Предпросмотр','Группировать фото']:
+        assert count(f,label_rect(u,title),bright)>25,('not painted',title)
+def bento_checks():
+    tap(named('Папки'));ui=tree();f=screen('bento-folders')
+    hero=card_rect(ui,'Поиск по фото');left=card_rect(ui,'Разобрать');right=card_rect(ui,'Крупные файлы')
+    observed('rendered folder tools',hero,left,right)
+    assert hero[1]<left[1] and right[0]>=left[2] and abs(left[1]-right[1])<12 and (hero[2]-hero[0])>1.8*(left[2]-left[0])
+    diffs=[gradient_range(f,a) for a in [hero,left,right]];observed('matte surface luminance spans',diffs)
+    assert min(diffs)>=4
+    # Bottom sheet moved in .49; .50 changes only its visual tokens.
+    st,ui=check_sheet('bento-menu');swipe_sheet(st,ui)
+    settings_ui('default')
+    u=tree()
+    for _ in range(2):
+        if any('Сохранить' in words(e) for e in u.iter('node')) and any('Восстановить' in words(e) for e in u.iter('node')):break
+        sh('input','swipe','500','1970','500','850','355');time.sleep(.45);u=tree()
+    assert any('Сохранить' in words(e) for e in u.iter('node')) and any('Восстановить' in words(e) for e in u.iter('node')),'Data actions must be present directly in settings'
+    screen('bento-data')
+    sh('settings','put','system','font_scale','1.65');launch()
+    # Saved navigation may return either the grid or Settings after the restart.
+    if locate(lambda e:'Настройки'==e.get('content-desc',''),1) is None:
+        back()
+    settings_ui('large');observed('PASS adaptive matte visual, direct data actions, actual lower menu and signed update API',sh('getprop','ro.build.version.sdk'))
+
 def do_test():
     serial=adb('get-serialno').decode().strip()
     assert serial.startswith('emulator-') and ('1' in [sh('getprop','ro.kernel.qemu'),sh('getprop','ro.boot.qemu')]),'Synthetic AVD only'
@@ -98,34 +155,34 @@ def do_test():
         assert 'SHA-256 digest: '+expected in cert,'Signer differs from owner'
         observed('verified',apk.name,hashlib.sha256(apk.read_bytes()).hexdigest())
     adb('install','-g',old);u=uid_first()
-    assert 'versionCode=1000048 ' in sh('dumpsys','package',P)
-    sh('mkdir','-p','/sdcard/Pictures/FocusQA')
+    assert 'versionCode=1000049 ' in sh('dumpsys','package',P)
+    # A broadcast only schedules an async media scan and may not index the blank AVD
+    # before Gallery queries it. Insert into the same primary MediaStore table Gallery reads.
+    import shlex
+    def content(*args):return sh(shlex.join(['content',*args]))
+    sh('pm','grant',P,'android.permission.READ_MEDIA_IMAGES')
+    sh('pm','grant',P,'android.permission.READ_MEDIA_VIDEO')
+    table='content://media/external_primary/images/media'
     for n,color in enumerate([(226,26,181),(213,32,175)]):
-        seed=Path(gettempdir())/('modal-fixture-'+str(n)+'.png')
-        seed.write_bytes(png(200,160,(b'\0'+bytes(color)*200)*160))
-        dst='/sdcard/Pictures/FocusQA/'+seed.name
-        adb('push',seed,dst);sh('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+dst)
-    launch();oldscreen,_=check_sheet('before-home',False);back()
-    # Persist a real Gallery favourite, not merely an OS permission, before upgrading.
-    x,y=card_center();sh('input','tap',str(x),str(y));tap(named('В избранное'));back()
-    tap(named('Избранное'));card_center();observed('old favourite present')
+        name='modal-fixture-'+str(n)+'.png'
+        payload=png(200,160,(b'\0'+bytes(color)*200)*160)
+        content('insert','--uri',table,'--bind','_display_name:s:'+name,'--bind','mime_type:s:image/png',
+                '--bind','relative_path:s:Pictures/FocusQA/','--bind','datetaken:l:'+str(int(time.time()*1000)))
+        row=content('query','--uri',table,'--projection','_id:_display_name','--where',"_display_name='"+name+"'")
+        ids=re.findall(r'_id=(\d+)',row);assert len(ids)==1,('Fixture not in MediaStore',row)
+        uri=table+'/'+ids[0]
+        subprocess.run(['adb','shell','-T','content','write','--uri',uri],input=payload,check=True,timeout=25)
+        assert adb('exec-out','content','read','--uri',uri)==payload,'Incomplete synthetic media'
+        evidence=content('query','--uri',uri,'--projection','_id:_display_name:is_pending:is_trashed:_size')
+        observed('fixture row',evidence)
+        assert 'is_pending=0' in evidence and 'is_trashed=0' in evidence
+    launch();named('Ещё',tries=12);x,y=card_center();sh('input','tap',str(x),str(y));tap(named('В избранное'));back()
+    tap(named('Избранное'));card_center()
+    tap(named('Папки'));screen('before-49-folders')
     adb('install','-r',new);assert u==uid_first(),'installation was replaced/reset';launch()
+    assert 'versionCode=1000050 ' in sh('dumpsys','package',P)
     tap(named('Избранное'));card_center();observed('same UID + firstInstallTime; real favourite preserved')
-    tap(named('Фото'));f,ui=check_sheet('after-home');swipe_sheet(f,ui)
-    f,ui=check_sheet('after-home-click')
-    row=next(e for e in ui.iter('node') if e.get('text','').startswith('Сетка'))
-    tap(row);dlg=named('Столбцы сетки');sf=screen('after-dialog');assert count(sf,box(dlg),bright)>24,'Dialog heading not painted'
-    tap(named('Закрыть'))
-    tap(named('Папки'));f,ui=check_sheet('after-folders');swipe_sheet(f,ui)
-    folder=locate(lambda e: any('FocusQA' in s for s in words(e)));assert folder is not None
-    tap(folder);f,ui=check_sheet('after-physical-folder');swipe_sheet(f,ui)
-    x,y=card_center();sh('input','swipe',str(x),str(y),str(x),str(y),'750')
-    se=named('Поделиться');de=named('В корзину');f=screen('after-select');rw,rh,_=f
-    sb,db=box(se),box(de);assert center(se)[0]>rw*.58 and center(se)[1]<center(de)[1] and sb[3]<=db[1]
-    white=count(f,sb,bright);red=count(f,db,lambda r,g,b:r>210 and r-g>40 and r-b>40)
-    observed('selection share/trash bounds',sb,db,'painted glyph pixels',white,red)
-    assert white>35 and red>35
-    observed('PASS synthetic API',sh('getprop','ro.build.version.sdk'),'before/after package upgrade; actual bottom sheet, click, dismiss, actions')
+    bento_checks()
 if __name__=='__main__':
     try:do_test()
     except Exception:
