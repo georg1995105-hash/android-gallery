@@ -11,6 +11,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.ui.AbsoluteAlignment
+import io.personal.gallery.core.MediaDates
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.clip
@@ -55,6 +58,8 @@ internal class HeldSession(
     private val resolve: (Long) -> MediaItem?,
     private val requestTrash: (MediaItem) -> Unit,
     private val selectOne: (Long) -> Unit,
+    private val selectRecent: () -> Unit,
+    private val shareOne: (MediaItem) -> Unit,
     private val haptic: () -> Unit,
 ) : ReviewCallbacks {
     var item by mutableStateOf<MediaItem?>(null)
@@ -71,6 +76,8 @@ internal class HeldSession(
     var cardSize = androidx.compose.ui.geometry.Size.Zero
     var upper: Rect? = null
     var lower: Rect? = null
+    var left: Rect? = null
+    var right: Rect? = null
 
     /**
      * The preview, not the original point on a thumbnail, is what enters a drop target.
@@ -81,12 +88,24 @@ internal class HeldSession(
         drag = delta
         val frame = viewport ?: return HoldReview.Choice.NEUTRAL
         if (pointInRoot == null || !ready || item == null || cardSize.width <= 0f || cardSize.height <= 0f ||
-            kotlin.math.abs(delta.y) < minimumTravel || kotlin.math.abs(delta.y) < kotlin.math.abs(delta.x)) {
+            !delta.x.isFinite() || !delta.y.isFinite() || maxOf(kotlin.math.abs(delta.x), kotlin.math.abs(delta.y)) < minimumTravel) {
             return HoldReview.Choice.NEUTRAL
         }
         val limitX = ((frame.width - cardSize.width) / 2f).coerceAtLeast(0f)
         val limitY = ((frame.height - cardSize.height) / 2f).coerceAtLeast(0f)
         val center = frame.center + Offset(delta.x.coerceIn(-limitX, limitX), delta.y.coerceIn(-limitY, limitY))
+        // The media edge, not the finger position, must actually touch its target.
+        // Leave diagonals neutral rather than resolving a near miss as a trash or share.
+        if (kotlin.math.abs(delta.x) >= 1.5f * kotlin.math.abs(delta.y)) {
+            val toLeft = delta.x < 0f
+            val side = (if (toLeft) left else right) ?: return HoldReview.Choice.NEUTRAL
+            val withinHeight = center.y + cardSize.height / 2f >= side.top &&
+                center.y - cardSize.height / 2f <= side.bottom
+            val touched = center.x - cardSize.width / 2f <= side.right &&
+                center.x + cardSize.width / 2f >= side.left
+            if (withinHeight && touched) return if (toLeft) HoldReview.Choice.SELECT_TEN else HoldReview.Choice.SHARE
+            return HoldReview.Choice.NEUTRAL
+        }
         val top = upper ?: return HoldReview.Choice.NEUTRAL
         val bottom = lower ?: return HoldReview.Choice.NEUTRAL
         return HoldReview.drop(
@@ -105,6 +124,8 @@ internal class HeldSession(
         cardSize = androidx.compose.ui.geometry.Size.Zero
         upper = null
         lower = null
+        left = null
+        right = null
         item = current
         haptic()
         return true
@@ -117,21 +138,31 @@ internal class HeldSession(
         item = null
         ready = false
         if (held == null || held.id != id || resolve(id) != held || !allowed()) return
-        if (choice == HoldReview.Choice.TRASH && visible) requestTrash(held)
-        else if (stationary) selectOne(id)
+        if (visible && !held.ambiguousId) {
+            when (choice) {
+                HoldReview.Choice.TRASH -> requestTrash(held)
+                HoldReview.Choice.SELECT_TEN -> selectRecent()
+                HoldReview.Choice.SHARE -> shareOne(held)
+                HoldReview.Choice.NEUTRAL -> if (stationary) selectOne(id)
+                HoldReview.Choice.KEEP -> Unit
+            }
+        } else if (stationary && !held.ambiguousId) selectOne(id)
     }
 }
 
 @Composable
 internal fun rememberHeldSession(
     allowed: () -> Boolean, resolve: (Long) -> MediaItem?, requestTrash: (MediaItem) -> Unit, selectOne: (Long) -> Unit,
+    selectRecent: () -> Unit, shareOne: (MediaItem) -> Unit,
 ): HeldSession {
     val a by rememberUpdatedState(allowed)
     val r by rememberUpdatedState(resolve)
     val t by rememberUpdatedState(requestTrash)
     val s by rememberUpdatedState(selectOne)
+    val recent by rememberUpdatedState(selectRecent)
+    val share by rememberUpdatedState(shareOne)
     val h by rememberUpdatedState(LocalHapticFeedback.current)
-    return remember { HeldSession({ a() }, { r(it) }, { t(it) }, { s(it) }, { h.performHapticFeedback(HapticFeedbackType.LongPress) }) }
+    return remember { HeldSession({ a() }, { r(it) }, { t(it) }, { s(it) }, { recent() }, { share(it) }, { h.performHapticFeedback(HapticFeedbackType.LongPress) }) }
 }
 
 /** Temporary noninteractive overlay; the original grid owns the pointer through release. */
@@ -154,7 +185,7 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             .background(Brush.radialGradient(listOf(Color.Black.copy(alpha = .24f), Color.Black.copy(alpha = .62f))))) {
             var aspect by remember { mutableFloatStateOf(if (item.displayHeight > 0 && item.displayWidth > 0) item.displayWidth.toFloat() / item.displayHeight else .82f) }
             val safeAspect = aspect.coerceIn(.48f, 2.2f)
-            val h = minOf(maxHeight * .54f, 440.dp, minOf(maxWidth * .74f, 420.dp) / safeAspect)
+            val h = minOf(maxHeight * .54f, 440.dp, minOf(maxWidth * .74f, (maxWidth - 112.dp).coerceAtLeast(1.dp), 420.dp) / safeAspect)
             val w = h * safeAspect
             val radius = RoundedCornerShape(22.dp)
             // The card follows the real pointer at 1:1, not a 22dp parallax nudge.
@@ -180,7 +211,7 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             val appearance by animateFloatAsState(if (visible) 1f else 0f,
                 animationSpec = androidx.compose.animation.core.tween(75), label = "previewAppear")
             Box(Modifier.align(Alignment.Center)
-                .offset { IntOffset(session.drag.x.coerceIn(-travelX, travelX).roundToInt(),
+                .absoluteOffset { IntOffset(session.drag.x.coerceIn(-travelX, travelX).roundToInt(),
                     session.drag.y.coerceIn(-travelY, travelY).roundToInt()) }
                 .size(w,h).graphicsLayer { alpha = appearance }.shadow(16.dp, radius).clip(radius)
                 .background(Color(0xff17191d)).border(1.dp, Color.White.copy(alpha=.20f),radius)
@@ -213,6 +244,45 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
                 .padding(top = targetInset)) { session.upper = it }
             HeldTarget(false, session.direction == HoldReview.Choice.KEEP, Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = targetInset)) { session.lower = it }
+            val sideInset = ((maxWidth - w) / 2f - 44.dp - 12.dp).coerceAtLeast(0.dp)
+            HeldSideTarget(true, session.direction == HoldReview.Choice.SELECT_TEN,
+                Modifier.align(AbsoluteAlignment.CenterLeft).absolutePadding(left = sideInset)) { session.left = it }
+            HeldSideTarget(false, session.direction == HoldReview.Choice.SHARE,
+                Modifier.align(AbsoluteAlignment.CenterRight).absolutePadding(right = sideInset)) { session.right = it }
+        }
+    }
+}
+
+/** At most ten entries are retained, even for an unsorted smart folder. */
+internal fun recentHeldIds(items: Sequence<MediaItem>): List<Long> {
+    val newest = MediaDates.newestFirst
+    val take = java.util.PriorityQueue<MediaItem>(10, newest.reversed())
+    for (item in items) {
+        if (item.ambiguousId) continue
+        if (take.size == 10 && newest.compare(item, take.peek()) >= 0) continue
+        if (take.any { it.id == item.id }) continue
+        if (take.size == 10) take.poll()
+        take.offer(item)
+    }
+    return take.sortedWith(newest).map { it.id }
+}
+
+@Composable
+private fun HeldSideTarget(select: Boolean, active: Boolean, modifier: Modifier, bounds: (Rect) -> Unit) {
+    val label = if (select) "Отметить до десяти последних" else "Поделиться этим файлом"
+    val shape = RoundedCornerShape(24.dp)
+    val color by androidx.compose.animation.animateColorAsState(
+        if (active) Color(0xff245da8) else Color(0xeb303642),
+        animationSpec = androidx.compose.animation.core.tween(60), label = "sideTargetColor")
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp, 48.dp).onGloballyPositioned { bounds(it.boundsInRoot()) }
+            .shadow(if (active) 10.dp else 4.dp, shape).clip(shape).background(color)
+            .border(1.dp, Color.White.copy(alpha = if (active) .65f else .24f), shape)
+            .testTag(if (select) "hold_target_recent_ten" else "hold_target_share")
+            .semantics { contentDescription = if (active) "Отпустите: $label" else label },
+            contentAlignment = Alignment.Center) {
+            if (select) Text("✓10", color = Color.White, maxLines = 1)
+            else Icon(Icons.Outlined.Share, null, tint = Color.White, modifier = Modifier.size(20.dp))
         }
     }
 }

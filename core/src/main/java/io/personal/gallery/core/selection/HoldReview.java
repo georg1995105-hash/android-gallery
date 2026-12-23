@@ -2,7 +2,7 @@ package io.personal.gallery.core.selection;
 
 /** Decision for the original pointer in a held preview. Never commits until release. */
 public final class HoldReview {
-    public enum Choice { NEUTRAL, TRASH, KEEP }
+    public enum Choice { NEUTRAL, TRASH, KEEP, SELECT_TEN, SHARE }
     private HoldReview() {}
 
     // Horizontal overlap and first-edge contact are inclusive: the card does not

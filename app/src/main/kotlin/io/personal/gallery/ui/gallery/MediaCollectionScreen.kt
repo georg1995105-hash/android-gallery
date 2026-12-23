@@ -197,6 +197,7 @@ fun MediaCollectionScreen(
                     // The gesture belongs to the source, not a particular sort order.
                     onReviewTrash = if (!isTrash && holdPreview)
                         { item -> ops.moveToTrash(listOf(item)); Unit } else null,
+                    onReviewShare = { item -> ops.share(listOf(item)) },
                     revealId = reveal.id,
                     onRevealHandled = { reveal.id = null },
                 )

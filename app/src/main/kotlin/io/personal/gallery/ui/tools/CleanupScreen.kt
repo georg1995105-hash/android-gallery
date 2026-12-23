@@ -121,8 +121,13 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
     }
 
     val review = rememberHeldSession(
-        allowed = { io.personal.gallery.core.selection.HoldPreviewZone.allowed(previewEnabled, selected.isNotEmpty(), false) }, resolve = { library.byId[it] },
+        allowed = { io.personal.gallery.core.selection.HoldPreviewZone.allowed(previewEnabled, selected.isNotEmpty(), false) }, resolve = { id -> if (id in eligibleIds) library.byId[id] else null },
         requestTrash = { ops.moveToTrash(listOf(it)) }, selectOne = { selected = listOf(it) },
+        selectRecent = {
+            val ids = io.personal.gallery.ui.gallery.recentHeldIds(eligibleIds.asSequence().mapNotNull { library.byId[it] })
+            if (ids.isNotEmpty()) selected = ids
+        },
+        shareOne = { item -> ops.share(listOf(item)) },
     )
     val allFavorite = selectedItems.isNotEmpty() && selectedItems.all { it.id in favorites }
     val secondaryActions = listOf(

@@ -93,6 +93,7 @@ fun MediaGrid(
     leadingCount: Int = 0,
     leadingCell: @Composable (Int, Int) -> Unit = { _, _ -> },
     onReviewTrash: ((MediaItem) -> Unit)? = null,
+    onReviewShare: ((MediaItem) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val frameScope = rememberCoroutineScope()
@@ -102,6 +103,7 @@ fun MediaGrid(
 
     val currentTrashMode by rememberUpdatedState(trashMode)
     val currentReview by rememberUpdatedState(onReviewTrash)
+    val currentShare by rememberUpdatedState(onReviewShare)
     val currentModel by rememberUpdatedState(model)
     val currentOnOpen by rememberUpdatedState(onOpen)
     val currentOnPinch by rememberUpdatedState(onPinch)
@@ -110,6 +112,11 @@ fun MediaGrid(
         allowed = { io.personal.gallery.core.selection.HoldPreviewZone.allowed(
             currentReview != null, selection.active, currentTrashMode) }, resolve = { currentModel.itemById(it) },
         requestTrash = { currentReview?.invoke(it) }, selectOne = { selection.selectSingle(it) },
+        selectRecent = {
+            val ids = recentHeldIds(currentModel.entries.asSequence().filterIsInstance<MediaEntry>().map { it.item })
+            if (ids.isNotEmpty()) selection.selectAll(ids)
+        },
+        shareOne = { currentShare?.invoke(it) },
     )
     val callbacks = remember(selection, review) {
         object : GridGestureCallbacks {
