@@ -316,16 +316,24 @@ class GalleryUiTest {
             compose.onNodeWithTag("menu_settings").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("settings").fetchSemanticsNodes().isNotEmpty() }
         }
-        openSettings()
-        captureSyntheticLayout("gallery-settings-qa.png")
-        compose.onNodeWithTag("columns_${profile.name}_$next").performScrollTo().performClick()
-        back()
+        fun pickColumns(value: Int) {
+            compose.onNodeWithTag("menu").performClick()
+            compose.onNodeWithTag("menu_grid").performClick()
+            compose.onNodeWithTag("grid_columns_dialog").assertExists()
+            compose.onNodeWithTag("columns_${profile.name}_$value").performClick()
+        }
+        pickColumns(next)
         compose.waitUntil(10_000) { compose.onNodeWithTag(tag).fetchSemanticsNode().size.width != initialWidth }
         assertEquals(next, settings.columns.value[profile])
+        pickColumns(old)
         openSettings()
-        compose.onNodeWithTag("columns_${profile.name}_$old").performScrollTo().performClick()
-        compose.onNodeWithTag("open_diagnostics").performScrollTo().performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("diagnostics").fetchSemanticsNodes().isNotEmpty() }
+        captureSyntheticLayout("gallery-settings-qa.png")
+        compose.onNodeWithTag("open_diagnostics").assertDoesNotExist()
+        compose.onNodeWithTag("columns_${profile.name}_$old").assertDoesNotExist()
+        compose.onNodeWithTag("backup_export").assertDoesNotExist()
+        compose.onNodeWithTag("backup_open").performScrollTo().performClick()
+        compose.onNodeWithTag("backup_export").assertExists()
+        compose.onNodeWithTag("backup_restore").assertExists()
         back()
         compose.onNodeWithTag("settings").assertExists()
         back()

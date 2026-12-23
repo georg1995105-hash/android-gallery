@@ -3,6 +3,9 @@ package io.personal.gallery.ui.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +34,7 @@ internal fun LocalDataBackupControls() {
     val ops = LocalMediaOps.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var showActions by rememberSaveable { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             busy = true
@@ -62,14 +66,28 @@ internal fun LocalDataBackupControls() {
             } finally { busy = false }
         }
     }
-    Column {
-        Text("Перед сменой подписи сохраните избранное и настройки в «Документы» и скопируйте файл на компьютер. " +
-            "Фото и видео в этот файл не входят. При восстановлении существующее избранное сохраняется, настройки заменяются.",
-            color = GalleryColors.SecondaryText)
-        OutlinedButton(enabled = !busy, onClick = { export.launch("gallery-${System.currentTimeMillis()}.gallery-backup.json") },
-            modifier = Modifier.testTag("backup_export")) { Text("Сохранить локальные данные") }
-        OutlinedButton(enabled = !busy, onClick = { restore.launch(arrayOf("application/json", "application/octet-stream")) },
-            modifier = Modifier.testTag("backup_restore")) { Text("Восстановить локальные данные") }
-        if (busy) Text("Обработка резервного файла…", color = GalleryColors.SecondaryText)
+    OutlinedButton(enabled = !busy, onClick = { showActions = true }, modifier = Modifier.testTag("backup_open")) {
+        Text(if (busy) "Обработка…" else "Резервная копия")
+    }
+    if (showActions) {
+        AlertDialog(
+            onDismissRequest = { showActions = false },
+            title = { Text("Резервная копия", color = GalleryColors.PrimaryText) },
+            text = {
+                Column {
+                    Text("Только избранное и настройки, без фото и видео. При восстановлении избранное объединяется, настройки заменяются.", color = GalleryColors.SecondaryText)
+                    TextButton(enabled = !busy, onClick = {
+                        showActions = false
+                        export.launch("gallery-${System.currentTimeMillis()}.gallery-backup.json")
+                    }, modifier = Modifier.testTag("backup_export")) { Text("Сохранить в файл") }
+                    TextButton(enabled = !busy, onClick = {
+                        showActions = false
+                        restore.launch(arrayOf("application/json", "application/octet-stream"))
+                    }, modifier = Modifier.testTag("backup_restore")) { Text("Восстановить из файла") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showActions = false }) { Text("Закрыть") } },
+            containerColor = GalleryColors.SurfaceElevated,
+        )
     }
 }

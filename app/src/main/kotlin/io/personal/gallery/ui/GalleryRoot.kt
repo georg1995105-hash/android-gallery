@@ -68,7 +68,6 @@ import io.personal.gallery.ui.gallery.RevealState
 import io.personal.gallery.ui.nav.MediaSource
 import io.personal.gallery.ui.nav.Overlay
 import io.personal.gallery.ui.nav.Tab
-import io.personal.gallery.ui.settings.DiagnosticsScreen
 import io.personal.gallery.ui.settings.SettingsScreen
 import io.personal.gallery.ui.theme.GalleryColors
 import io.personal.gallery.ui.viewer.ViewerScreen
@@ -228,8 +227,9 @@ fun GalleryRoot(
                             else -> PhotoEditorScreen(item, onSaved)
                         }
                     }
-                    Overlay.Settings -> SettingsScreen(onBack = ::closeTop, onOpenDiagnostics = { overlays.add(Overlay.Diagnostics) })
-                    Overlay.Diagnostics -> DiagnosticsScreen(onBack = ::closeTop)
+                    // Restore historical navigation state without reopening the retired diagnostics screen.
+                Overlay.Settings, Overlay.Diagnostics -> SettingsScreen(onBack = ::closeTop)
+                    
                     Overlay.LargeFiles -> LargeFilesScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)
                     Overlay.Cleanup -> CleanupScreen(onBack = ::closeTop, onOpen = ::openViewer)
                     Overlay.Search -> io.personal.gallery.ui.tools.SearchScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)

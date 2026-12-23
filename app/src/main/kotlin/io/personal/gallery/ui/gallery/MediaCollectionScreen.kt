@@ -123,6 +123,7 @@ fun MediaCollectionScreen(
 
     val profile = currentGridProfile()
     val columns = columnsMap[profile] ?: profile.default
+    var showGrid by rememberSaveable { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val selection = rememberSelectionState()
     val isTrash = source == MediaSource.Trash
@@ -170,7 +171,8 @@ fun MediaCollectionScreen(
         } else if (topBar != null) {
             topBar()
         } else {
-            TitleBar(title = title, icon = titleIcon, onBack = onBack, menu = sortMenu)
+            TitleBar(title = title, icon = titleIcon, onBack = onBack,
+                menu = listOf(MenuAction("Сетка · $columns", "menu_grid") { showGrid = true }) + sortMenu)
         }
         header()
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -202,6 +204,11 @@ fun MediaCollectionScreen(
             }
         }
     }
+
+    if (showGrid) GridColumnsDialog(profile, columns, choose = { n ->
+        container.settings.setColumns(profile, n)
+        showGrid = false
+    }, close = { showGrid = false })
 
     confirmDelete?.let { targets ->
         ConfirmDeleteDialog(
