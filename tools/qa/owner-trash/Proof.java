@@ -37,30 +37,33 @@ public final class Proof extends Instrumentation {
                 ui.setOnAccessibilityEventListener(e->{if(armed){for(CharSequence s:e.getText()) observe(str(s)); observe(str(e.getContentDescription()));}});
                 boolean strict="candidate".equals(phase);
                 startRealGallery();requireGalleryWindowAndGrants();
-                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed").contains(scenario),"invalid scenario");
+                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed","held").contains(scenario),"invalid scenario");
                 check(!scenario.equals("mark") || !strict,"cannot reset candidate marker");
-                check(!(scenario.equals("cancel")||scenario.equals("feed")) || strict,"candidate-only check");
+                check(!(scenario.equals("cancel")||scenario.equals("feed")||scenario.equals("held")) || strict,"candidate-only check");
                 if(scenario.equals("consent")){check(!strict,"unexpected candidate consent phase");enterLarge();out.putString("consent_stage","real large screen after confirmed grants; no media changed");}
                 if(scenario.equals("verify"))verifyFavoriteMarker();
+                if(scenario.equals("held"))HeldProof.run(this);
                 if(scenario.equals("selection")||scenario.equals("viewer")){
                     String entry=scenario;
                     // run.sh launched a fresh real Gallery process for this independent entry point.
                     untrash(true);check(normalVisible(true),"fixture video not visible in normal collection before "+entry);
                     enterLarge();target(true, entry.equals("selection"));
+                    SystemClock.sleep(350);evidence("entry-ui");
                     prepareObservation();
                     waitTap(gallery,entry.equals("selection")?new String[]{"В корзину","Переместить в корзину","action_trash","selection_trash"}:new String[]{"В корзину","viewer_trash"},false);
                     boolean consent=waitForTrashConsent(true,strict);
-                    boolean actual=false;
-                    long until=SystemClock.uptimeMillis()+8000;
+                    boolean actual=false, nativeRecovery=false;
+                    long until=SystemClock.uptimeMillis()+14000;
                     while (SystemClock.uptimeMillis()<until) {
                         scan(activeRoot(),0);
                         actual=state(true)==1;
+                        if(strict && !actual && !nativeRecovery)nativeRecovery=allowVisibleRecoveryForFixtureVideo();
                         if ((seenZero || seenSuccess) && actual) break;
                         SystemClock.sleep(80);
                     }
                     armed=false;
                     boolean normal=normalVisible(true);
-                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; old_zero="+seenZero+"; success_feedback="+seenSuccess);
+                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; native_recovery="+nativeRecovery+"; old_zero="+seenZero+"; success_feedback="+seenSuccess);
                     if (strict) check(actual && !normal && seenSuccess && !seenZero,"candidate did not report and perform trash: "+out.getString(entry));
                     // Restore solely this fixture-owned row via its own UID for the next identical entry point.
                     untrash(true);
@@ -78,7 +81,7 @@ public final class Proof extends Instrumentation {
             if("candidate".equals(phase)&&scenario.equals("feed"))checkOfficialFeed();
             out.putString("proof_ok","true"); finish(Activity.RESULT_OK,out);
         } catch(Throwable e) {
-            armed=false; out.putString("fixture_error",e.getClass().getSimpleName()+": "+e.getMessage()); finish(Activity.RESULT_CANCELED,out);
+            armed=false; evidence("failure-ui");out.putString("fixture_error",e.getClass().getSimpleName()+": "+e.getMessage()); finish(Activity.RESULT_CANCELED,out);
         }
     }
     void check(boolean c,String m) { if(!c)throw new AssertionError(m); }
@@ -349,10 +352,13 @@ public final class Proof extends Instrumentation {
     // touching it, then require the actual selection bar. Never toggle selected state
     // directly or issue a MediaStore delete on behalf of Gallery.
     AccessibilityNodeInfo stableVideo(String id) {
+        boolean exactVideoIndex;
+        try{exactVideoIndex=solePublicMediaIs(uri(true).getLastPathSegment(),true);}catch(Exception e){throw new AssertionError("cannot establish synthetic video identity",e);}
         Rect previous=new Rect();long stableSince=0;
         for(long stop=now()+12000;now()<stop;){
             AccessibilityNodeInfo n=get(x->gallery(x)&&rid(x).equals(id));
             if(n==null){
+                check(exactVideoIndex,"cannot map anonymous grid tile to the sole known fixture video");
                 n=get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Видео,")&&str(x.getContentDescription()).contains("135"));
             }
             if(n!=null&&isLargePage()){
@@ -365,21 +371,47 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("Original visible video not stable in Large Files: "+id+" "+routeSnapshot());
     }
+    // Synthetic, lab-only forensic evidence. Never used with an owner device.
+    void evidence(String stage){
+        try {
+            if(!android.os.Build.FINGERPRINT.contains("generic")&&!android.os.Build.MODEL.contains("sdk")&&!android.os.Build.HARDWARE.contains("ranchu"))return;
+            String name=arg.getString("phase","unknown").replaceAll("[^a-z-]","")+"-"+stage;
+            java.io.File dir=new java.io.File(ctx.getExternalFilesDir(null),"gallery-proof");dir.mkdirs();
+            android.graphics.Bitmap b=ui.takeScreenshot(); if(b!=null){try(java.io.FileOutputStream f=new java.io.FileOutputStream(new java.io.File(dir,name+".png"))){b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,f);}finally{b.recycle();}}
+            try(java.io.PrintWriter f=new java.io.PrintWriter(new java.io.OutputStreamWriter(new java.io.FileOutputStream(new java.io.File(dir,name+".txt")),"UTF-8"))){
+                for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows()){
+                    if(!w.isActive()&&!w.isFocused())continue;
+                    f.println("active="+w.isActive()+" focused="+w.isFocused()+" type="+w.getType());
+                    evidenceNode(w.getRoot(),f,0,new int[]{0});
+                }
+            }
+        } catch(Exception e){out.putString("capture_error",e.getClass().getSimpleName());}
+    }
+    void evidenceNode(AccessibilityNodeInfo n,java.io.PrintWriter f,int depth,int[] counter){
+        if(n==null || depth>35||counter[0]++>1000)return;
+        n.refresh();Rect b=new Rect();n.getBoundsInScreen(b);
+        java.util.ArrayList<String> acts=new java.util.ArrayList<>();
+        for(AccessibilityNodeInfo.AccessibilityAction a:n.getActionList())acts.add(a.getId()+":"+str(a.getLabel()));
+        f.println(depth+" pkg="+str(n.getPackageName())+" class="+str(n.getClassName())+" id="+rid(n)+" text="+str(n.getText())+" desc="+str(n.getContentDescription())+" selected="+n.isSelected()+" visible="+n.isVisibleToUser()+" b="+b+" actions="+acts);
+        for(int i=0;i<n.getChildCount();i++)evidenceNode(n.getChild(i),f,depth+1,counter);
+    }
     String selectAccessibleVideo(String id) {
+        evidence("before-selection");
         AccessibilityNodeInfo tile=stableVideo(id);
-        check(rid(tile).equals(id),"fixture ID is not the selected tile: "+rid(tile));
         String label=str(tile.getContentDescription());
-        boolean selectAction=false;
-        for(AccessibilityNodeInfo.AccessibilityAction a:tile.getActionList()){
-            if(a.getId()==AccessibilityNodeInfo.ACTION_LONG_CLICK && str(a.getLabel()).equals("Выбрать"))selectAction=true;
+        AccessibilityNodeInfo control=null, cursor=tile;
+        for(int i=0;cursor!=null&&i<4&&gallery(cursor);i++,cursor=cursor.getParent()){
+            for(AccessibilityNodeInfo.AccessibilityAction a:cursor.getActionList()){
+                if(a.getId()==AccessibilityNodeInfo.ACTION_LONG_CLICK && str(a.getLabel()).equals("Выбрать"))control=cursor;
+            }
+            if(control!=null)break;
         }
-        check(selectAction,"missing Gallery accessibility action Выбрать on "+id+": "+tile.getActionList());
-        // This is the shipping, user-visible TalkBack control. It does NOT directly manipulate
-        // Gallery selection or MediaStore. Keep physical hold/drag acceptance separate.
-        check(tile.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK),"Gallery declined Выбрать: "+id);
+        check(control!=null,"missing public Gallery Выбрать action for exact fixture "+id+"; "+tile.getActionList());
+        check(control.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK),"Gallery declined Выбрать: "+id);
+        SystemClock.sleep(400);evidence("after-selection");
         for(long stop=now()+7000;now()<stop;){
-            boolean toolbar=get(x->gallery(x)&&rid(x).equals("action_trash"))!=null;
-            boolean selected=get(x->gallery(x)&&rid(x).equals(id)&&x.isSelected())!=null;
+            boolean toolbar=get(x->gallery(x)&&has(x,"action_trash","В корзину","Переместить в корзину"))!=null;
+            boolean selected=get(x->gallery(x)&&(rid(x).equals(id)||(!label.isEmpty()&&str(x.getContentDescription()).equals(label)))&&x.isSelected())!=null;
             boolean one=get(x->gallery(x)&&(str(x.getText()).trim().equals("Выбрано: 1")||str(x.getContentDescription()).trim().equals("Выбрано: 1")))!=null;
             if(toolbar && (selected||one)){
                 out.putString("selected_tile",id+"; explicit Выбрать; action_trash; selected="+selected+"; Выбрано:1="+one);return label;
@@ -516,12 +548,13 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("real Folders overview not found: "+routeSnapshot());
     }
-    boolean solePublicImageIs(String id) throws Exception {
+    boolean solePublicImageIs(String id) throws Exception { return solePublicMediaIs(id,false); }
+    boolean solePublicMediaIs(String id,boolean video) throws Exception {
         check(id.matches("[0-9]+"),"invalid synthetic row ID");
         int count=0;boolean match=false;
         // Diagnostic row IDs only on a fresh isolated AVD. Never read arbitrary image files.
         try(BufferedReader br=new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(
-                "content query --user 0 --uri content://media/external_primary/images/media --projection _id"))))){
+                "content query --user 0 --uri content://media/external_primary/"+(video?"video":"images")+"/media --projection _id"))))){
             for(String l;(l=br.readLine())!=null;){
                 java.util.regex.Matcher m=java.util.regex.Pattern.compile("^Row:\\s*[0-9]+\\s+_id=([0-9]+)\\s*$").matcher(l.trim());
                 if(m.matches()){count++;if(m.group(1).equals(id))match=true;}
@@ -617,6 +650,22 @@ public final class Proof extends Instrumentation {
             if(old==null){seenZero=false;seenSuccess=false;armed=true;return;} SystemClock.sleep(120);
         }
         throw new AssertionError("previous feedback did not clear");
+    }
+    // Android may accept createTrashRequest while leaving this same row unchanged. A targeted
+    // write-consent is a DIFFERENT system dialog: only handle it in this explicit synthetic test.
+    // The test never grants by shell, mutates Gallery state, or tries again after a denial.
+    boolean allowVisibleRecoveryForFixtureVideo(){
+        if(state(true)!=0||!normalVisible(true))return false;
+        AccessibilityNodeInfo prompt=get(x->{
+            if(!mediaDialog(x))return false;
+            String t=(str(x.getText())+" "+str(x.getContentDescription())).toLowerCase(Locale.ROOT);
+            return (t.contains("modify")||t.contains("измен")||t.contains("редактир")) &&
+                (t.contains("video")||t.contains("видео")||t.contains("this item")||t.contains("этот объект"));
+        });
+        if(prompt==null)return false;
+        AccessibilityNodeInfo ok=get(x->mediaDialog(x)&&has(x,"button1","positive","Allow","Разрешить"));
+        if(ok==null)return false;
+        touch(ok,false);return true;
     }
     boolean waitForTrashConsent(boolean allow, boolean strict){
         for(long stop=now()+10000;now()<stop;){

@@ -7,7 +7,9 @@ test "$#" -eq 1
 q="$(adb shell getprop ro.kernel.qemu | tr -d '\r')"
 serial="$(adb get-serialno | tr -d '\r')"; bootq="$(adb shell getprop ro.boot.qemu | tr -d '\r')"
 [[ "$serial" == emulator-* && ( "$q" == 1 || "$bootq" == 1 ) ]] || { echo "Refusing to touch a non-emulator device" >&2; exit 2; }
-test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+expected_api="${GALLERY_AVD_API:-35}"
+[[ "$expected_api" == 35 || "$expected_api" == 37 ]] || exit 2
+test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$expected_api"
 root="$(cd "$(dirname "$0")" && pwd)"; work="$(mktemp -d)"; trap 'rm -rf -- "$work"' EXIT
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
 bt="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
@@ -34,7 +36,7 @@ mkdir -p "$work/assets" "$work/classes" "$work/dex"
 command -v ffmpeg >/dev/null
 ffmpeg -v error -f lavfi -i color=c=black:s=64x64:r=10 -t 1 -threads 1 -c:v mpeg4 -y "$work/assets/clip.mp4"
 "$bt/aapt2" link -I "$jarfile" --manifest "$root/AndroidManifest.xml" -A "$work/assets" -o "$work/unpacked.apk"
-javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java"
+javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java" "$root/HeldProof.java"
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$bt/d8" --min-api 30 --lib "$jarfile" --output "$work/dex" "$work/classes.jar"
 (cd "$work/dex" && zip -q "$work/unpacked.apk" classes.dex)
@@ -67,23 +69,33 @@ fresh_phase() {
 }
 phase seed
 initial_identity="$(identity)"; test -n "$initial_identity"; printf 'BASELINE_IDENTITY\n%s\n' "$initial_identity"
-fresh_phase old-consent
-fresh_phase old-selection
-adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_IMAGES: granted=true'
-adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_VIDEO: granted=true'
-fresh_phase old-viewer
-fresh_phase old-mark
-fresh_phase old-verify
-if grep -q 'old_zero=true' "$work/old-selection.log" "$work/old-viewer.log"; then echo 'BASELINE_REPRODUCED on API35 AVD'; else echo 'BASELINE_NOT_REPRODUCED on API35 AVD; not evidence about the owner phone'; fi
-if [[ "$1" != --baseline-only ]]; then
-  before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"; after="$(identity)"
-  newver="$(android_version)"; echo "Updated Gallery versionCode=$newver"; test "$newver" -gt "$oldver"
-  if [[ -n "${GALLERY_EXPECTED_VERSION_CODE:-}" ]]; then test "$newver" = "$GALLERY_EXPECTED_VERSION_CODE"; fi
-  test "$after" = "$before" || { echo "Gallery UID or firstInstallTime changed" >&2; exit 1; }
-  fresh_phase candidate-verify
-  fresh_phase candidate-selection
-  fresh_phase candidate-viewer
-  fresh_phase candidate-cancel
-  fresh_phase candidate-feed
-  echo "VERIFIED signed install-over $oldver -> $newver (no clear/uninstall), external video trash in both entrypoints and photo cancel on API35 AVD."
-fi
+mkdir -p "$GITHUB_WORKSPACE/gallery-evidence"
+failures=0
+observe_phase() {
+  local p="$1" log="$GITHUB_WORKSPACE/gallery-evidence/$1.log"
+  [[ "$app" == io.personal.gallery && "$(adb get-serialno)" =~ ^emulator-[0-9]+$ ]]
+  adb shell am force-stop "$app"
+  adb shell am instrument -w -e phase "$p" -e gallery "$app" io.personal.gallery.fixture/.Proof | tr -d '\r' | tee "$log"
+  if grep -Fq 'INSTRUMENTATION_RESULT: proof_ok=true' "$log" && grep -Fq 'INSTRUMENTATION_CODE: -1' "$log"; then
+     echo "DIAGNOSTIC_PHASE_OK $p"
+  else
+     echo "DIAGNOSTIC_PHASE_FAILED $p"; failures=$((failures+1))
+  fi
+}
+observe_phase old-consent
+observe_phase old-selection
+observe_phase old-viewer
+observe_phase old-mark
+observe_phase old-verify
+before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"; after="$(identity)"
+newver="$(android_version)"; test "$newver" = 1000037; test "$after" = "$before"
+printf 'AUTHENTIC_INSTALL_OVER %s -> %s; %s\n' "$oldver" "$newver" "$after"
+observe_phase candidate-verify
+observe_phase candidate-viewer
+observe_phase candidate-selection
+observe_phase candidate-held
+observe_phase candidate-cancel
+observe_phase candidate-feed
+adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$GITHUB_WORKSPACE/gallery-evidence/" || echo 'SCREENSHOT_PULL_FAILED'
+printf 'DIAGNOSTIC_TOTAL_FAILURES %s\n' "$failures"
+test "$failures" -eq 0

@@ -17,13 +17,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Fetch already owner-signed 36 from its immutable run; no signing or deployment
+      - name: Fetch already owner-signed 37 from its immutable run; no signing or deployment
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           github-token: ${{ github.token }}
           repository: georg1995105-hash/android-gallery
-          run-id: 51284860339
-          name: gallery-personal-36
+          run-id: 51291681077
+          name: gallery-personal-37
           path: ${{ runner.temp }}/gallery-under-test
       - name: Verify the archived candidate signature evidence and APK digest
         run: |
@@ -44,4 +44,12 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: GALLERY_EXPECTED_VERSION_CODE=1000036 bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-36.apk"
+          script: GALLERY_EXPECTED_VERSION_CODE=1000037 bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-37.apk"
+      - name: Save synthetic-only screens, accessibility UI dump and independent per-route evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gallery-ui-forensics-37
+          path: gallery-evidence/
+          retention-days: 3
+          if-no-files-found: warn
