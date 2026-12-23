@@ -1,5 +1,15 @@
 package io.personal.gallery.data.face
 
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import android.content.Context
 import android.graphics.ImageDecoder
 import android.util.LruCache
@@ -32,6 +42,7 @@ internal class FaceAlbums {
             var model: OfflineFaces? = null
             try {
                 for ((i,item) in items.withIndex()) {
+                    io.personal.gallery.data.smart.HeavyWork.awaitIdle()
                     currentCoroutineContext().ensureActive()
                     val k=item.key()
                     val hit=cache.get(k)
@@ -59,4 +70,65 @@ internal class FaceAlbums {
                 FaceScan(groups,missing)
             } finally { model?.close() }
         }
+}
+
+/** State shared by the Gallery process, never written to storage or included in backup. */
+internal data class FaceAlbumState(
+    val result: FaceScan? = null,
+    val scanned: List<MediaItem> = emptyList(),
+    val running: Boolean = false,
+    val done: Int = 0,
+    val total: Int = 0,
+    val failed: Boolean = false,
+)
+
+/** Main-thread commands, one serialized analysis worker; switching screens never invalidates its cache. */
+internal class FaceAlbumSession(context: Context) {
+    private val app = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scannerLock = Mutex()
+    private var scanner = FaceAlbums()
+    private var requested: List<MediaItem>? = null
+    private var job: Job? = null
+    private val _state = MutableStateFlow(FaceAlbumState())
+    val state: StateFlow<FaceAlbumState> = _state
+
+    fun start(items: List<MediaItem>) {
+        if (FaceConsent.forApp(app).paused.value) return
+        val old = _state.value
+        if (requested == items && (job?.isActive == true || old.scanned == items && old.result != null)) return
+        job?.cancel()
+        requested = items
+        val engine = scanner
+        _state.value = old.copy(running = true, done = 0, total = items.size, failed = false)
+        job = scope.launch {
+            try {
+                delay(240)
+                val result = scannerLock.withLock {
+                    engine.scan(app, items) { n ->
+                        withContext(Dispatchers.Main.immediate) { _state.value = _state.value.copy(done = n) }
+                    }
+                }
+                _state.value = FaceAlbumState(result, items, done = items.size, total = items.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(running = false, failed = true)
+            }
+        }
+    }
+
+    fun pause() {
+        job?.cancel()
+        job = null
+        _state.value = _state.value.copy(running = false)
+    }
+
+    fun clear() {
+        pause()
+        requested = null
+        scanner.clear()
+        scanner = FaceAlbums()
+        _state.value = FaceAlbumState()
+    }
 }

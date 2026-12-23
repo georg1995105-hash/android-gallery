@@ -1,5 +1,6 @@
 package io.personal.gallery.data.smart
 
+import io.personal.gallery.core.search.ContentAlbum
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -75,6 +76,9 @@ class SearchIndexer(context: Context) {
     @Volatile private var loaded = false
     private var job: Job? = null
     private var lastItems: List<MediaItem>? = null
+    private var completedItems: List<MediaItem>? = null
+    private val _albums = MutableStateFlow<Map<ContentAlbum, List<MediaItem>>>(emptyMap())
+    val albums: StateFlow<Map<ContentAlbum, List<MediaItem>>> = _albums
 
     /** Поиском уже пользовались: индекс поддерживается при изменениях медиатеки. */
     val enabled: Boolean get() = file.exists() || loaded
@@ -91,12 +95,25 @@ class SearchIndexer(context: Context) {
         vocabulary.labels.indices.filter { vocabulary.labels[it] in names }.toSet()
     }
 
-    fun start(items: List<MediaItem>) {
-        if (!_state.value.available) return
-        if (job?.isActive == true && lastItems === items) return
+    @Synchronized fun start(items: List<MediaItem>) {
+        if (lastItems == items && (job?.isActive == true || completedItems == items)) return
         job?.cancel()
         lastItems = items
-        job = scope.launch { mutex.withLock { run(items) } }
+        job = scope.launch {
+            mutex.withLock {
+                // Debounce MediaStore observer bursts. Opening several screens does not make more workers.
+                kotlinx.coroutines.delay(240)
+                if (_state.value.available) run(items) else publishAlbums(items)
+                synchronized(this@SearchIndexer) { completedItems = items }
+            }
+        }
+    }
+
+    private suspend fun publishAlbums(items: List<MediaItem>) {
+        val byId = items.asSequence().filterNot { it.ambiguousId }.associateBy { it.id }
+        _albums.value = listOf(ContentAlbum.DOCUMENTS, ContentAlbum.SCREENSHOTS).associateWith { kind ->
+            contentAlbum(kind, items, items).mapNotNull { byId[it] }
+        }
     }
 
     suspend fun contentAlbum(album: io.personal.gallery.core.search.ContentAlbum, visible: List<MediaItem>, allVisible: List<MediaItem>): List<Long> =
@@ -125,12 +142,16 @@ class SearchIndexer(context: Context) {
 
     private suspend fun run(items: List<MediaItem>) {
         ensureLoaded()
-        val photos = items.filter { !it.isVideo }
+        val photos = items.filter { !it.isVideo && !it.ambiguousId }
         val todo = photos.filter { p -> entries[p.id].let { it == null || it.dateModified != p.dateModifiedSec || it.size != p.sizeBytes } }
         val alive = photos.map { it.id }.toHashSet()
-        entries.keys.retainAll(alive)
+        val pruned = entries.keys.retainAll(alive)
+        publishAlbums(items)
         publish(todo.isNotEmpty(), 0, todo.size)
-        if (todo.isEmpty()) return
+        if (todo.isEmpty()) {
+            if (pruned) save()
+            return
+        }
         val clip = ClipEncoder(app, meta)
         var ocr: OcrEngine? = null
         try {
@@ -140,7 +161,8 @@ class SearchIndexer(context: Context) {
                 if (!coroutineContext.isActive) return
                 runCatching { index(item, clip) { ocr ?: OcrEngine(app).also { ocr = it } } }.getOrNull()?.let { entries[item.id] = it }
                 sinceSave++
-                if (k % 10 == 0) publish(true, k, todo.size)
+                if ((k + 1) % 10 == 0) publish(true, k + 1, todo.size)
+                if ((k + 1) % 40 == 0) publishAlbums(items)
                 // Прогресс не теряется при выходе: индекс сохраняется по ходу.
                 if (sinceSave >= 200) { save(); sinceSave = 0 }
             }
@@ -149,6 +171,7 @@ class SearchIndexer(context: Context) {
             ocr?.close()
         }
         save()
+        publishAlbums(items)
         publish(false, todo.size, todo.size)
     }
 

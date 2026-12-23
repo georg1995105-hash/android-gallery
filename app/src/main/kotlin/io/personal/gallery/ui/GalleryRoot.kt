@@ -89,6 +89,14 @@ fun GalleryRoot(
     val scope = rememberCoroutineScope()
     val ops = remember(launcher) { MediaOps(context, container, launcher, snackbar, scope) }
     val access by container.media.access.collectAsStateWithLifecycle()
+    val faceVisibilityLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(faceVisibilityLifecycle, container) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) container.pauseFaceAlbums()
+        }
+        faceVisibilityLifecycle.addObserver(observer)
+        onDispose { faceVisibilityLifecycle.removeObserver(observer) }
+    }
     // Непрозрачный URI с общим MIME нельзя отличить от документа в меню Android.
     // Разрешаем выбрать такой файл вручную, но не регистрируем Галерею для всех документов.
     val openDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

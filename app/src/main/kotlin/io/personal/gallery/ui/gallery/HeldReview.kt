@@ -1,5 +1,6 @@
 package io.personal.gallery.ui.gallery
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import android.view.TextureView
@@ -66,22 +67,37 @@ internal class HeldSession(
     var drag by mutableStateOf(Offset.Zero)
         private set
     var minimumTravel = Float.POSITIVE_INFINITY
-    private fun insideBadge(bounds: Rect?, point: Offset): Boolean {
-        if (bounds == null || bounds.width <= 0f || bounds.height <= 0f) return false
-        val normalized = Offset((point.x-bounds.center.x)/(bounds.width*.5f),
-            (point.y-bounds.center.y)/(bounds.height*.5f))
-        return normalized.getDistanceSquared() <= 1f
-    }
+    var viewport: Rect? = null
+    var cardSize = androidx.compose.ui.geometry.Size.Zero
     var upper: Rect? = null
     var lower: Rect? = null
+
+    /**
+     * The preview, not the original point on a thumbnail, is what enters a drop target.
+     * Use the same clamped geometry for rendering and hit testing, without waiting for layout
+     * callbacks from the moving card. Targets are stationary even when their colors change.
+     */
     override fun hitTarget(pointInRoot: Offset?, delta: Offset, inferred: HoldReview.Choice): HoldReview.Choice {
         drag = delta
-        if (pointInRoot == null || !ready || item == null || kotlin.math.abs(delta.y) < minimumTravel) return HoldReview.Choice.NEUTRAL
+        val frame = viewport ?: return HoldReview.Choice.NEUTRAL
+        if (pointInRoot == null || !ready || item == null || cardSize.width <= 0f || cardSize.height <= 0f ||
+            kotlin.math.abs(delta.y) < minimumTravel || kotlin.math.abs(delta.y) < kotlin.math.abs(delta.x)) {
+            return HoldReview.Choice.NEUTRAL
+        }
+        val limitX = ((frame.width - cardSize.width) / 2f).coerceAtLeast(0f)
+        val limitY = ((frame.height - cardSize.height) / 2f).coerceAtLeast(0f)
+        val center = frame.center + Offset(delta.x.coerceIn(-limitX, limitX), delta.y.coerceIn(-limitY, limitY))
+        val towardTrash = delta.y < 0 && inferred != HoldReview.Choice.KEEP
+        val target = (if (towardTrash) upper else lower) ?: return HoldReview.Choice.NEUTRAL
+        val aligned = center.x >= target.left && center.x <= target.right
+        if (!aligned) return HoldReview.Choice.NEUTRAL
+        val halfHeight = cardSize.height / 2f
+        val meets = if (towardTrash) center.y - halfHeight <= target.center.y
+            else delta.y > 0 && center.y + halfHeight >= target.center.y
         return when {
-            delta.y < 0 && insideBadge(upper, pointInRoot) && inferred != HoldReview.Choice.KEEP ->
-                HoldReview.Choice.TRASH
-            delta.y > 0 && insideBadge(lower, pointInRoot) -> HoldReview.Choice.KEEP
-            else -> HoldReview.Choice.NEUTRAL
+            !meets -> HoldReview.Choice.NEUTRAL
+            towardTrash -> HoldReview.Choice.TRASH
+            else -> HoldReview.Choice.KEEP
         }
     }
 
@@ -91,6 +107,8 @@ internal class HeldSession(
         ready = false
         direction = HoldReview.Choice.NEUTRAL
         drag = Offset.Zero
+        viewport = null
+        cardSize = androidx.compose.ui.geometry.Size.Zero
         upper = null
         lower = null
         item = current
@@ -137,6 +155,7 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             onDispose { owner.lifecycle.removeObserver(observer) }
         }
         BoxWithConstraints(Modifier.fillMaxSize().testTag("hold_review")
+            .onGloballyPositioned { session.viewport = it.boundsInRoot() }
             .background(Brush.radialGradient(listOf(Color.Black.copy(alpha = .24f), Color.Black.copy(alpha = .62f))))) {
             var aspect by remember { mutableFloatStateOf(if (item.displayHeight > 0 && item.displayWidth > 0) item.displayWidth.toFloat() / item.displayHeight else .82f) }
             val safeAspect = aspect.coerceIn(.48f, 2.2f)
@@ -145,7 +164,7 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             val radius = RoundedCornerShape(22.dp)
             // The card follows the real pointer at 1:1, not a 22dp parallax nudge.
             // Clamp at the viewport, not at an arbitrary gesture distance. Targets
-            // are stationary siblings, hit-tested by the actual finger in root space.
+            // are stationary siblings; the card edge determines the visible target state.
             val travelX = with(density) { ((maxWidth - w) / 2f).toPx().coerceAtLeast(0f) }
             val travelY = with(density) { ((maxHeight - h) / 2f).toPx().coerceAtLeast(0f) }
             val px = with(density) { maxOf(w, h).roundToPx() }.coerceIn(192, 1280)
@@ -175,7 +194,12 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
                     .padding(horizontal=10.dp, vertical=3.dp))
             }
             if (session.ready) Box(Modifier.size(0.dp).testTag("hold_frame_ready"))
-            SideEffect { session.minimumTravel = with(density) { 22.dp.toPx() } }
+            SideEffect {
+                with(density) {
+                    session.minimumTravel = 28.dp.toPx()
+                    session.cardSize = androidx.compose.ui.geometry.Size(w.toPx(), h.toPx())
+                }
+            }
             HeldTarget(true, session.direction == HoldReview.Choice.TRASH, Modifier.align(Alignment.TopCenter)
                 .padding(top = 8.dp)) { session.upper = it }
             HeldTarget(false, session.direction == HoldReview.Choice.KEEP, Modifier.align(Alignment.BottomCenter)
@@ -186,19 +210,35 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
 
 @Composable
 private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier, bounds: (Rect) -> Unit) {
-    val scale by animateFloatAsState(if (active) 1.12f else 1f, label="heldTarget")
-    val bg = when { active && trash -> Color(0xffd73545); active -> Color(0xff52647c); else -> Color(0xe52c3038) }
-    Box(modifier.size(width=72.dp, height=54.dp).testTag(if (trash) "hold_trash" else "hold_keep"),
-        contentAlignment=Alignment.Center) {
-        Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.size(48.dp).onGloballyPositioned { bounds(it.boundsInRoot()) }
-            .background(bg, CircleShape).border(1.dp,Color.White.copy(alpha=.32f),CircleShape), contentAlignment=Alignment.Center) {
-            Icon(if (trash) Icons.Outlined.Delete else Icons.Filled.Close,
-                contentDescription=when {
-                    trash && active -> "Отпустите, чтобы переместить в корзину"
-                    !trash && active -> "Отпустите, чтобы оставить"
-                    trash -> "Корзина предпросмотра"
-                    else -> "Оставить файл"
-                }, tint=Color.White, modifier=Modifier.size(24.dp))
+    val ink = Color.White
+    val badgeColor = when {
+        active && trash -> Color(0xffbd253b)
+        active -> Color(0xff245da8)
+        else -> Color(0xff2e333a)
+    }
+    val shape = RoundedCornerShape(26.dp)
+    val label = if (trash) "В корзину" else "Оставить"
+    Box(modifier, contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.layout.Row(
+            Modifier.height(48.dp).onGloballyPositioned { bounds(it.boundsInRoot()) }
+                .shadow(if (active) 10.dp else 4.dp, shape)
+                .clip(shape).background(badgeColor)
+                .border(1.dp, ink.copy(alpha = if (active) .65f else .24f), shape)
+                .padding(horizontal = 16.dp)
+                .testTag(if (trash) "hold_target_trash" else "hold_target_keep")
+                .semantics {
+                    contentDescription = when {
+                        active && trash -> "Отпустите, чтобы переместить в корзину"
+                        active -> "Отпустите, чтобы оставить"
+                        trash -> "Корзина предпросмотра"
+                        else -> "Оставить файл"
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (trash) Icons.Outlined.Delete else Icons.Filled.Close, null,
+                tint = ink, modifier = Modifier.size(20.dp))
+            Text(label, color = ink, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }

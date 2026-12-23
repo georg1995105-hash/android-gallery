@@ -56,11 +56,7 @@ fun itemsFor(source: MediaSource, library: Library, favorites: Set<Long>): List<
     is MediaSource.Bucket -> library.items.filter { it.bucketId == source.bucketId }
     MediaSource.Favorites -> if (favorites.isEmpty()) emptyList() else library.items.filter { it.id in favorites }
     MediaSource.Trash -> library.trash
-    is MediaSource.Large -> MediaSorting.apply(when (source.kind) {
-        LargeKind.ALL -> library.items
-        LargeKind.PHOTOS -> library.items.filter { !it.isVideo }
-        LargeKind.VIDEOS -> library.items.filter { it.isVideo }
-    }, SizeOrder.LARGEST)
+    is MediaSource.Large -> library.largeView(source.kind).items
     is MediaSource.Sorted -> MediaSorting.apply(itemsFor(source.base, library, favorites), source.order, favorites)
     is MediaSource.Picked -> source.ids.mapNotNull { library.byId[it] }
 }
@@ -75,7 +71,14 @@ fun MediaSource.showsSizes(): Boolean = this is MediaSource.Large || (this is Me
 fun MediaSource.usesFavoritesForOrdering(): Boolean = this == MediaSource.Favorites ||
     (this is MediaSource.Sorted && (order == SizeOrder.SMART || base.usesFavoritesForOrdering()))
 
+private fun Library.largeView(kind: LargeKind) = when (kind) {
+    LargeKind.ALL -> largeFiles.all
+    LargeKind.PHOTOS -> largeFiles.photos
+    LargeKind.VIDEOS -> largeFiles.videos
+}
+
 fun gridModelFor(source: MediaSource, library: Library, items: List<MediaItem>): GridModel {
+    if (source is MediaSource.Large) return library.largeView(source.kind).model
     if (source == MediaSource.All) return library.photosModel
     val zone = ZoneId.systemDefault()
     return GridModel.build(items, zone, LocalDate.now(zone).year, withHeaders = source.dateHeaders())

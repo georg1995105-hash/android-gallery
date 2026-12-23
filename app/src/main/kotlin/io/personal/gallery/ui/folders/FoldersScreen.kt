@@ -81,12 +81,18 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     val chosen = io.personal.gallery.core.search.ContentAlbum.entries.find { it.name == category }
     val overviewState = rememberLazyGridState()
+    val container = LocalAppContainer.current
+    val library by container.media.library.collectAsStateWithLifecycle()
+    // Request one shared, incremental catalogue for this accessible library, not one scan per folder.
+    androidx.compose.runtime.LaunchedEffect(library.loaded, library.items) {
+        if (library.loaded) container.searchIndex.start(library.items)
+    }
     if (category == "FACE_GROUPS") {
-        FaceGroupsScreen(open, reveal, { category = null }, onOpen)
+        FaceGroupsScreen(null, reveal, { category = null }, onOpen)
         return
     }
     if (chosen != null) {
-        ContentAlbumScreen(chosen, open, reveal, { category = null }, onOpen)
+        ContentAlbumScreen(chosen, reveal, { category = null }, onOpen)
         return
     }
     val current = open
@@ -94,7 +100,6 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
         FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onContentAlbum = { category = it }, onTool = onTool)
     } else {
         BackHandler { open = null }
-        val albums = rememberContentFolders(current)
         MediaCollectionScreen(
             source = current,
             title = titleOf(current),
@@ -103,10 +108,6 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
             menu = menu,
             onOpen = onOpen,
             reveal = reveal,
-            leadingCount = albums.size,
-            leadingCell = { index, thumbPx ->
-                ContentFolderTile(albums[index], thumbPx) { category = it }
-            },
             empty = {
                 EmptyState(
                     Icons.Outlined.FolderOff,
@@ -145,7 +146,7 @@ private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpen
             }
         }
     }
-    val albums = rememberContentFolders(null)
+    val albums = rememberContentFolders()
     val config = LocalConfiguration.current
     val columns = if (config.smallestScreenWidthDp >= 600) (config.screenWidthDp / 200).coerceIn(3, 5) else 2
     val cellPx = with(LocalDensity.current) { (config.screenWidthDp.dp / columns).toPx() }.toInt()
@@ -264,44 +265,30 @@ private val albumShortcuts = listOf(
     AlbumShortcut("DOCUMENTS", "Документы", Icons.Outlined.Description),
     AlbumShortcut("FACE_GROUPS", "По лицам", Icons.Outlined.Face),
     AlbumShortcut("SCREENSHOTS", "Снимки экрана", Icons.Outlined.CropFree),
-    AlbumShortcut("PEOPLE", "Фото с людьми", Icons.Outlined.People),
 )
 private data class ContentFolder(val album: AlbumShortcut, val cover: MediaItem? = null, val count: Int? = null)
-private val neutralFolders = albumShortcuts.map { ContentFolder(it) }
-
 @Composable
-private fun rememberContentFolders(parent: MediaSource?): List<ContentFolder> {
+private fun rememberContentFolders(): List<ContentFolder> {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
-    val ix = container.searchIndex
-    val state by ix.state.collectAsStateWithLifecycle()
-    if (parent == MediaSource.AllVideos) return emptyList()
-    val all = library.items
-    val scope = remember(parent, all) {
-        when (parent) {
-            is MediaSource.Bucket -> all.filter { it.bucketId == parent.bucketId }
-            MediaSource.AllPhotos -> all.filterNot { it.isVideo }
-            else -> all
-        }
-    }
-    // Only the existing local general-content index; never start face processing just to draw a cover.
-    androidx.compose.runtime.LaunchedEffect(library.loaded, all) { if (library.loaded) ix.start(all) }
-    return androidx.compose.runtime.key(parent, all) {
-        val folders by androidx.compose.runtime.produceState(neutralFolders, scope, state.running to (state.indexed / 200)) {
-            if (library.loaded) {
-                val byId = scope.associateBy { it.id }
-                value = albumShortcuts.map { shortcut ->
-                    val category = io.personal.gallery.core.search.ContentAlbum.entries.find { it.name == shortcut.id }
-                    if (category == null) ContentFolder(shortcut)
-                    else {
-                        // contentAlbum already excludes ambiguous IDs on separate volumes.
-                        val matches = ix.contentAlbum(category, scope, all)
-                        ContentFolder(shortcut, matches.firstNotNullOfOrNull { byId[it] }, matches.size)
-                    }
-                }
+    val results by container.searchIndex.albums.collectAsStateWithLifecycle()
+    // Reopening the tab or a folder shows the last available results immediately. Never show
+    // an indexed item that disappeared, changed identity, or is no longer accessible.
+    return remember(results, library.byId, library.items) {
+        albumShortcuts.mapNotNull { shortcut ->
+            val category = io.personal.gallery.core.search.ContentAlbum.entries.find { it.name == shortcut.id }
+            if (category == null) ContentFolder(shortcut)
+            else {
+                val matches = results[category]?.filter { library.byId[it.id] == it }
+                // A physical screenshot folder already represents this exact set on many devices.
+                // Keep one entry, but keep the unified album when screenshots span several folders.
+                val bucket = matches?.firstOrNull()?.bucketId
+                val isSamePhysicalFolder = shortcut.id == "SCREENSHOTS" && !matches.isNullOrEmpty() &&
+                    bucket != null && bucket.toString().isNotBlank() && matches.all { it.bucketId == bucket } &&
+                    library.items.count { it.bucketId == bucket } == matches.size
+                if (isSamePhysicalFolder) null else ContentFolder(shortcut, matches?.firstOrNull(), matches?.size)
             }
         }
-        folders
     }
 }
 
@@ -313,24 +300,15 @@ private fun ContentFolderTile(folder: ContentFolder, thumbPx: Int, open: (String
 }
 
 @Composable
-private fun ContentAlbumScreen(album: io.personal.gallery.core.search.ContentAlbum, parent: MediaSource?,
+private fun ContentAlbumScreen(album: io.personal.gallery.core.search.ContentAlbum,
     reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val ix = container.searchIndex
     val state by ix.state.collectAsStateWithLifecycle()
-    val scope = remember(parent, library.items) {
-        when (parent) {
-            is MediaSource.Bucket -> library.items.filter { it.bucketId == parent.bucketId }
-            MediaSource.AllVideos -> library.items.filter { it.isVideo }
-            MediaSource.AllPhotos -> library.items.filterNot { it.isVideo }
-            else -> library.items
-        }
-    }
-    // Always index the complete permitted library: this index evicts rows absent from its input.
-    androidx.compose.runtime.LaunchedEffect(library.loaded, library.items) { if (library.loaded) ix.start(library.items) }
-    val ids by androidx.compose.runtime.produceState(emptyList<Long>(), album, scope, state.running to (state.indexed / 200)) {
-        value = ix.contentAlbum(album, scope, library.items)
+    val albums by ix.albums.collectAsStateWithLifecycle()
+    val ids = remember(albums[album], library.byId) {
+        albums[album].orEmpty().filter { library.byId[it.id] == it }.map { it.id }
     }
     BackHandler(onBack = onBack)
     MediaCollectionScreen(source = MediaSource.Picked(ids), title = album.title, titleIcon = null,

@@ -19,6 +19,11 @@ class AppContainer(app: Application) {
     val analyzer by lazy { io.personal.gallery.data.cleanup.MediaAnalyzer(app) }
     /** Умный поиск: создаётся при первом открытии поиска (или позже, если поиском уже пользовались). */
     val searchIndex by lazy { io.personal.gallery.data.smart.SearchIndexer(app) }
+    private val faceSession = lazy { io.personal.gallery.data.face.FaceAlbumSession(app) }
+    internal val faceAlbums get() = faceSession.value
+    internal fun pauseFaceAlbums() {
+        if (faceSession.isInitialized()) faceSession.value.pause()
+    }
 }
 
 class GalleryApp : Application(), SingletonImageLoader.Factory {

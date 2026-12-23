@@ -23,8 +23,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import io.personal.gallery.core.MediaItem
-import io.personal.gallery.data.face.FaceAlbums
-import io.personal.gallery.data.face.FaceScan
 import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.ui.common.LocalAppContainer
 import io.personal.gallery.ui.gallery.MediaCollectionScreen
@@ -41,7 +39,8 @@ import io.personal.gallery.data.face.FaceConsent
 fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit, onOpen: (MediaSource,MediaItem)->Unit) {
     val context=LocalContext.current.applicationContext
     val owner=LocalLifecycleOwner.current
-    val library by LocalAppContainer.current.media.library.collectAsStateWithLifecycle()
+    val container = LocalAppContainer.current
+    val library by container.media.library.collectAsStateWithLifecycle()
     val eligible=remember(library.items,parent) {
         val ids=library.items.groupingBy { it.id }.eachCount()
         library.items.filter { item -> !item.isVideo && ids[item.id]==1 && when(parent) {
@@ -50,8 +49,8 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
             else -> false
         } }.sortedWith(compareBy<MediaItem> { it.volume }.thenBy { it.id })
     }
-    val scanner=remember{ FaceAlbums() }
-    DisposableEffect(scanner) { onDispose { scanner.clear() } }
+    val scanner = container.faceAlbums
+    val scan by scanner.state.collectAsStateWithLifecycle()
     // Remember the owner's opt-in on this device only. No descriptor or name is stored.
     val consent=remember(context){FaceConsent.forApp(context)}
     val paused by consent.paused.collectAsState()
@@ -77,26 +76,26 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
             ready=true
         }
     }
-    var result by remember(eligible,enabled) { mutableStateOf<FaceScan?>(null) }
-    var progress by remember(eligible,enabled){ mutableIntStateOf(0) }
-    var failed by remember(eligible,enabled){ mutableStateOf(false) }
-    var selected by remember(eligible,enabled){ mutableIntStateOf(-1) }
+    var selected by remember(enabled) { mutableIntStateOf(-1) }
+    var selectedItems by remember(enabled) { mutableStateOf<List<MediaItem>?>(null) }
     LaunchedEffect(enabled,eligible,library.loaded,owner) {
-        if (!enabled) { scanner.clear(); return@LaunchedEffect }
-        if (!library.loaded) return@LaunchedEffect
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if(result!=null) return@repeatOnLifecycle
-            try {
-                result=scanner.scan(context,eligible) { n -> withContext(Dispatchers.Main.immediate) { progress=n } }
-            } catch (e:CancellationException){ throw e }
-            catch (_:Exception){ failed=true }
+        if (!enabled || !library.loaded) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { scanner.start(eligible) }
+    }
+    val lookup = remember(eligible) { eligible.associateBy { it.id } }
+    val groups = remember(scan.result, scan.scanned, lookup, enabled) {
+        if (!enabled) emptyList() else {
+            val scanned = scan.scanned.associateBy { it.id }
+            scan.result?.groups.orEmpty().mapNotNull { ids ->
+                ids.filter { id -> lookup[id] != null && lookup[id] == scanned[id] }.takeIf { it.size >= 2 }
+            }
         }
     }
-    val group=result?.groups?.getOrNull(selected)
+    val group = selectedItems?.filter { item -> lookup[item.id] == item }?.map { it.id }?.takeIf { it.isNotEmpty() }
     if(group!=null) {
-        BackHandler { selected=-1 }
+        BackHandler { selected=-1; selectedItems=null }
         MediaCollectionScreen(source=MediaSource.Picked(group),title="Группа "+(selected+1),titleIcon=Icons.Outlined.People,
-            onBack={selected=-1},menu=emptyList(),onOpen=onOpen,reveal=reveal,sortable=false,
+            onBack={selected=-1; selectedItems=null},menu=emptyList(),onOpen=onOpen,reveal=reveal,sortable=false,
             empty={ Text("В этой группе нет доступных фото.",modifier=Modifier.padding(16.dp)) })
         return
     }
@@ -128,17 +127,26 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
             }
             settingError -> Text("Не удалось сохранить выбор на этом устройстве.")
             !enabled -> Text("Включите один раз, чтобы автоматически собирать фото с похожими лицами. Сами группы хранятся только в памяти.",style=MaterialTheme.typography.bodyMedium)
-            failed -> Text("Не удалось обработать фото на этом устройстве. Исходные файлы не изменены.",modifier=Modifier.testTag("face_groups_error"))
-            result==null -> { LinearProgressIndicator(modifier=Modifier.fillMaxWidth());Text("Обработано: "+progress+" из "+eligible.size) }
+            scan.failed && scan.result == null ->
+                Text("Не удалось обработать фото на этом устройстве. Исходные файлы не изменены.",modifier=Modifier.testTag("face_groups_error"))
             else -> {
-                val groups=result!!.groups
-                if(result!!.missing>0) Text("Недоступных снимков: "+result!!.missing,style=MaterialTheme.typography.bodySmall)
-                if(groups.isEmpty()) Text("Похожих лиц на разных доступных фото пока не найдено.",modifier=Modifier.testTag("face_groups_empty"))
-                else {
-                    val lookup=remember(eligible){eligible.associateBy { it.id }}
+                if (scan.running) {
+                    LinearProgressIndicator(
+                        progress = { if (scan.total > 0) scan.done.toFloat() / scan.total else 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Группировка: " + scan.done + " из " + scan.total,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+                }
+                if (!scan.running && groups.isEmpty()) {
+                    Text("Похожих лиц пока не найдено.",modifier=Modifier.testTag("face_groups_empty"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (groups.isNotEmpty()) {
                     LazyVerticalGrid(columns=GridCells.Adaptive(140.dp), horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(groups){i,g->
-                            Card(onClick={selected=i},shape=RoundedCornerShape(18.dp),modifier=Modifier.testTag("face_group_"+i)) {
+                            Card(onClick={selected=i; selectedItems=g.mapNotNull(lookup::get)},shape=RoundedCornerShape(18.dp),modifier=Modifier.testTag("face_group_"+i)) {
                                 val item=lookup[g.first()]
                                 if(item!=null) AsyncImage(model=MediaStoreSource.uriOf(item),contentDescription=null,
                                     contentScale=ContentScale.Crop,modifier=Modifier.fillMaxWidth().aspectRatio(1.3f))

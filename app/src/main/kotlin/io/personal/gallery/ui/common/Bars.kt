@@ -29,7 +29,14 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,23 +107,44 @@ fun TitleBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OverflowMenu(items: List<MenuAction>, tint: Color = GalleryColors.PrimaryText) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.testTag("menu")) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "Ещё", tint = tint)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            items.forEach { action ->
-                DropdownMenuItem(
-                    text = { Text(action.title) },
-                    onClick = {
-                        open = false
-                        action.onClick()
-                    },
-                    modifier = Modifier.testTag(action.tag),
+    IconButton(onClick = { open = true }, modifier = Modifier.testTag("menu")) {
+        Icon(Icons.Filled.MoreVert, contentDescription = "Ещё", tint = tint)
+    }
+    if (open) {
+        ModalBottomSheet(
+            onDismissRequest = { open = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                    .testTag("overflow_actions"),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "Действия",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
                 )
+                items.forEach { action ->
+                    DropdownMenuItem(
+                        text = { Text(action.title, style = MaterialTheme.typography.bodyLarge) },
+                        onClick = {
+                            open = false
+                            action.onClick()
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(14.dp)).testTag(action.tag),
+                    )
+                }
             }
         }
     }

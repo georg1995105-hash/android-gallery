@@ -57,5 +57,10 @@ private val scheme = darkColorScheme(
 
 @Composable
 fun GalleryTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides scheme.onSurface,
+            content = content,
+        )
+    }
 }

@@ -30,6 +30,11 @@ import io.personal.gallery.ui.theme.GalleryColors
 @Composable
 fun LargeFilesScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) {
     var kind by rememberSaveable { mutableStateOf(LargeKind.ALL) }
+    // Size browsing and its preview do not need recognition. Give them CPU before background analysis.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val resumeAnalysis = io.personal.gallery.data.smart.HeavyWork.begin()
+        onDispose { resumeAnalysis() }
+    }
     BackHandler(onBack = onBack)
     MediaCollectionScreen(
         source = MediaSource.Large(kind),

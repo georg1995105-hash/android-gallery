@@ -26,6 +26,22 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 
+/** Sorted size views prepared from MediaStore metadata on the repository worker. */
+data class LargeMediaView(val items: List<MediaItem>, val model: GridModel)
+
+data class LargeMediaViews(val all: LargeMediaView, val photos: LargeMediaView, val videos: LargeMediaView) {
+    companion object {
+        fun build(items: List<MediaItem>): LargeMediaViews {
+            val sorted = io.personal.gallery.core.MediaSorting.apply(items, io.personal.gallery.core.SizeOrder.LARGEST)
+            val zone = ZoneId.systemDefault()
+            val year = LocalDate.now(zone).year
+            fun view(values: List<MediaItem>) =
+                LargeMediaView(values, GridModel.build(values, zone, year, withHeaders = false))
+            return LargeMediaViews(view(sorted), view(sorted.filterNot { it.isVideo }), view(sorted.filter { it.isVideo }))
+        }
+    }
+}
+
 /** Снимок медиатеки. Пересчитывается целиком при изменении MediaStore (только метаданные). */
 data class Library(
     val loaded: Boolean,
@@ -39,6 +55,7 @@ data class Library(
     val loadMs: Long,
     val photosInfo: MediaTotals = MediaTotals(),
     val videosInfo: MediaTotals = MediaTotals(),
+    val largeFiles: LargeMediaViews = LargeMediaViews.build(items),
 ) {
     companion object {
         val EMPTY = Library(false, emptyList(), emptyMap(), GridModel.EMPTY, emptyList(), emptyList(), null, null, 0)
