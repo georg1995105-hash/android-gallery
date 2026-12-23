@@ -75,6 +75,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tools/models/fetch_smart.sh
 
+      - name: Generate the synthetic moving-square diagnostic (same MPEG4 codec, AVD only)
+        if: inputs.tests == 'io.personal.gallery.HeldPlaybackSurfaceProof'
+        run: |
+          set -euo pipefail
+          p=app/src/androidTest/assets/held-motion/clip.mp4
+          mkdir -p "$(dirname "$p")"
+          ffmpeg -v error -f lavfi -i color=c=gray:s=64x64:r=10 -f lavfi -i color=c=red:s=12x20:r=10 -filter_complex_threads 1 -filter_complex "[0:v][1:v]overlay=x='2+5*n':y=22:eval=frame" -t 1 -threads 1 -c:v mpeg4 -y "$p"
+          test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$p")" = mpeg4
+          test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 "$p")" = 10
+
       - name: Build test APKs
         run: ./gradlew --no-daemon -PgallerySigning=test :app:assembleDebug :app:assembleDebugAndroidTest
 
