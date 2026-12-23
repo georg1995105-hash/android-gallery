@@ -65,13 +65,25 @@ fresh_phase() {
   adb shell am force-stop "$app"
   phase "$1"
 }
-[[ "$1" == --baseline-only ]] || { echo "This diagnostic only accepts the already-published baseline." >&2; exit 1; }
 phase seed
 initial_identity="$(identity)"; test -n "$initial_identity"; printf 'BASELINE_IDENTITY\n%s\n' "$initial_identity"
 fresh_phase old-consent
-fresh_phase old-mark
+fresh_phase old-selection
 adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_IMAGES: granted=true'
 adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_VIDEO: granted=true'
+fresh_phase old-viewer
+fresh_phase old-mark
 fresh_phase old-verify
-test "$(identity)" = "$initial_identity"
-echo "VERIFIED_MARKER: original PNG star OFF-to-ON and ON after a fresh Gallery process; identical URI, bytes and installation identity."
+if grep -q 'old_zero=true' "$work/old-selection.log" "$work/old-viewer.log"; then echo 'BASELINE_REPRODUCED on API35 AVD'; else echo 'BASELINE_NOT_REPRODUCED on API35 AVD; not evidence about the owner phone'; fi
+if [[ "$1" != --baseline-only ]]; then
+  before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"; after="$(identity)"
+  newver="$(android_version)"; echo "Updated Gallery versionCode=$newver"; test "$newver" -gt "$oldver"
+  if [[ -n "${GALLERY_EXPECTED_VERSION_CODE:-}" ]]; then test "$newver" = "$GALLERY_EXPECTED_VERSION_CODE"; fi
+  test "$after" = "$before" || { echo "Gallery UID or firstInstallTime changed" >&2; exit 1; }
+  fresh_phase candidate-verify
+  fresh_phase candidate-selection
+  fresh_phase candidate-viewer
+  fresh_phase candidate-cancel
+  fresh_phase candidate-feed
+  echo "VERIFIED signed install-over $oldver -> $newver (no clear/uninstall), external video trash in both entrypoints and photo cancel on API35 AVD."
+fi

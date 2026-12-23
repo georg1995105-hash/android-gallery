@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   owner-trash:
     if: github.ref == 'refs/heads/qa/gallery-owner-consent-baseline-run-20261222'
@@ -16,6 +17,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Fetch already owner-signed 36 from its immutable run; no signing or deployment
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          repository: georg1995105-hash/android-gallery
+          run-id: 51284860339
+          name: gallery-personal-36
+          path: ${{ runner.temp }}/gallery-under-test
+      - name: Verify the archived candidate signature evidence and APK digest
+        run: |
+          cd "$RUNNER_TEMP/gallery-under-test"
+          sha256sum -c apk-sha256.txt
       - name: Enable the isolated AVD and prepare synthetic-video generator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
@@ -23,7 +36,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           if ! command -v ffmpeg >/dev/null; then sudo apt-get -qy update && sudo apt-get -qy install --no-install-recommends ffmpeg; fi
       - name: Screen-level trash proof with published .31 and external-UID media
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
           target: google_apis
@@ -31,8 +44,4 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            bash tools/qa/owner-trash/run.sh --baseline-only
-            bash -c 'set -euo pipefail; app=io.personal.gallery; source <(sed -n "/^identity() {/,/^}/p" tools/qa/owner-trash/run.sh); identity'
-            adb shell dumpsys package io.personal.gallery | grep -E 'android.permission.READ_MEDIA_IMAGES: granted=true'
-            adb shell dumpsys package io.personal.gallery | grep -E 'android.permission.READ_MEDIA_VIDEO: granted=true' 
+          script: GALLERY_EXPECTED_VERSION_CODE=1000036 bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-36.apk"

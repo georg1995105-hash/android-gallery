@@ -344,8 +344,50 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("Папки → Крупные файлы not reached; actual="+routeSnapshot()+"; visited="+trace);
     }
+    // A tile can become accessible while the entering grid still lays out or scrolls.
+    // Wait for the SAME visible MediaStore tile and stable physical coordinates before
+    // touching it, then require the actual selection bar. Never toggle selected state
+    // directly or issue a MediaStore delete on behalf of Gallery.
+    AccessibilityNodeInfo stableVideo(String id) {
+        Rect previous=new Rect();long stableSince=0;
+        for(long stop=now()+12000;now()<stop;){
+            AccessibilityNodeInfo n=get(x->gallery(x)&&rid(x).equals(id));
+            if(n==null){
+                n=get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Видео,")&&str(x.getContentDescription()).contains("135"));
+            }
+            if(n!=null&&isLargePage()){
+                Rect pos=new Rect();n.getBoundsInScreen(pos);
+                if(pos.width()>8&&pos.height()>8&&pos.equals(previous)){
+                    if(stableSince!=0&&now()-stableSince>=650)return n;
+                }else{previous.set(pos);stableSince=now();}
+            }else{previous.setEmpty();stableSince=0;}
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("Original visible video not stable in Large Files: "+id+" "+routeSnapshot());
+    }
+    boolean selectionToolbar(){
+        return get(x->gallery(x)&&has(x,"В корзину","Переместить в корзину","action_trash","selection_trash"))!=null
+            &&!viewerScreen();
+    }
+    String selectPhysicalVideo(String id) {
+        AccessibilityNodeInfo n=stableVideo(id);String label=str(n.getContentDescription());
+        Rect pos=new Rect();n.getBoundsInScreen(pos);
+        long timeout=android.view.ViewConfiguration.getLongPressTimeout();
+        check(timeout>0&&timeout<=5000,"unusual long-press timeout "+timeout);
+        long down=now();MotionEvent d=MotionEvent.obtain(down,down,MotionEvent.ACTION_DOWN,pos.exactCenterX(),pos.exactCenterY(),0);
+        d.setSource(InputDevice.SOURCE_TOUCHSCREEN);check(ui.injectInputEvent(d,true),"long press down");d.recycle();
+        try{SystemClock.sleep(timeout+500);}
+        finally{MotionEvent up=MotionEvent.obtain(down,now(),MotionEvent.ACTION_UP,pos.exactCenterX(),pos.exactCenterY(),0);
+            up.setSource(InputDevice.SOURCE_TOUCHSCREEN);check(ui.injectInputEvent(up,true),"long press up");up.recycle();}
+        for(long stop=now()+7000;now()<stop;){
+            if(selectionToolbar()){out.putString("selected_tile","physical long press "+id+" timeout="+timeout+"; Gallery selection bar is visible");return label;}
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("physical long press did not enter selection: id="+id+" bounds="+pos+" duration="+timeout+" window="+routeSnapshot());
+    }
     String target(boolean v, boolean hold){
         String id="media_"+uri(v).getLastPathSegment();
+        if(v&&hold)return selectPhysicalVideo(id);
         for(long stop=now()+14000;now()<stop;){
             AccessibilityNodeInfo n=get(x-> {
                 if(!gallery(x))return false;
