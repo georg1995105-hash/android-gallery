@@ -67,18 +67,60 @@ object FlatSurfaceInpaint {
                 return f[0] + f[1] * (i % size - cx) / scale + f[2] * (i / size - cy) / scale
             }
             for (i in component) {
-                val rgb = IntArray(3) { prediction(i, it).roundToInt().coerceIn(0, 255) }
-                output[i] = 0xff000000.toInt() or (rgb[0] shl 16) or (rgb[1] shl 8) or rgb[2]
+                val r = prediction(i, 0).roundToInt().coerceIn(0, 255)
+                val g = prediction(i, 1).roundToInt().coerceIn(0, 255)
+                val b = prediction(i, 2).roundToInt().coerceIn(0, 255)
+                output[i] = 0xff000000.toInt() or (r shl 16) or (g shl 8) or b
             }
             restored += component.size
         }
         return restored
     }
 
+    // Quantised affine RGB ramps (screens, scans): all ring samples must agree, not merely the median.
+    // Infer only inside a fully surrounded component. No texture prediction or extrapolation at image edges.
+    private fun certifiedPlane(
+        source: IntArray, ring: List<Int>, size: Int, x0: Int, y0: Int, x1: Int, y1: Int,
+    ): Array<DoubleArray>? {
+        if (x0 == 0 || y0 == 0 || x1 == size - 1 || y1 == size - 1) return null
+        val cx = (x0+x1) * .5; val cy = (y0+y1) * .5
+        val scale = max(x1-x0+1, y1-y0+1).toDouble()
+        val sums = Array(3) { DoubleArray(6) }
+        val step = max(1, ring.size / 128)
+        for (j in ring.indices step step) {
+            val i = ring[j]; val x = (i % size - cx) / scale; val y = (i / size - cy) / scale
+            val v = doubleArrayOf(1.0, x, y); val rgb = source[i]
+            for (row in 0..2) {
+                val a = sums[row]; val r = v[row]
+                for (col in 0..2) a[col] += r * v[col]
+                for (c in 0..2) a[3+c] += r * ((rgb ushr (16-8*c)) and 255)
+            }
+        }
+        val f = Array(3) { c ->
+            solve(Array(3) { j -> doubleArrayOf(sums[j][0], sums[j][1], sums[j][2], sums[j][3+c]) }) ?: return null
+        }
+        val sides = IntArray(4)
+        for (i in ring) {
+            val ix = i % size; val iy = i / size
+            val x = (ix - cx) / scale; val y = (iy - cy) / scale
+            if (ix < x0) sides[0]++
+            if (ix > x1) sides[1]++
+            if (iy < y0) sides[2]++
+            if (iy > y1) sides[3]++
+            val rgb = source[i]
+            for (c in 0..2) {
+                val p = f[c]
+                if (abs(((rgb ushr (16-8*c)) and 255) - (p[0] + p[1]*x + p[2]*y)) > .85) return null
+            }
+        }
+        return if (sides.all { it >= 8 }) f else null
+    }
+
     private fun fitSurface(
         source: IntArray, ring: List<Int>, size: Int, minX: Int, minY: Int, maxX: Int, maxY: Int,
     ): Array<DoubleArray>? {
         if (ring.size < 64) return null
+        certifiedPlane(source, ring, size, minX, minY, maxX, maxY)?.let { return it }
         fun channel(i: Int, ch: Int) = (source[i] ushr (16 - ch * 8)) and 255
         val median = IntArray(3) { ch -> ring.map { channel(it, ch) }.sorted()[ring.size / 2] }
         val inliers = ring.filter { i -> (0..2).all { abs(channel(i, it) - median[it]) <= 12 } }

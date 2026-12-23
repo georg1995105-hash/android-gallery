@@ -250,7 +250,7 @@ private fun GroupCard(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize().background(GalleryColors.SurfaceElevated),
                         )
-                        if (id == g.keep) Text(keepLabel, color = Color.White, fontSize = 11.sp,
+                        if (id == g.keep) Text(keepLabel, color = GalleryColors.Background, fontSize = 11.sp,
                             modifier = Modifier.align(Alignment.TopStart).background(GalleryColors.Accent, RoundedCornerShape(bottomEnd = 6.dp))
                                 .padding(horizontal = 5.dp, vertical = 2.dp))
                         Box(

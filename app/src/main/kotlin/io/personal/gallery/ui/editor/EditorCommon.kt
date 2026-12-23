@@ -69,12 +69,13 @@ private val paletteNames = listOf("Белый", "Чёрный", "Красный"
 
 /** Верхняя строка редактора: закрыть слева, история и сравнение в центре, «Сохранить» справа. */
 @Composable
-fun EditorTopBar(onCancel: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean, actions: @Composable RowScope.() -> Unit) {
+fun EditorTopBar(onCancel: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean,
+    topInset: Boolean = true, actions: @Composable RowScope.() -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(GalleryColors.Background)
-            .statusBarsPadding()
+            .then(if (topInset) Modifier.statusBarsPadding() else Modifier)
             .height(52.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -88,7 +89,7 @@ fun EditorTopBar(onCancel: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean,
         Button(
             onClick = onSave,
             enabled = saveEnabled,
-            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.AccentStrong, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.AccentStrong, contentColor = GalleryColors.Background),
             shape = RoundedCornerShape(20.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             modifier = Modifier.padding(end = 4.dp).testTag("editor_save"),
@@ -157,6 +158,7 @@ fun EditorScaffold(
     panel: @Composable () -> Unit,
     tools: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    reachControls: Boolean = false,
 ) {
     BoxWithConstraints(modifier.fillMaxSize().background(GalleryColors.Background)) {
         val side = maxWidth > maxHeight && maxHeight < 520.dp
@@ -174,12 +176,15 @@ fun EditorScaffold(
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                topBar()
+                // Relocate, rather than overlay, the same controls. The photo and
+                // tools retain their space; the system status inset stays at the top.
+                if (reachControls) Spacer(Modifier.statusBarsPadding()) else topBar()
                 stage(Modifier.weight(1f).fillMaxWidth())
                 // На планшете параметры не растягиваются на всю ширину: компактная колонка по центру.
                 Column(Modifier.fillMaxWidth().animateContentSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Column(Modifier.widthIn(max = 720.dp).fillMaxWidth()) { panel() }
                 }
+                if (reachControls) topBar()
                 tools()
                 Box(Modifier.navigationBarsPadding())
             }

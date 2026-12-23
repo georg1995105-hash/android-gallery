@@ -11,7 +11,8 @@ import android.graphics.RectF
 import io.personal.gallery.core.edit.AdjustMath
 import io.personal.gallery.core.search.EnhanceTiles
 import java.io.Closeable
-import java.nio.FloatBuffer
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -37,11 +38,6 @@ class Enhancer(context: Context, val scale: Int = 2) : Closeable {
         const val MAX_INPUT_X4 = 2 * OVERLAP + 2 * (TILE - 2 * OVERLAP)
 
         fun maxInput(scale: Int) = if (scale >= 4) MAX_INPUT_X4 else MAX_INPUT
-        /**
-         * Доля модели в результате (остальное — точное увеличение). NomosUni SPAN не добавляет лишней фактуры
-         * (tools/enhance), поэтому результат — модель целиком.
-         */
-        const val MODEL_SHARE = 1f
     }
 
     private val session = SmartAssets.session(context, if (scale >= 4) SmartAssets.ENHANCE4 else SmartAssets.ENHANCE, threads = 4)
@@ -59,21 +55,11 @@ class Enhancer(context: Context, val scale: Int = 2) : Closeable {
         try {
             val tiles = EnhanceTiles.plan(src.width, src.height, TILE, OVERLAP)
             val px = IntArray(TILE * TILE)
-            val buf = FloatBuffer.allocate(3 * TILE * TILE)
-            val res = IntArray(ot * ot)
-            val plain = IntArray(if (MODEL_SHARE < 1f) ot * ot else 0)
-            val share = MODEL_SHARE
+            val buf = ByteBuffer.allocateDirect(3 * TILE * TILE * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            val stripe = IntArray(ot * EnhanceOutputRows.ROWS)
             tiles.forEachIndexed { k, t ->
                 if (cancelled()) throw kotlinx.coroutines.CancellationException()
                 src.getPixels(px, 0, TILE, t.x, t.y, TILE, TILE)
-                // Точное увеличение окна — для смешивания с моделью (только если доля модели меньше 1).
-                if (share < 1f) {
-                    val tileBitmap = Bitmap.createBitmap(px, TILE, TILE, Bitmap.Config.ARGB_8888)
-                    val plainTile = Bitmap.createScaledBitmap(tileBitmap, ot, ot, true)
-                    plainTile.getPixels(plain, 0, ot, 0, 0, ot, ot)
-                    plainTile.recycle()
-                    tileBitmap.recycle()
-                }
                 buf.clear()
                 for (c in 0..2) {
                     val shift = 16 - 8 * c
@@ -83,25 +69,21 @@ class Enhancer(context: Context, val scale: Int = 2) : Closeable {
                 OnnxTensor.createTensor(env, buf, longArrayOf(1, 3, TILE.toLong(), TILE.toLong())).use { tensor ->
                     session.run(mapOf(session.inputNames.first() to tensor)).use { result ->
                         val fb = (result[0] as OnnxTensor).floatBuffer
-                        val plane = ot * ot
-                        for (i in 0 until plane) {
-                            val p = if (share < 1f) plain[i] else 0
-                            val r = (fb.get(i) * 255f * share + ((p shr 16) and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
-                            val g = (fb.get(plane + i) * 255f * share + ((p shr 8) and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
-                            val b = (fb.get(2 * plane + i) * 255f * share + (p and 255) * (1 - share)).roundToInt().coerceIn(0, 255)
-                            res[i] = (0xff shl 24) or (r shl 16) or (g shl 8) or b
+                        val left = t.coreLeft
+                        val top = t.coreTop
+                        val width = (min(t.coreRight, w) - left) * s
+                        val height = (min(t.coreBottom, h) - top) * s
+                        val ox = (left - t.x) * s
+                        val oy = (top - t.y) * s
+                        var row = 0
+                        while (width > 0 && row < height) {
+                            if (cancelled()) throw kotlinx.coroutines.CancellationException()
+                            val rows = min(EnhanceOutputRows.ROWS, height - row)
+                            EnhanceOutputRows.pack(fb, ot, ox, oy + row, width, rows, stripe)
+                            out.setPixels(stripe, 0, width, s * left, s * top + row, width, rows)
+                            row += rows
                         }
                     }
-                }
-                // Ядро окна (в пределах исходного снимка) — в результат.
-                val left = t.coreLeft
-                val top = t.coreTop
-                val right = min(t.coreRight, w)
-                val bottom = min(t.coreBottom, h)
-                if (right > left && bottom > top) {
-                    val ox = s * (left - t.x)
-                    val oy = s * (top - t.y)
-                    out.setPixels(res, oy * ot + ox, ot, s * left, s * top, s * (right - left), s * (bottom - top))
                 }
                 progress(k + 1, tiles.size)
             }

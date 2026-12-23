@@ -403,7 +403,7 @@ private fun PermissionScreen(canAsk: Boolean, onRequestAccess: () -> Unit, onOpe
             action = {
                 Button(
                     onClick = onRequestAccess,
-                    colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent, contentColor = GalleryColors.Background),
                 ) { Text(if (canAsk) "Разрешить доступ" else "Открыть настройки") }
                 TextButton(onClick = onOpenFile) { Text("Открыть файл") }
             },

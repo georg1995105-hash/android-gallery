@@ -1,5 +1,7 @@
 package io.personal.gallery.ui.editor.photo
 
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.LocalConfiguration
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
@@ -385,12 +387,22 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     var preparing by remember { mutableStateOf<Job?>(null) }
     /** Подсказка о повторном касании показывается один раз за сеанс редактора. */
     var expandHintShown by remember { mutableStateOf(false) }
+    val config = LocalConfiguration.current
+    val reachSupported = config.smallestScreenWidthDp < 600 &&
+        config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT &&
+        config.screenHeightDp >= 560
+    var reachControls by remember(item.id) { mutableStateOf(false) }
+    val reached = reachSupported && reachControls
+    LaunchedEffect(reachSupported) { if (!reachSupported) reachControls = false }
 
     fun requestExit() {
         if (saving != null || removing != null) return
         if (controller.state.hasUnsavedWork) confirmExit = true else onClose(null)
     }
-    BackHandler(enabled = textEditing == null) { requestExit() }
+    BackHandler(enabled = textEditing == null) {
+        if (reached && saving == null && removing == null && enhancing == 0) reachControls = false
+        else requestExit()
+    }
 
     val source = loaded?.getOrNull()
     val activeJobs by rememberUpdatedState(listOfNotNull(saving, removing, detecting, preparing))
@@ -685,8 +697,9 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         photoDetecting = settings.detecting
     }) {
         EditorScaffold(
+            reachControls = reached,
             topBar = {
-                EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null && removing == null) {
+                EditorTopBar(onCancel = ::requestExit, onSave = ::save, saveEnabled = source != null && saving == null && removing == null, topInset = !reached) {
                     UndoRedoButtons(controller.canUndo, controller.canRedo, saving == null && removing == null,
                         controller::undo, controller::redo)
                     Box(
@@ -724,6 +737,11 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                         onEditText = { startText(it) },
                         onCreateText = { x, y -> startText(null, x, y) },
                         onMaskStroke = { if (settings.autoDetect && !it.erase) detectObject(it) },
+                        onBlankTap = if (reachSupported && tool == null && !comparing &&
+                            textEditing == null && saving == null && removing == null && detecting == null &&
+                            preparing == null && !settings.recoloring && !settings.detecting &&
+                            enhancing == 0 && !confirmExit && saveState == null && reducedPlan == null)
+                            { { reachControls = !reachControls } } else null,
                         modifier = modifier,
                     )
                 }
@@ -889,6 +907,7 @@ private fun PhotoStage(
     onEditText: (Int) -> Unit,
     onCreateText: (Float, Float) -> Unit,
     onMaskStroke: (MaskStroke) -> Unit,
+    onBlankTap: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -999,7 +1018,7 @@ private fun PhotoStage(
             return@BoxWithConstraints
         }
         if (composition) {
-            CompositionView(shown, source, controller, settings, tool, boxW, boxH, editingIndex, onEditText, onCreateText)
+            CompositionView(shown, source, controller, settings, tool, boxW, boxH, editingIndex, onEditText, onCreateText, onBlankTap)
             return@BoxWithConstraints
         }
         val bitmap = shown.bitmap
@@ -1091,6 +1110,7 @@ private fun CompositionView(
     editingIndex: Int?,
     onEditText: (Int) -> Unit,
     onCreateText: (Float, Float) -> Unit,
+    onBlankTap: (() -> Unit)?,
 ) {
     val view = LocalView.current
     val state = controller.state
@@ -1116,6 +1136,11 @@ private fun CompositionView(
     val currentDims by rememberUpdatedState(floatArrayOf(imgW, imgH, fw, fh))
     var rootOffset by remember { mutableStateOf(Offset.Zero) }
 
+    // One observer at the common viewport parent sees every pointer (including a
+    // second finger over the photo). In-frame gestures are never consumed here.
+    val blankTapModifier = if (tool == null && state.texts.isEmpty() && onBlankTap != null)
+        Modifier.idleReachTap(frame, onBlankTap) else Modifier
+    Box(Modifier.fillMaxSize().then(blankTapModifier)) {
     Canvas(
         Modifier
             .fillMaxSize()
@@ -1153,7 +1178,7 @@ private fun CompositionView(
     TextLayer(
         texts = state.texts,
         frame = frame,
-        interactive = tool == null || tool == Tool.TEXT,
+        interactive = (tool == null && state.texts.isNotEmpty()) || tool == Tool.TEXT,
         onCommit = { controller.commit(controller.state.copy(texts = it)) },
         onEdit = onEditText,
         onCreate = { x, y -> if (tool == Tool.TEXT) onCreateText(x, y) },
@@ -1201,6 +1226,39 @@ private fun CompositionView(
                     }
                 },
         )
+    }
+    }
+}
+/** Observe the common viewport, never an overlapping interception layer.
+ * Only one short tap wholly outside the exact drawn frame + safety rim toggles
+ * reach mode. Long press, pan, cancellation or another pointer do not. */
+@Composable
+private fun Modifier.idleReachTap(frame: Rect, onTap: () -> Unit): Modifier {
+    val latestTap by rememberUpdatedState(onTap)
+    val guard = with(LocalDensity.current) { 24.dp.toPx() }
+    return pointerInput(frame, guard) {
+        fun outside(p: Offset): Boolean =
+            p.x >= 0f && p.y >= 0f && p.x < size.width && p.y < size.height &&
+                (p.x < frame.left - guard || p.x > frame.right + guard ||
+                    p.y < frame.top - guard || p.y > frame.bottom + guard)
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Initial)
+            if (!outside(down.position)) return@awaitEachGesture
+            down.consume()
+            var valid = true
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val ch = event.changes.singleOrNull()
+                if (ch == null || ch.id != down.id || ch.isConsumed) break
+                val p = ch.position
+                if ((p-down.position).getDistance() > viewConfiguration.touchSlop ||
+                    !outside(p) || ch.uptimeMillis-down.uptimeMillis > 280L) valid = false
+                if (!ch.pressed) {
+                    if (ch.previousPressed && valid) { ch.consume(); latestTap() }
+                    break
+                }
+            }
+        }
     }
 }
 
@@ -1634,11 +1692,12 @@ private fun PhotoPanel(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(when {
                         !available -> "«Улучшить» недоступно на этом устройстве"
-                        scale == 4 -> "Для маленьких и сжатых фото. На телефоне, с текущими правками"
-                        else -> "Чётче детали. На телефоне, с текущими правками"
+                        long > io.personal.gallery.data.smart.Enhancer.maxInput(scale) -> "Режим модели $scale×. Размер ограничен: ${result(scale)}"
+                        scale == 4 -> "Режим модели 4× · для маленьких и сжатых фото"
+                        else -> "Режим модели 2× · локальная обработка"
                     }, color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(start = 4.dp, end = 8.dp))
                     Button(onClick = { onEnhance(scale) }, enabled = available,
-                        colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+                        colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent, contentColor = GalleryColors.Background),
                         modifier = Modifier.testTag("enhance_start")) { Text("Улучшить", maxLines = 1, softWrap = false) }
                 }
             }
@@ -1736,7 +1795,7 @@ private fun PhotoPanel(
                         Button(
                             onClick = onRemove,
                             enabled = !settings.detecting && state.maskStrokes.any { !it.erase },
-                            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+                            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent, contentColor = GalleryColors.Background),
                             modifier = Modifier.testTag("remove_apply"),
                         ) { Text("Убрать", maxLines = 1, softWrap = false) }
                     }
@@ -1877,7 +1936,7 @@ private fun AdjustPanel(source: EditorSource, controller: EditorController, sett
                 }
             },
             enabled = !settings.detecting && !settings.recoloring && state.maskStrokes.any { !it.erase },
-            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
+            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent, contentColor = GalleryColors.Background),
             modifier = Modifier.testTag("recolor_apply"),
         ) { Text("Перекрасить", maxLines = 1, softWrap = false) }
     }
