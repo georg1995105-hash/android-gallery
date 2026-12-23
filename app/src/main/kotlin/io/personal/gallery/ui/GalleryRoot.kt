@@ -1,5 +1,6 @@
 package io.personal.gallery.ui
 
+import androidx.compose.ui.draw.drawWithContent
 import io.personal.gallery.ui.tools.CleanupScreen
 import io.personal.gallery.ui.tools.LargeFilesScreen
 import android.content.ActivityNotFoundException
@@ -184,7 +185,11 @@ fun GalleryRoot(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier),
+                    .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)
+                    // The overlay below is opaque. Keep the tab alive (scroll,
+                    // selection, saved state) but avoid hidden thumbnail/frosted
+                    // surface draw while a viewer, editor or tool is on top.
+                    .drawWithContent { if (!covered) drawContent() },
             ) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (access == MediaAccess.NONE) {

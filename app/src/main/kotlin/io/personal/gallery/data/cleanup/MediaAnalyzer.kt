@@ -1,5 +1,7 @@
 package io.personal.gallery.data.cleanup
 
+import kotlinx.coroutines.ensureActive
+import io.personal.gallery.data.smart.HeavyWork
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -89,6 +91,8 @@ class MediaAnalyzer(context: Context) {
     private val mutex = Mutex()
 
     private suspend fun run(items: List<MediaItem>) {
+        HeavyWork.awaitIdle()
+        coroutineContext.ensureActive()
         if (!loaded) { load(); loaded = true }
         val byId = items.associateBy { it.id }
         val photos = items.filter { !it.isVideo }
@@ -102,19 +106,24 @@ class MediaAnalyzer(context: Context) {
         val needPhoto = photos.filter { record(it).photo == null }
         publish(true, 0, needPhoto.size, "Сравнение фото")
         needPhoto.forEachIndexed { k, item ->
-            io.personal.gallery.data.smart.HeavyWork.awaitIdle()
+            HeavyWork.awaitIdle()
             if (!coroutineContext.isActive) return
             record(item).photo = runCatching { thumbnailGray(item, 96)?.let { (g, w, h) -> Similarity.fingerprint(g, w, h) } }.getOrNull()
             if (k % 25 == 0) publish(true, k, needPhoto.size, "Сравнение фото")
         }
+        HeavyWork.awaitIdle()
+        coroutineContext.ensureActive()
         // 2. Содержимое файлов одинакового размера (точные копии).
         val sameSize = CleanupGroups.sameSize(items.map { Candidate(it.id, it.isVideo, it.sizeBytes, it.sortTimeMs) }).flatten()
             .mapNotNull { c -> byId[c.id] }.filter { record(it).hash == null }
         sameSize.forEachIndexed { k, item ->
+            HeavyWork.awaitIdle()
             if (!coroutineContext.isActive) return
             record(item).hash = runCatching { sha256(item) }.getOrNull()
             publish(true, k, sameSize.size, "Поиск копий")
         }
+        HeavyWork.awaitIdle()
+        coroutineContext.ensureActive()
         // 3. Видео: кадры только у тех, у кого есть видео близкой длительности.
         val byDuration = videos.filter { it.durationMs > 0 }.sortedBy { it.durationMs }
         val paired = HashSet<Long>()
@@ -126,10 +135,13 @@ class MediaAnalyzer(context: Context) {
         }
         val needVideo = byDuration.filter { it.id in paired && record(it).video == null }
         needVideo.forEachIndexed { k, item ->
+            HeavyWork.awaitIdle()
             if (!coroutineContext.isActive) return
             record(item).video = runCatching { videoFrames(item) }.getOrNull()
             publish(true, k, needVideo.size, "Сравнение видео")
         }
+        HeavyWork.awaitIdle()
+        coroutineContext.ensureActive()
         // 4. Группы.
         val cands = items.map { item ->
             val r = record(item)
@@ -141,6 +153,7 @@ class MediaAnalyzer(context: Context) {
         // 5. Качество кадров только в группах похожих: резкость, экспозиция, лица.
         val members = similar.flatMap { it.ids }.mapNotNull { byId[it] }.filter { record(it).quality == null }
         members.forEachIndexed { k, item ->
+            HeavyWork.awaitIdle()
             if (!coroutineContext.isActive) return
             record(item).quality = runCatching { quality(item) }.getOrNull()
             publish(true, k, members.size, "Выбор лучших кадров")
@@ -153,6 +166,8 @@ class MediaAnalyzer(context: Context) {
             reasons[g.ids[bestIndex]] = ShotScore.reasons(q[bestIndex], q.filterIndexed { i, _ -> i != bestIndex })
             g.copy(keep = g.ids[bestIndex])
         }
+        HeavyWork.awaitIdle()
+        coroutineContext.ensureActive()
         val videoGroups = CleanupGroups.similarVideos(cands, exclude = extraCopies)
         if (!coroutineContext.isActive) return
         runCatching { save(items.map { it.id }.toHashSet()) }
@@ -181,11 +196,15 @@ class MediaAnalyzer(context: Context) {
         return Triple(px, w, h)
     }
 
-    private fun sha256(item: MediaItem): String? {
+    private suspend fun sha256(item: MediaItem): String? {
         val digest = MessageDigest.getInstance("SHA-256")
         resolver.openInputStream(MediaStoreSource.uriOf(item))?.use { input ->
             val buf = ByteArray(1 shl 16)
             while (true) {
+                // Pause even within a large file instead of waiting for its full
+                // hash; cancellation never publishes a partial digest.
+                HeavyWork.awaitIdle()
+                coroutineContext.ensureActive()
                 val n = input.read(buf)
                 if (n < 0) break
                 digest.update(buf, 0, n)

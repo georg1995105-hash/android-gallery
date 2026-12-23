@@ -1,5 +1,7 @@
 package io.personal.gallery
 
+import io.personal.gallery.data.smart.GalleryAnalysisGate
+import io.personal.gallery.data.smart.HeavyWork
 import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -15,6 +17,11 @@ class AppContainer(app: Application) {
     val settings = SettingsStore(app)
     val favorites = FavoritesStore(app)
     val media = MediaRepository(app, favorites)
+    // Keep already-running incremental jobs and caches; pause their expensive
+    // chunks while no main gallery Activity is visible.
+    private val foregroundAnalysis = GalleryAnalysisGate(HeavyWork::begin)
+    internal fun galleryStarted() = foregroundAnalysis.enter()
+    internal fun galleryStopped() = foregroundAnalysis.leave()
     /** «Разобрать»: общий инкрементальный индекс, запускается после первой отрисовки галереи. */
     val analyzer by lazy { io.personal.gallery.data.cleanup.MediaAnalyzer(app) }
     /** Общий индекс поиска: готовится при открытии галереи, независимо от выбранной папки. */

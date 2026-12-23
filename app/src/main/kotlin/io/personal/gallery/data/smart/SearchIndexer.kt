@@ -143,6 +143,8 @@ class SearchIndexer(context: Context) {
     }
 
     private suspend fun run(items: List<MediaItem>) {
+        HeavyWork.awaitIdle()
+        if (!coroutineContext.isActive) return
         ensureLoaded()
         val photos = items.filter { !it.isVideo && !it.ambiguousId }
         val todo = photos.filter { p -> entries[p.id].let { it == null || it.dateModified != p.dateModifiedSec || it.size != p.sizeBytes } }
@@ -155,6 +157,8 @@ class SearchIndexer(context: Context) {
             return
         }
         SmartModelLane.mutex.withLock {
+        HeavyWork.awaitIdle()
+        if (!coroutineContext.isActive) return
         val clip = ClipEncoder(app, meta)
         var ocr: OcrEngine? = null
         try {

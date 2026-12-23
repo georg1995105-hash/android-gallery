@@ -102,6 +102,12 @@ fun ViewerScreen(
     val favoritesKey = if (source.usesFavoritesForOrdering()) favorites else null
     val items = remember(source, library, favoritesKey) { itemsFor(source, library, favorites) }
     val currentOnClose by rememberUpdatedState(onClose)
+    // Full-res decode, playback and editor entry must not compete with the two
+    // optional whole-library indexes. No cancellation or cache reset.
+    DisposableEffect(Unit) {
+        val resumeAnalysis = io.personal.gallery.data.smart.HeavyWork.begin()
+        onDispose { resumeAnalysis() }
+    }
 
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { currentOnClose(null) }
