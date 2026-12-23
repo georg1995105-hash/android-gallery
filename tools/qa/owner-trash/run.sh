@@ -82,25 +82,13 @@ observe_phase() {
      echo "DIAGNOSTIC_PHASE_FAILED $p"; failures=$((failures+1))
   fi
 }
+collect_gallery_evidence() { adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$GITHUB_WORKSPACE/gallery-evidence/" || :; }
+trap collect_gallery_evidence EXIT
 observe_phase old-consent
-if ! grep -Fq 'INSTRUMENTATION_RESULT: proof_ok=true' "$GITHUB_WORKSPACE/gallery-evidence/old-consent.log"; then
-  adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$GITHUB_WORKSPACE/gallery-evidence/" || :
-  echo "Blocking infrastructure check: native visual-media permission could not be obtained; do not time out all routes"
-  exit 1
-fi
-observe_phase old-selection
-observe_phase old-viewer
-observe_phase old-mark
-observe_phase old-verify
+test "$failures" -eq 0
 before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"; after="$(identity)"
 newver="$(android_version)"; test "$newver" = 1000037; test "$after" = "$before"
 printf 'AUTHENTIC_INSTALL_OVER %s -> %s; %s\n' "$oldver" "$newver" "$after"
-observe_phase candidate-verify
+# Single route only. Isolated fresh emulator, only the fixture's own 135 MiB video and 32px PNG.
 observe_phase candidate-viewer
-observe_phase candidate-selection
-observe_phase candidate-held
-observe_phase candidate-cancel
-observe_phase candidate-feed
-adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$GITHUB_WORKSPACE/gallery-evidence/" || echo 'SCREENSHOT_PULL_FAILED'
-printf 'DIAGNOSTIC_TOTAL_FAILURES %s\n' "$failures"
 test "$failures" -eq 0

@@ -144,7 +144,7 @@ public final class Proof extends Instrumentation {
         return false;
     }
     AccessibilityNodeInfo find(AccessibilityNodeInfo n,Predicate<AccessibilityNodeInfo> p,int depth){
-        if(n==null || depth>35)return null;
+        if(n==null || depth>35 || !n.refresh())return null;
         if(n.isVisibleToUser()&&p.test(n))return n;
         for(int i=0;i<n.getChildCount();i++){AccessibilityNodeInfo found=find(n.getChild(i),p,depth+1);if(found!=null)return found;}
         return null;
@@ -169,14 +169,29 @@ public final class Proof extends Instrumentation {
     AccessibilityNodeInfo activeRoot(){
         try{
             java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=ui.getWindows();
-            if(windows!=null)for(int mode=0;mode<2;mode++)for(android.view.accessibility.AccessibilityWindowInfo w:windows){
-                if(w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)continue;
-                if(!(mode==0?w.isFocused():w.isActive()))continue;
-                AccessibilityNodeInfo n=w.getRoot();if(n!=null)return n;
+            if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                if(!w.isActive()||!w.isFocused())continue;
+                AccessibilityNodeInfo n=w.getRoot();if(n!=null && n.refresh())return n;
             }
         }catch(IllegalStateException unavailable){/* fallback to active root below */}
-        return ui.getRootInActiveWindow();
+        AccessibilityNodeInfo r=ui.getRootInActiveWindow();return r!=null&&r.refresh()?r:null;
     }
+    boolean closeLabImmersiveTip(){
+        if(!"io.personal.gallery.fixture".equals(ctx.getPackageName()) ||
+           !(android.os.Build.FINGERPRINT.contains("generic")||android.os.Build.MODEL.contains("sdk")||android.os.Build.HARDWARE.contains("ranchu")))return false;
+        for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows()){
+            if(w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM||!w.isActive()||!w.isFocused())continue;
+            AccessibilityNodeInfo r=w.getRoot();if(r==null||!"android".equals(str(r.getPackageName())))continue;
+            AccessibilityNodeInfo title=find(r,x->rid(x).equals("immersive_cling_title")&&str(x.getText()).equals("Viewing full screen"),0);
+            AccessibilityNodeInfo ok=find(r,x->rid(x).equals("ok")&&"android.widget.Button".equals(str(x.getClassName()))&&str(x.getText()).equals("Got it"),0);
+            if(title!=null&&ok!=null&&ok.isEnabled()&&ok.isClickable()){
+                out.putString("system_tutorial","actual first-use immersive help; Android Got it; NOT the media consent");
+                return ok.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+        return false;
+    }
+
     void startRealGallery() throws Exception {
         check("io.personal.gallery".equals(gallery)&&"io.personal.gallery.fixture".equals(ctx.getPackageName()),"not the isolated Gallery fixture");
         boolean ok=false;String activity="",line;
@@ -685,9 +700,17 @@ public final class Proof extends Instrumentation {
     }
     boolean waitForTrashConsent(boolean allow, boolean strict){
         for(long stop=now()+10000;now()<stop;){
+            if(closeLabImmersiveTip()){ SystemClock.sleep(120); continue; }
+            AccessibilityNodeInfo top=activeRoot();
+            if(top==null||!mediaDialog(top)){ SystemClock.sleep(75); continue; }
             AccessibilityNodeInfo dialog=get(x->mediaDialog(x)&&(str(x.getText()).toLowerCase(Locale.ROOT).contains("trash")||str(x.getText()).toLowerCase(Locale.ROOT).contains("корзин")));
             AccessibilityNodeInfo btn=get(x->mediaDialog(x)&&(allow?has(x,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(x,"button2","negative","Cancel","Отмена","Deny","Не разрешать")));
-            if(dialog!=null&&btn!=null){ touch(btn,false);return true; }
+            String filename=allow?"gallery-qa-external-135.mp4":"gallery-qa-external.png";
+            AccessibilityNodeInfo ownThumb=find(top,x->mediaDialog(x)&&filename.equals(str(x.getContentDescription())),0);
+            if(dialog!=null&&btn!=null&&ownThumb!=null&&btn.getWindowId()==top.getWindowId()&&dialog.getWindowId()==top.getWindowId()){
+                check("io.personal.gallery.fixture".equals(ctx.getPackageName()) && state(allow)==0 && normalVisible(allow),"not an active, fixture-owned synthetic row");
+                evidence("native-trash-consent");touch(btn,false);return true;
+            }
             scan(activeRoot(),0); if(!strict && seenZero)return false; SystemClock.sleep(75);
         }
         throw new AssertionError("no Android MediaProvider trash confirmation; never auto-grant or treat missing consent as pass");
