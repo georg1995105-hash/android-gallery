@@ -15,4 +15,6 @@
         <item name="android:windowSplashScreenBackground">@color/graphite_background</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
+    <!-- Keep the pre-Android 12 launcher theme identical to the existing Gallery theme. -->
+    <style name="Theme.Gallery.Launcher" parent="@style/Theme.Gallery" />
 </resources>
