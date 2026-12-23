@@ -29,22 +29,35 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/gallery-under-test"
           sha256sum -c apk-sha256.txt
+      - name: Fetch already owner-signed 36 from its immutable run; no signing or deployment
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          repository: georg1995105-hash/android-gallery
+          run-id: 51284860339
+          name: gallery-personal-36
+          path: ${{ runner.temp }}/gallery-historical-36
+      - name: Verify the immutable signed historical candidate digest
+        run: |
+          cd "$RUNNER_TEMP/gallery-historical-36"
+          sha256sum -c apk-sha256.txt
       - name: Enable the isolated AVD and prepare synthetic-video generator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           if ! command -v ffmpeg >/dev/null; then sudo apt-get -qy update && sudo apt-get -qy install --no-install-recommends ffmpeg; fi
-      - name: Screen-level trash proof with published .31 and external-UID media
+      - name: Signed .36-to-.37 selection, photo safety and held gesture on isolated Android 17
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
+          system-image-api-level: "37.0"
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: GALLERY_EXPECTED_VERSION_CODE=1000037 bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-37.apk"
+          script: GALLERY_AVD_API=37 GALLERY_EXPECTED_VERSION_CODE=1000037 bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-37.apk"
       - name: Save synthetic-only screens, accessibility UI dump and independent per-route evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -667,7 +667,7 @@ public final class Proof extends Instrumentation {
     }
     void observe(String s){
         String t=s.toLowerCase(Locale.ROOT);
-        if(t.contains("выполнено для 0 из 1"))seenZero=true;
+        if(t.contains("выполнено для 0 из 1")||t.contains("android не переместил файлы в корзину"))seenZero=true;
         if(t.contains("перемещено в корзину")||t.contains("перемещён в корзину")||t.contains("перемещен в корзину"))seenSuccess=true;
     }
     void scan(AccessibilityNodeInfo n,int d){
@@ -702,7 +702,7 @@ public final class Proof extends Instrumentation {
         for(long stop=now()+10000;now()<stop;){
             if(closeLabImmersiveTip()){ SystemClock.sleep(120); continue; }
             AccessibilityNodeInfo top=activeRoot();
-            if(top==null||!mediaDialog(top)){ SystemClock.sleep(75); continue; }
+            if(top==null||!mediaDialog(top)){ scan(top,0); if(!strict && seenZero)return false; SystemClock.sleep(75); continue; }
             AccessibilityNodeInfo dialog=get(x->mediaDialog(x)&&(str(x.getText()).toLowerCase(Locale.ROOT).contains("trash")||str(x.getText()).toLowerCase(Locale.ROOT).contains("корзин")));
             AccessibilityNodeInfo btn=get(x->mediaDialog(x)&&(allow?has(x,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(x,"button2","negative","Cancel","Отмена","Deny","Не разрешать")));
             String filename=allow?"gallery-qa-external-135.mp4":"gallery-qa-external.png";

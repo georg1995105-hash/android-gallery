@@ -15,8 +15,9 @@ sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
 bt="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
 jarfile="$sdk/platforms/android-35/android.jar"; test -f "$jarfile"
 base_url="https://github.com/georg1995105-hash/android-gallery/releases/download/personal-v0.1.31/gallery-stable.apk"
-curl -fsSL --retry 2 "$base_url" -o "$work/base.apk"
-echo "d90ffd863acac9d5680e0a732a643da1058951a34fe70ce4caca64303e199e94  $work/base.apk" | sha256sum -c -
+baseline="$RUNNER_TEMP/gallery-historical-36/gallery-personal-36.apk"
+test -f "$baseline"; (cd "$RUNNER_TEMP/gallery-historical-36" && sha256sum -c apk-sha256.txt)
+cp "$baseline" "$work/base.apk"
 app=io.personal.gallery
 verify="$root/../../signing/verify_personal_apk.py"
 # Exactly the same public verifier and pinned signer used by the normal owner build.
@@ -45,7 +46,7 @@ jar cf "$work/classes.jar" -C "$work/classes" .
 keytool -genkeypair -noprompt -keystore "$work/fixture.p12" -storetype PKCS12 -storepass fixture-only -keypass fixture-only -alias synthetic -keyalg RSA -keysize 2048 -validity 30 -dname CN=Gallery-QA-Fixture >/dev/null 2>&1
 "$bt/apksigner" sign --ks "$work/fixture.p12" --ks-pass pass:fixture-only --key-pass pass:fixture-only --out "$work/fixture.apk" "$work/aligned.apk"
 adb install -r "$work/fixture.apk"; adb install -r "$work/base.apk"
-oldver="$(android_version)"; echo "Installed baseline package=$app versionCode=$oldver"; test "$oldver" = 1000031
+oldver="$(android_version)"; echo "Installed baseline package=$app versionCode=$oldver"; test "$oldver" = 1000036
 phase() {
   local p="$1"
   adb shell am instrument -w -e phase "$p" -e gallery "$app" io.personal.gallery.fixture/.Proof | tr -d '\r' | tee "$work/$p.log"
@@ -84,11 +85,15 @@ observe_phase() {
 }
 collect_gallery_evidence() { adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$GITHUB_WORKSPACE/gallery-evidence/" || :; }
 trap collect_gallery_evidence EXIT
-observe_phase old-consent
-test "$failures" -eq 0
+require_fixture_phase() { observe_phase "$1"; test "$failures" -eq 0; }
+require_fixture_phase old-consent
+require_fixture_phase old-selection
+require_fixture_phase old-mark
+require_fixture_phase old-verify
 before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"; after="$(identity)"
 newver="$(android_version)"; test "$newver" = 1000037; test "$after" = "$before"
 printf 'AUTHENTIC_INSTALL_OVER %s -> %s; %s\n' "$oldver" "$newver" "$after"
-# Single route only. Isolated fresh emulator, only the fixture's own 135 MiB video and 32px PNG.
-observe_phase candidate-viewer
-test "$failures" -eq 0
+require_fixture_phase candidate-verify
+require_fixture_phase candidate-selection
+require_fixture_phase candidate-held
+require_fixture_phase candidate-cancel
