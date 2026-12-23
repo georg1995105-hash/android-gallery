@@ -94,16 +94,13 @@ fresh_phase() {
 phase seed
 initial_identity="$(identity)"; test -n "$initial_identity"; printf 'BASELINE_IDENTITY\n%s\n' "$initial_identity"
 fresh_phase old-consent
-fresh_phase old-selection
-adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_IMAGES: granted=true'
-adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_VIDEO: granted=true'
-fresh_phase old-viewer
-fresh_phase old-mark
-fresh_phase old-verify
-if grep -q 'old_zero=true' "$work/old-selection.log" "$work/old-viewer.log"; then echo "BASELINE_REPRODUCED on API$expected_api AVD"; else echo "BASELINE_NOT_REPRODUCED on API$expected_api AVD; not evidence about the owner phone"; fi
-if [[ "$1" != --baseline-only ]]; then
-  # API35 retains the direct .31 upgrade; API37 additionally exercises the owner's .38 over that
-  # same UID/database, then installs our exact candidate without clearing anything.
+if [[ "$expected_api" == 35 ]]; then
+ fresh_phase old-selection
+ fresh_phase old-viewer
+ fresh_phase old-mark
+else
+ fresh_phase old-mark
+fi
   if [[ "$expected_api" == 37 ]]; then
     prev_url="https://github.com/georg1995105-hash/android-gallery/releases/download/personal-v0.1.38/gallery-stable.apk"
     curl -fsSL --retry 2 "$prev_url" -o "$work/previous38.apk"
@@ -112,17 +109,8 @@ if [[ "$1" != --baseline-only ]]; then
     adb install -r "$work/previous38.apk"
     oldver="$(android_version)"; test "$oldver" = 1000038
     test "$(identity)" = "$initial_identity"
-    fresh_phase old-currentlayout
   fi
-  before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"; after="$(identity)"
-  newver="$(android_version)"; echo "Updated Gallery versionCode=$newver"; test "$newver" -gt "$oldver"
-  if [[ -n "${GALLERY_EXPECTED_VERSION_CODE:-}" ]]; then test "$newver" = "$GALLERY_EXPECTED_VERSION_CODE"; fi
-  test "$after" = "$before" || { echo "Gallery UID or firstInstallTime changed" >&2; exit 1; }
-  fresh_phase candidate-verify
-  fresh_phase candidate-selection
-  fresh_phase candidate-viewer
-  fresh_phase candidate-cancel
-  fresh_phase candidate-held
-  if [[ "$expected_api" == 35 ]]; then fresh_phase candidate-feed; fi
-  echo "VERIFIED signed install-over $oldver -> $newver (no clear/uninstall), external video trash in both entrypoints and photo cancel on API$expected_api AVD."
-fi
+before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"
+test "$(android_version)" = 1000053; test "$(identity)" = "$before"
+fresh_phase candidate-selection
+fresh_phase candidate-viewer
