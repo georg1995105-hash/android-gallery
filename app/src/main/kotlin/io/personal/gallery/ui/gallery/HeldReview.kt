@@ -64,15 +64,21 @@ internal class HeldSession(
     var drag by mutableStateOf(Offset.Zero)
         private set
     var minimumTravel = Float.POSITIVE_INFINITY
+    private fun insideBadge(bounds: Rect?, point: Offset): Boolean {
+        if (bounds == null || bounds.width <= 0f || bounds.height <= 0f) return false
+        val normalized = Offset((point.x-bounds.center.x)/(bounds.width*.5f),
+            (point.y-bounds.center.y)/(bounds.height*.5f))
+        return normalized.getDistanceSquared() <= 1f
+    }
     var upper: Rect? = null
     var lower: Rect? = null
     override fun hitTarget(pointInRoot: Offset?, delta: Offset, inferred: HoldReview.Choice): HoldReview.Choice {
         drag = delta
         if (pointInRoot == null || !ready || item == null || kotlin.math.abs(delta.y) < minimumTravel) return HoldReview.Choice.NEUTRAL
         return when {
-            delta.y < 0 && upper?.contains(pointInRoot) == true && inferred != HoldReview.Choice.KEEP ->
+            delta.y < 0 && insideBadge(upper, pointInRoot) && inferred != HoldReview.Choice.KEEP ->
                 HoldReview.Choice.TRASH
-            delta.y > 0 && lower?.contains(pointInRoot) == true -> HoldReview.Choice.KEEP
+            delta.y > 0 && insideBadge(lower, pointInRoot) -> HoldReview.Choice.KEEP
             else -> HoldReview.Choice.NEUTRAL
         }
     }
@@ -165,20 +171,20 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             if (session.ready) Box(Modifier.size(0.dp).testTag("hold_frame_ready"))
             SideEffect { session.minimumTravel = with(density) { 22.dp.toPx() } }
             HeldTarget(true, session.direction == HoldReview.Choice.TRASH, Modifier.align(Alignment.TopCenter)
-                .padding(top = 8.dp).onGloballyPositioned { session.upper = it.boundsInRoot() })
+                .padding(top = 8.dp)) { session.upper = it }
             HeldTarget(false, session.direction == HoldReview.Choice.KEEP, Modifier.align(Alignment.BottomCenter)
-                .navigationBarsPadding().padding(bottom = 8.dp).onGloballyPositioned { session.lower = it.boundsInRoot() })
+                .navigationBarsPadding().padding(bottom = 8.dp)) { session.lower = it }
         }
     }
 }
 
 @Composable
-private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier) {
+private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier, bounds: (Rect) -> Unit) {
     val scale by animateFloatAsState(if (active) 1.12f else 1f, label="heldTarget")
     val bg = when { active && trash -> Color(0xffd73545); active -> Color(0xff52647c); else -> Color(0xe52c3038) }
     Box(modifier.size(width=72.dp, height=54.dp).testTag(if (trash) "hold_trash" else "hold_keep"),
         contentAlignment=Alignment.Center) {
-        Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.size(48.dp)
+        Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.size(48.dp).onGloballyPositioned { bounds(it.boundsInRoot()) }
             .background(bg, CircleShape).border(1.dp,Color.White.copy(alpha=.32f),CircleShape), contentAlignment=Alignment.Center) {
             Icon(if (trash) Icons.Outlined.Delete else Icons.Filled.Close,
                 contentDescription=if (trash) "В корзину" else "Оставить", tint=Color.White, modifier=Modifier.size(24.dp))
@@ -192,7 +198,7 @@ private fun HeldVideo(uri: android.net.Uri, onFrame: () -> Unit, onAspect: (Floa
     val owner = LocalLifecycleOwner.current
     val frame by rememberUpdatedState(onFrame)
     val ratio by rememberUpdatedState(onAspect)
-    val player = remember(uri) { ExoPlayer.Builder(app).build() }
+    val player = remember(uri, owner) { ExoPlayer.Builder(app).build() }
     var hasFrame by remember(uri) { mutableStateOf(false) }
     DisposableEffect(player, owner) {
         val listener = object : Player.Listener {

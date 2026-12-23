@@ -154,6 +154,7 @@ private suspend fun AwaitPointerEventScope.trackPreview(
     val threshold = maxOf(64.dp.toPx(), viewConfiguration.touchSlop * 3f)
     val lateralThreshold = maxOf(32.dp.toPx(), viewConfiguration.touchSlop * 2f)
     var stayedStill = true
+    var hovered = HoldReview.Choice.NEUTRAL
     var verticalIntent = false
     var committed = HoldReview.Choice.NEUTRAL
     var select = false
@@ -171,10 +172,11 @@ private suspend fun AwaitPointerEventScope.trackPreview(
             ch.consume()
             callbacks.onPreviewDirection(direction)
             if (released) {
-                committed = direction
+                committed = if (direction == hovered) direction else HoldReview.Choice.NEUTRAL
                 select = stayedStill
                 return null
             }
+            hovered = direction
             if (!ch.pressed) return null
             if (allowRange && !verticalIntent && abs(delta.x) >= lateralThreshold && abs(delta.x) > abs(delta.y) * 1.5f) {
                 return ch.position // Continue the established range-selection gesture, never trash.
