@@ -159,9 +159,11 @@ fun MediaGrid(
             state = state,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(if (review.item != null) 12.dp else 0.dp)
                 .testTag("media_grid")
-                .mediaGridGestures(state, callbacks, frameScope, edgePx, maxSpeed),
+                // Keep DOWN, every MOVE and UP on the same outer node. Only the
+                // visual child layer changes when the held card appears.
+                .mediaGridGestures(state, callbacks, frameScope, edgePx, maxSpeed)
+                .blur(if (review.item != null) 12.dp else 0.dp),
             horizontalArrangement = Arrangement.spacedBy(GAP),
             verticalArrangement = Arrangement.spacedBy(GAP),
         ) {

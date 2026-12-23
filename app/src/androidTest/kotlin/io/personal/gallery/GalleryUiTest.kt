@@ -234,11 +234,17 @@ class GalleryUiTest {
         assertTrue(upper.y < card.top - bounds.top && lower.y > card.bottom - bounds.top)
         grid.performTouchInput { for (i in 1..8) moveTo(start+(upper-start)*(i/8f)) }
         compose.mainClock.advanceTimeBy(400)
+        val atTop = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Карточка следует за пальцем вверх", card.center.y - atTop.center.y > bounds.height * .08f)
         val graphic = compose.onNodeWithTag("hold_trash").captureToImage().asAndroidBitmap()
         val red = graphic.getPixel((graphic.width*.68f).toInt(), graphic.height/2)
         assertTrue("Активная корзина должна быть красной", Color.red(red) > Color.green(red)*1.6f)
         captureSyntheticLayout("gallery-held-trash-qa.png")
-        grid.performTouchInput { for(i in 1..8) moveTo(upper+(lower-upper)*(i/8f)); up() }
+        grid.performTouchInput { for(i in 1..8) moveTo(upper+(lower-upper)*(i/8f)) }
+        compose.mainClock.advanceTimeBy(100)
+        val atBottom = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Тот же палец ведёт ту же карточку вниз", atBottom.center.y - atTop.center.y > bounds.height * .16f)
+        grid.performTouchInput { up() }
         compose.onNodeWithTag("hold_review").assertDoesNotExist()
         assertEquals(FIXTURES, countFixtures())
     }

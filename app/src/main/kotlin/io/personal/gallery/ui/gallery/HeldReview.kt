@@ -143,7 +143,11 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             val h = minOf(maxHeight * .54f, 440.dp, minOf(maxWidth * .74f, 420.dp) / safeAspect)
             val w = h * safeAspect
             val radius = RoundedCornerShape(22.dp)
-            val maxNudge = with(density) { 22.dp.toPx() }
+            // The card follows the real pointer at 1:1, not a 22dp parallax nudge.
+            // Clamp at the viewport, not at an arbitrary gesture distance. Targets
+            // are stationary siblings, hit-tested by the actual finger in root space.
+            val travelX = with(density) { ((maxWidth - w) / 2f).toPx().coerceAtLeast(0f) }
+            val travelY = with(density) { ((maxHeight - h) / 2f).toPx().coerceAtLeast(0f) }
             val px = with(density) { maxOf(w, h).roundToPx() }.coerceIn(192, 1280)
             val uri = remember(item) { MediaStoreSource.uriOf(item) }
             val requests = remember(uri, thumbPx, px) {
@@ -151,8 +155,8 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
             }
             var failed by remember { mutableStateOf(emptySet<ThumbRequest>()) }
             Box(Modifier.align(Alignment.Center)
-                .offset { IntOffset((session.drag.x * .10f).coerceIn(-maxNudge, maxNudge).roundToInt(),
-                    (session.drag.y * .14f).coerceIn(-maxNudge, maxNudge).roundToInt()) }
+                .offset { IntOffset(session.drag.x.coerceIn(-travelX, travelX).roundToInt(),
+                    session.drag.y.coerceIn(-travelY, travelY).roundToInt()) }
                 .size(w,h).shadow(16.dp, radius).clip(radius)
                 .background(Color(0xff17191d)).border(1.dp, Color.White.copy(alpha=.20f),radius)
                 .testTag("hold_review_card").semantics { contentDescription = "Предпросмотр медиа" }, contentAlignment = Alignment.Center) {
