@@ -94,6 +94,7 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
         FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onContentAlbum = { category = it }, onTool = onTool)
     } else {
         BackHandler { open = null }
+        val albums = rememberContentFolders(current)
         MediaCollectionScreen(
             source = current,
             title = titleOf(current),
@@ -102,7 +103,10 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
             menu = menu,
             onOpen = onOpen,
             reveal = reveal,
-            header = { if (current != MediaSource.AllVideos) ContentAlbumRow { category = it } },
+            leadingCount = albums.size,
+            leadingCell = { index, thumbPx ->
+                ContentFolderTile(albums[index], thumbPx) { category = it }
+            },
             empty = {
                 EmptyState(
                     Icons.Outlined.FolderOff,
@@ -141,6 +145,7 @@ private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpen
             }
         }
     }
+    val albums = rememberContentFolders(null)
     val config = LocalConfiguration.current
     val columns = if (config.smallestScreenWidthDp >= 600) (config.screenWidthDp / 200).coerceIn(3, 5) else 2
     val cellPx = with(LocalDensity.current) { (config.screenWidthDp.dp / columns).toPx() }.toInt()
@@ -178,10 +183,15 @@ private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpen
                             }
                         }
                     }
-                    item(key = "content_albums", span = { GridItemSpan(maxLineSpan) }) {
-                        ContentAlbumRow(onContentAlbum)
+                    // Aggregate, virtual and physical folders share the same scrolling grid.
+                    val before = cards.indexOfFirst { it.source is MediaSource.Bucket }.let { if (it < 0) cards.size else it }
+                    items(cards.take(before), key = { it.source.toString() }) { card ->
+                        FolderCardView(card, thumbPx) { onOpenFolder(card.source) }
                     }
-                    items(cards, key = { it.source.toString() }) { card ->
+                    items(albums, key = { "album:" + it.album.id }) { album ->
+                        ContentFolderTile(album, thumbPx, onContentAlbum)
+                    }
+                    items(cards.drop(before), key = { it.source.toString() }) { card ->
                         FolderCardView(card, thumbPx) {
                         val bucket = card.source as? MediaSource.Bucket
                         if (smart && bucket != null) container.settings.openFolder(bucket.bucketId)
@@ -199,28 +209,30 @@ private fun FolderCardView(card: FolderCard, thumbPx: Int, onClick: () -> Unit) 
     val countText = remember(card.count, card.sizeBytes) {
         "${RuFormats.plural(card.count, "файл", "файла", "файлов")} · ${RuFormats.size(card.sizeBytes)}"
     }
-    Column(
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "${card.title}, $countText" }
-            .testTag("folder_${card.title}"),
-    ) {
-        AsyncImage(
-            model = remember(card.cover.id, card.cover.dateModifiedSec, thumbPx) {
-                ThumbRequest(MediaStoreSource.uriOf(card.cover), card.cover.dateModifiedSec, thumbPx)
-            },
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(GalleryColors.Surface),
-        )
+    FolderTile(card.title, countText, card.cover, Icons.Outlined.Folder, thumbPx, "folder_" + card.title, onClick)
+}
+
+/** The same cover, caption, density and accessibility for physical and virtual folders. */
+@Composable
+private fun FolderTile(title: String, subtitle: String, cover: MediaItem?,
+    icon: androidx.compose.ui.graphics.vector.ImageVector, thumbPx: Int, tag: String, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+        .semantics(mergeDescendants = true) { contentDescription = listOf(title, subtitle).filter { it.isNotBlank() }.joinToString(", ") }
+        .testTag(tag)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))
+            .background(GalleryColors.Surface), contentAlignment = Alignment.Center) {
+            if (cover != null) {
+                val request = remember(cover.volume, cover.id, cover.dateModifiedSec, thumbPx) {
+                    ThumbRequest(MediaStoreSource.uriOf(cover), cover.dateModifiedSec, thumbPx)
+                }
+                AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize())
+            } else Icon(icon, contentDescription = null, tint = GalleryColors.MutedText, modifier = Modifier.size(32.dp))
+        }
         Spacer(Modifier.height(6.dp))
-        Text(card.title, color = GalleryColors.PrimaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(countText, color = GalleryColors.MutedText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = GalleryColors.PrimaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (subtitle.isNotBlank()) Text(subtitle, color = GalleryColors.MutedText, fontSize = 12.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -248,39 +260,56 @@ private fun ToolCard(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
 
 private data class AlbumShortcut(val id: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
+private val albumShortcuts = listOf(
+    AlbumShortcut("DOCUMENTS", "Документы", Icons.Outlined.Description),
+    AlbumShortcut("FACE_GROUPS", "По лицам", Icons.Outlined.Face),
+    AlbumShortcut("SCREENSHOTS", "Снимки экрана", Icons.Outlined.CropFree),
+    AlbumShortcut("PEOPLE", "Фото с людьми", Icons.Outlined.People),
+)
+private data class ContentFolder(val album: AlbumShortcut, val cover: MediaItem? = null, val count: Int? = null)
+private val neutralFolders = albumShortcuts.map { ContentFolder(it) }
+
 @Composable
-private fun ContentAlbumRow(open: (String) -> Unit) {
-    val narrow = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.4f
-    val shortcuts = remember { listOf(
-        AlbumShortcut("DOCUMENTS", "Документы", Icons.Outlined.Description),
-        AlbumShortcut("FACE_GROUPS", "По лицам", Icons.Outlined.Face),
-        AlbumShortcut("SCREENSHOTS", "Снимки экрана", Icons.Outlined.CropFree),
-        AlbumShortcut("PEOPLE", "Фото с людьми", Icons.Outlined.People),
-    ) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Умные альбомы", fontSize = 17.sp)
-        shortcuts.chunked(if (narrow) 1 else 2).forEach { group ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                group.forEach { album ->
-                    androidx.compose.material3.Surface(
-                        onClick = { open(album.id) }, shape = RoundedCornerShape(18.dp),
-                        color = GalleryColors.SurfaceElevated,
-                        modifier = Modifier.weight(1f).testTag("content_album_" + album.id.lowercase()),
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(GalleryColors.Accent.copy(alpha = .14f)),
-                                contentAlignment = Alignment.Center) {
-                                Icon(album.icon, contentDescription = null, tint = GalleryColors.Accent, modifier = Modifier.size(20.dp))
-                            }
-                            Text(album.title, fontSize = 15.sp)
-                        }
+private fun rememberContentFolders(parent: MediaSource?): List<ContentFolder> {
+    val container = LocalAppContainer.current
+    val library by container.media.library.collectAsStateWithLifecycle()
+    val ix = container.searchIndex
+    val state by ix.state.collectAsStateWithLifecycle()
+    if (parent == MediaSource.AllVideos) return emptyList()
+    val all = library.items
+    val scope = remember(parent, all) {
+        when (parent) {
+            is MediaSource.Bucket -> all.filter { it.bucketId == parent.bucketId }
+            MediaSource.AllPhotos -> all.filterNot { it.isVideo }
+            else -> all
+        }
+    }
+    // Only the existing local general-content index; never start face processing just to draw a cover.
+    androidx.compose.runtime.LaunchedEffect(library.loaded, all) { if (library.loaded) ix.start(all) }
+    return androidx.compose.runtime.key(parent, all) {
+        val folders by androidx.compose.runtime.produceState(neutralFolders, scope, state.running to (state.indexed / 200)) {
+            if (library.loaded) {
+                val byId = scope.associateBy { it.id }
+                value = albumShortcuts.map { shortcut ->
+                    val category = io.personal.gallery.core.search.ContentAlbum.entries.find { it.name == shortcut.id }
+                    if (category == null) ContentFolder(shortcut)
+                    else {
+                        // contentAlbum already excludes ambiguous IDs on separate volumes.
+                        val matches = ix.contentAlbum(category, scope, all)
+                        ContentFolder(shortcut, matches.firstNotNullOfOrNull { byId[it] }, matches.size)
                     }
                 }
             }
         }
+        folders
     }
+}
+
+@Composable
+private fun ContentFolderTile(folder: ContentFolder, thumbPx: Int, open: (String) -> Unit) {
+    val subtitle = folder.count?.let { RuFormats.plural(it, "файл", "файла", "файлов") }.orEmpty()
+    FolderTile(folder.album.title, subtitle, folder.cover, folder.album.icon, thumbPx,
+        "content_album_" + folder.album.id.lowercase()) { open(folder.album.id) }
 }
 
 @Composable

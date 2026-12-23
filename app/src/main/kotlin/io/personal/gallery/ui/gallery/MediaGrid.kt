@@ -90,6 +90,8 @@ fun MediaGrid(
     sizeLabels: Boolean = false,
     revealId: Long? = null,
     onRevealHandled: () -> Unit = {},
+    leadingCount: Int = 0,
+    leadingCell: @Composable (Int, Int) -> Unit = { _, _ -> },
     onReviewTrash: ((MediaItem) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -139,10 +141,10 @@ fun MediaGrid(
         if (!selection.dragging) selection.retain { it in model.order }
     }
 
-    LaunchedEffect(revealId, model) {
+    LaunchedEffect(revealId, model, leadingCount) {
         val id = revealId ?: return@LaunchedEffect
         val index = model.entryIndexOf(id)
-        if (index >= 0 && state.layoutInfo.visibleItemsInfo.none { it.key == id }) state.scrollToItem(index)
+        if (index >= 0 && state.layoutInfo.visibleItemsInfo.none { it.key == id }) state.scrollToItem(leadingCount + index)
         onRevealHandled()
     }
 
@@ -165,6 +167,10 @@ fun MediaGrid(
             horizontalArrangement = Arrangement.spacedBy(GAP),
             verticalArrangement = Arrangement.spacedBy(GAP),
         ) {
+            // Folder keys are strings; media hit testing only accepts actual media identifiers.
+            items(count = leadingCount, key = { "virtual-folder-cell:$it" }, contentType = { "folder" }) {
+                leadingCell(it, thumbPx)
+            }
             items(
                 count = model.entries.size,
                 key = { model.entries[it].key },
