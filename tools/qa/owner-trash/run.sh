@@ -10,7 +10,20 @@ serial="$(adb get-serialno | tr -d '\r')"; bootq="$(adb shell getprop ro.boot.qe
 expected_api="${GALLERY_AVD_API:-35}"
 [[ "$expected_api" == 35 || "$expected_api" == 37 ]] || exit 2
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$expected_api"
-root="$(cd "$(dirname "$0")" && pwd)"; work="$(mktemp -d)"; trap 'rm -rf -- "$work"' EXIT
+root="$(cd "$(dirname "$0")" && pwd)"; work="$(mktemp -d)"
+capture_synthetic_failure() {
+  local rc="$?" dst
+  trap - EXIT
+  if [[ "$rc" -ne 0 && -n "${GITHUB_WORKSPACE:-}" && "$serial" =~ ^emulator-[0-9]+$ && ( "$q" == 1 || "$bootq" == 1 ) ]]; then
+    dst="$GITHUB_WORKSPACE/gallery-qa-failure"
+    mkdir -p -- "$dst"
+    adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$dst/" >/dev/null 2>&1 || :
+    find "$work" -maxdepth 1 -type f -name '*.log' -exec cp -- '{}' "$dst/" ';' || :
+  fi
+  rm -rf -- "$work"
+  exit "$rc"
+}
+trap capture_synthetic_failure EXIT
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
 bt="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
 jarfile="$sdk/platforms/android-35/android.jar"; test -f "$jarfile"

@@ -189,6 +189,15 @@ jobs:
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
 
+      - name: Save synthetic-only fixture diagnostics if this gate fails
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gallery-fixture-diagnostic-verify-signed-upgrade-${{ github.run_number }}
+          path: gallery-qa-failure/
+          if-no-files-found: ignore
+          retention-days: 3
+
   verify-android17-gesture:
     # Separate unprivileged runner. No signing environment, release token or checkout credentials.
     if: inputs.private_recipient_certificate == '' && inputs.publish_stable && github.ref == 'refs/heads/main'
@@ -233,6 +242,15 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: GALLERY_AVD_API=37 GALLERY_EXPECTED_VERSION_CODE=$((1000000+GITHUB_RUN_NUMBER)) bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk"
+
+      - name: Save synthetic-only fixture diagnostics if this gate fails
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gallery-fixture-diagnostic-verify-android17-gesture-${{ github.run_number }}
+          path: gallery-qa-failure/
+          if-no-files-found: ignore
+          retention-days: 3
 
   publish-stable:
     if: inputs.private_recipient_certificate == '' && inputs.publish_stable && github.ref == 'refs/heads/main'

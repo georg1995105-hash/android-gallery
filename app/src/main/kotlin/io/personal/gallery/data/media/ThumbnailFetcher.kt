@@ -11,8 +11,6 @@ import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 
 /**
  * Миниатюра из системного кэша Android (ContentResolver.loadThumbnail).
@@ -33,13 +31,10 @@ class ThumbnailFetcher(
     override suspend fun fetch(): FetchResult {
         val resolver = options.context.contentResolver
         val signal = CancellationSignal()
-        // Ячейка ушла с экрана — Coil отменяет корутину, а мы отменяем системный запрос.
-        val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { signal.cancel() }
-        val bitmap = try {
-            resolver.loadThumbnail(data.uri, Size(data.sizePx, data.sizePx), signal)
-        } finally {
-            handle?.dispose()
-        }
+        val bitmap = cancellableThumbnail(
+            cancelLoad = signal::cancel,
+            discardUndelivered = { it: android.graphics.Bitmap -> it.recycle() },
+        ) { resolver.loadThumbnail(data.uri, Size(data.sizePx, data.sizePx), signal) }
         return ImageFetchResult(
             image = bitmap.asImage(),
             isSampled = true,
