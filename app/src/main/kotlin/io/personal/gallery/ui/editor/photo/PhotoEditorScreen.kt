@@ -141,8 +141,6 @@ import io.personal.gallery.core.edit.Recolor
 import io.personal.gallery.core.edit.RedactMode
 import io.personal.gallery.core.edit.StrokeKind
 import io.personal.gallery.core.edit.TextItem
-import io.personal.gallery.data.inpaint.CloudEraser
-import io.personal.gallery.data.inpaint.CloudKeyStore
 import io.personal.gallery.data.inpaint.InpaintException
 import io.personal.gallery.data.inpaint.LamaInpainter
 import io.personal.gallery.data.inpaint.ObjectSegmenter
@@ -294,8 +292,6 @@ private class ToolSettings(autoAvailable: Boolean) {
     var recolor by mutableStateOf(false)
     var recolorColor by mutableIntStateOf(0xFF1E88E5.toInt())
     var recoloring by mutableStateOf(false)
-    /** Режим «Убрать» с ластиком»: Облако (FLUX Erase) вместо LaMa на телефоне. */
-    var cloud by mutableStateOf(false)
 }
 
 /** Отображение: пиксели экрана ↔ пиксели исходника для показанного кадра. */
@@ -367,7 +363,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         } finally { pending?.preview?.recycle() }
     }
     val controller = remember(item.id) { EditorController() }
-    val settings = remember(item.id) { ToolSettings(ObjectSegmenter.isAvailable(context)).apply { cloud = CloudKeyStore.enabled(context) } }
+    val settings = remember(item.id) { ToolSettings(ObjectSegmenter.isAvailable(context)) }
     var tool by remember { mutableStateOf<Tool?>(null) }
     var textEditing by remember { mutableStateOf<TextEditing?>(null) }
     var confirmExit by remember { mutableStateOf(false) }
@@ -588,8 +584,6 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             segmenter.cancel()
         }
         val before = controller.state
-        // Облако — только с ключом из «Настроек»; без ключа — бесплатный ластик на телефоне.
-        val cloud = if (!settings.cloud) null else CloudKeyStore.load(context)?.let { CloudEraser(it) }
         removing = scope.launch {
             var uncommitted: ObjectRemover.Result? = null
             try {
@@ -598,7 +592,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 if (strokes.none { !it.erase }) return@launch
                 val result = withContext(Dispatchers.Default) {
                     val operation = currentCoroutineContext()
-                    ObjectRemover.remove(context, uri, src, before.annotations, controller.patches, strokes, inpainter, cloud) {
+                    ObjectRemover.remove(context, uri, src, before.annotations, controller.patches, strokes, inpainter) {
                         !operation.isActive
                     }.also { uncommitted = it }
                 }
@@ -1719,16 +1713,6 @@ private fun PhotoPanel(
                                     color = if (!settings.autoDetect) GalleryColors.Accent else GalleryColors.PrimaryText)
                             }
                         }
-                        // Облако — только если ключ BFL сохранён в «Настройках»; иначе кнопки нет (платно, по запросу владельца).
-                        if (remember { CloudKeyStore.hasKey(context) }) {
-                            TextButton(onClick = {
-                                settings.cloud = !settings.cloud
-                                CloudKeyStore.setEnabled(context, settings.cloud)
-                            }, modifier = Modifier.testTag("remove_cloud").semantics { selected = settings.cloud }) {
-                                Text("Облако", fontSize = 12.sp,
-                                    color = if (settings.cloud) GalleryColors.Accent else GalleryColors.PrimaryText)
-                            }
-                        }
                         Box(Modifier.weight(1f))
                         // Сторонний ластик (Google Фото, галерея телефона) — для людей и крупных объектов.
                         IconButton(onClick = onRemoveElsewhere, modifier = Modifier.testTag("remove_elsewhere")) {
@@ -1737,7 +1721,6 @@ private fun PhotoPanel(
                     }
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(when {
-                            settings.cloud -> "Облако: фрагмент фото уйдёт в BFL, платно"
                             settings.autoDetect -> "Коснитесь объекта или проведите по нему"
                             else -> "Закрасьте только то, что нужно убрать"
                         }, color = GalleryColors.SecondaryText, fontSize = 12.sp,

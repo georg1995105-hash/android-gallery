@@ -79,6 +79,8 @@ fun MediaCollectionScreen(
     reveal: RevealState,
     empty: @Composable () -> Unit,
     header: @Composable () -> Unit = {},
+    leadingCount: Int = 0,
+    leadingCell: @Composable (Int, Int) -> Unit = { _, _ -> },
     /** Своя верхняя строка вместо заголовка (например, строка поиска). */
     topBar: (@Composable () -> Unit)? = null,
     /** Меню «Сначала большие / маленькие / По дате». */
@@ -123,6 +125,7 @@ fun MediaCollectionScreen(
 
     val profile = currentGridProfile()
     val columns = columnsMap[profile] ?: profile.default
+    var showGrid by rememberSaveable { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val selection = rememberSelectionState()
     val isTrash = source == MediaSource.Trash
@@ -170,7 +173,8 @@ fun MediaCollectionScreen(
         } else if (topBar != null) {
             topBar()
         } else {
-            TitleBar(title = title, icon = titleIcon, onBack = onBack, menu = sortMenu)
+            TitleBar(title = title, icon = titleIcon, onBack = onBack,
+                menu = listOf(MenuAction("Сетка · $columns", "menu_grid") { showGrid = true }) + sortMenu)
         }
         header()
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -183,9 +187,11 @@ fun MediaCollectionScreen(
                     Text("Загружаем фотографии…", color = GalleryColors.SecondaryText,
                         modifier = Modifier.padding(top = 12.dp))
                 }
-                model.isEmpty -> empty()
+                model.isEmpty && leadingCount == 0 -> empty()
                 else -> MediaGrid(
                     model = model,
+                    leadingCount = leadingCount,
+                    leadingCell = leadingCell,
                     columns = columns,
                     state = gridState,
                     selection = selection,
@@ -202,6 +208,11 @@ fun MediaCollectionScreen(
             }
         }
     }
+
+    if (showGrid) GridColumnsDialog(profile, columns, choose = { n ->
+        container.settings.setColumns(profile, n)
+        showGrid = false
+    }, close = { showGrid = false })
 
     confirmDelete?.let { targets ->
         ConfirmDeleteDialog(

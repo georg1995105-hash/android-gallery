@@ -234,11 +234,17 @@ class GalleryUiTest {
         assertTrue(upper.y < card.top - bounds.top && lower.y > card.bottom - bounds.top)
         grid.performTouchInput { for (i in 1..8) moveTo(start+(upper-start)*(i/8f)) }
         compose.mainClock.advanceTimeBy(400)
+        val atTop = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Карточка следует за пальцем вверх", card.center.y - atTop.center.y > bounds.height * .08f)
         val graphic = compose.onNodeWithTag("hold_trash").captureToImage().asAndroidBitmap()
         val red = graphic.getPixel((graphic.width*.68f).toInt(), graphic.height/2)
         assertTrue("Активная корзина должна быть красной", Color.red(red) > Color.green(red)*1.6f)
         captureSyntheticLayout("gallery-held-trash-qa.png")
-        grid.performTouchInput { for(i in 1..8) moveTo(upper+(lower-upper)*(i/8f)); up() }
+        grid.performTouchInput { for(i in 1..8) moveTo(upper+(lower-upper)*(i/8f)) }
+        compose.mainClock.advanceTimeBy(100)
+        val atBottom = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Тот же палец ведёт ту же карточку вниз", atBottom.center.y - atTop.center.y > bounds.height * .16f)
+        grid.performTouchInput { up() }
         compose.onNodeWithTag("hold_review").assertDoesNotExist()
         assertEquals(FIXTURES, countFixtures())
     }
@@ -316,16 +322,24 @@ class GalleryUiTest {
             compose.onNodeWithTag("menu_settings").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("settings").fetchSemanticsNodes().isNotEmpty() }
         }
-        openSettings()
-        captureSyntheticLayout("gallery-settings-qa.png")
-        compose.onNodeWithTag("columns_${profile.name}_$next").performScrollTo().performClick()
-        back()
+        fun pickColumns(value: Int) {
+            compose.onNodeWithTag("menu").performClick()
+            compose.onNodeWithTag("menu_grid").performClick()
+            compose.onNodeWithTag("grid_columns_dialog").assertExists()
+            compose.onNodeWithTag("columns_${profile.name}_$value").performClick()
+        }
+        pickColumns(next)
         compose.waitUntil(10_000) { compose.onNodeWithTag(tag).fetchSemanticsNode().size.width != initialWidth }
         assertEquals(next, settings.columns.value[profile])
+        pickColumns(old)
         openSettings()
-        compose.onNodeWithTag("columns_${profile.name}_$old").performScrollTo().performClick()
-        compose.onNodeWithTag("open_diagnostics").performScrollTo().performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("diagnostics").fetchSemanticsNodes().isNotEmpty() }
+        captureSyntheticLayout("gallery-settings-qa.png")
+        compose.onNodeWithTag("open_diagnostics").assertDoesNotExist()
+        compose.onNodeWithTag("columns_${profile.name}_$old").assertDoesNotExist()
+        compose.onNodeWithTag("backup_export").assertDoesNotExist()
+        compose.onNodeWithTag("backup_open").performScrollTo().performClick()
+        compose.onNodeWithTag("backup_export").assertExists()
+        compose.onNodeWithTag("backup_restore").assertExists()
         back()
         compose.onNodeWithTag("settings").assertExists()
         back()

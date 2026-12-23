@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.Build
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,7 +18,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import io.personal.gallery.core.edit.MaskStroke
@@ -118,7 +116,7 @@ class CloudEraserTest {
         image.recycle(); source.preview.recycle()
     }
 
-    /** Without a key the eraser has no «Облако» button; the key is entered in Settings, then the button appears. */
+    /** Legacy test selector: neither a new install nor an upgrade with a saved cloud opt-in offers remote editing. Synthetic only. */
     @Test fun cloudIsHiddenWithoutKeyAndConfiguredInSettings() {
         CloudKeyStore.clear(testContext)
         val (image, bytes) = photo()
@@ -128,7 +126,7 @@ class CloudEraserTest {
         compose.setContent {
             EditorHost {
                 key(screen) {
-                    if (screen == "settings") SettingsScreen(onBack = {}, onOpenDiagnostics = {}) else PhotoEditorScreen(item) {}
+                    if (screen == "settings") SettingsScreen(onBack = {}) else PhotoEditorScreen(item) {}
                 }
             }
         }
@@ -139,23 +137,18 @@ class CloudEraserTest {
 
         screen = "settings"
         compose.waitForIdle()
-        compose.onNodeWithTag("settings_cloud").performScrollTo().performClick()
-        compose.onNodeWithTag("cloud_key_field").performTextInput("test-key-not-real")
-        compose.onNodeWithTag("cloud_key_save").performClick()
-        compose.onNodeWithTag("settings_cloud_state", useUnmergedTree = true).assertTextContains("Ключ сохранён", substring = true)
-        assertEquals("test-key-not-real", CloudKeyStore.load(testContext))
-        assertFalse("Saving the key must not switch the eraser to the paid cloud", CloudKeyStore.enabled(testContext))
-
+        compose.onNodeWithTag("settings_cloud").assertDoesNotExist()
+        compose.onNodeWithTag("cloud_key_field").assertDoesNotExist()
+        // Simulate an existing opt-in from the previous version, never contact a service.
+        CloudKeyStore.save(testContext, "test-key-not-real")
+        CloudKeyStore.setEnabled(testContext, true)
+        assertTrue(CloudKeyStore.enabled(testContext))
         screen = "editor"
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("tool_Убрать").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tool_Убрать").performScrollTo().performClick()
-        compose.onNodeWithTag("remove_cloud").performClick()
-        compose.onNodeWithTag("remove_cloud").assertIsSelected()
-        compose.onNodeWithTag("remove_mode_hint").assertTextContains("Облако", substring = true)
-        assertTrue(CloudKeyStore.enabled(testContext))
-        compose.onNodeWithTag("remove_cloud").performClick()
-        assertFalse(CloudKeyStore.enabled(testContext))
-        assertTrue(CloudKeyStore.hasKey(testContext))
+        compose.onNodeWithTag("remove_manual").assertExists()
+        compose.onNodeWithTag("remove_cloud").assertDoesNotExist()
+        assertTrue("Upgrading must not delete existing preferences", CloudKeyStore.hasKey(testContext))
         CloudKeyStore.clear(testContext)
     }
 }
