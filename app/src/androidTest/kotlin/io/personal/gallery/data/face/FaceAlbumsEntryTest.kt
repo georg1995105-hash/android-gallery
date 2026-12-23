@@ -24,6 +24,31 @@ class FaceAlbumsEntryTest {
         GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO)
         else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
     @get:Rule(order=1) val compose=createAndroidComposeRule<MainActivity>()
+    @Test fun failedOptOutNeverClaimsDurableOffAndRetryWorksWithoutOriginals() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=java.nio.file.Files.createTempDirectory(ctx.cacheDir.toPath(),"face-consent-test-").toFile()
+        val marker=java.io.File(dir,"marker")
+        var failure=true
+        val consent=FaceConsent(marker){f->
+            if(failure) throw java.io.IOException("injected fixture unlink failure")
+            java.nio.file.Files.delete(f.toPath())
+        }
+        try {
+            assertEquals(true,consent.saveAndReadBack(true,consent.begin(true)))
+            val off=consent.begin(false)
+            assertTrue(consent.paused.value)
+            assertEquals(true,consent.saveAndReadBack(false,off))
+            assertTrue(consent.paused.value)
+            assertEquals(true,consent.read()) // A return to the screen must show persisted ON + paused warning.
+            assertEquals(true,FaceConsent(marker).read()) // Fresh process would read ON, not durable OFF.
+            failure=false
+            assertEquals(false,consent.saveAndReadBack(false,consent.begin(false)))
+            assertEquals(false,FaceConsent(marker).read())
+            assertEquals(true,consent.saveAndReadBack(true,consent.begin(true)))
+            assertFalse(consent.paused.value)
+        } finally { marker.delete();dir.delete() }
+    }
+
     @Test fun rootOpensWithoutScanningAndOnlySyntheticFolderGroupsTwoRotations() {
         check(Build.FINGERPRINT.contains("generic") || Build.HARDWARE in setOf("goldfish","ranchu")) { "Только изолированный эмулятор" }
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext

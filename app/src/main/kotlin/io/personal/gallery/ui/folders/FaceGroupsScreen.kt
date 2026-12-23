@@ -34,7 +34,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
-import java.io.File
+import io.personal.gallery.data.face.FaceConsent
 
 /** This is an opt-in grouping tool in Folders, not face search by identity. */
 @Composable
@@ -53,14 +53,29 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
     val scanner=remember{ FaceAlbums() }
     DisposableEffect(scanner) { onDispose { scanner.clear() } }
     // Remember the owner's opt-in on this device only. No descriptor or name is stored.
-    val marker=remember(context){ File(context.noBackupFilesDir,"local_face_albums_enabled") }
+    val consent=remember(context){FaceConsent.forApp(context)}
+    val paused by consent.paused.collectAsState()
+    var saved by remember(consent) { mutableStateOf<Boolean?>(null) }
     val scope=rememberCoroutineScope()
-    var enabled by remember { mutableStateOf(false) }
+    val enabled=saved==true && !paused
     var ready by remember { mutableStateOf(false) }
     var settingError by remember { mutableStateOf(false) }
-    LaunchedEffect(marker){
-        enabled=withContext(Dispatchers.IO){marker.isFile}
+    LaunchedEffect(consent){
+        saved=withContext(Dispatchers.IO){consent.read()}
         ready=true
+    }
+    fun change(value:Boolean) {
+        ready=false
+        settingError=false
+        // Pause immediately even if the IO write fails or the user leaves this screen.
+        val ticket=consent.begin(value)
+        if (!value) scanner.clear()
+        scope.launch {
+            val actual=withContext(Dispatchers.IO){consent.saveAndReadBack(value,ticket)}
+            saved=actual
+            settingError=actual!=value
+            ready=true
+        }
     }
     var result by remember(eligible,enabled) { mutableStateOf<FaceScan?>(null) }
     var progress by remember(eligible,enabled){ mutableIntStateOf(0) }
@@ -97,22 +112,20 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
                     Text("Группировать фото",style=MaterialTheme.typography.titleMedium)
                     Text("Только на устройстве, без имён. Оригиналы останутся на месте.",style=MaterialTheme.typography.bodySmall)
                 }
-                Switch(checked=enabled,enabled=ready,onCheckedChange={ value ->
-                    ready=false
-                    if (!value) { enabled=false; scanner.clear() }
-                    scope.launch {
-                        val ok=withContext(Dispatchers.IO) {
-                            runCatching { if(value) marker.isFile || marker.createNewFile() else !marker.exists() || marker.delete() }.getOrDefault(false)
-                        }
-                        enabled=ok && value
-                        settingError=!ok
-                        ready=true
-                    }
-                },modifier=Modifier.testTag("face_groups_enable"))
+                Switch(checked=saved==true,enabled=ready && saved!=null,onCheckedChange={ change(it) },modifier=Modifier.testTag("face_groups_enable"))
             }
         }
         Spacer(Modifier.height(12.dp))
         when {
+            !ready -> LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+            paused && saved!=false -> Column {
+                Text("Анализ остановлен в этом сеансе. Не удалось подтвердить отключение. После перезапуска анализ может возобновиться.",modifier=Modifier.testTag("face_groups_disable_unsaved"))
+                OutlinedButton(onClick={change(false)}) { Text("Повторить отключение") }
+            }
+            saved==null -> Column {
+                Text("Не удалось прочитать настройку. Анализ не запущен.")
+                OutlinedButton(onClick={change(false)}) { Text("Выключить группировку") }
+            }
             settingError -> Text("Не удалось сохранить выбор на этом устройстве.")
             !enabled -> Text("Включите один раз, чтобы автоматически собирать фото с похожими лицами. Сами группы хранятся только в памяти.",style=MaterialTheme.typography.bodyMedium)
             failed -> Text("Не удалось обработать фото на этом устройстве. Исходные файлы не изменены.",modifier=Modifier.testTag("face_groups_error"))
