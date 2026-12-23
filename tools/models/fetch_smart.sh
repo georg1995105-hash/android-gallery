@@ -42,3 +42,6 @@ done < "$HERE/smart.sha256"
 (cd "$DEST" && sha256sum -c -) < "$HERE/smart.sha256"
 (cd "$DEST" && sha256sum -c -) < "$PIN/SHA256SUMS"
 
+
+# Offline-only photo-library face groups; packaged with upstream notices.
+bash "$HERE/fetch_faces.sh"
