@@ -64,6 +64,11 @@ import io.personal.gallery.ui.common.EmptyState
 import io.personal.gallery.ui.common.LocalAppContainer
 import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.common.TitleBar
+import androidx.compose.ui.semantics.onLongClick
+import io.personal.gallery.selection.ReviewCallbacks
+import io.personal.gallery.selection.heldReviewTile
+import io.personal.gallery.ui.gallery.rememberHeldSession
+import io.personal.gallery.ui.gallery.HeldReviewOverlay
 import io.personal.gallery.ui.nav.MediaSource
 import io.personal.gallery.ui.theme.GalleryColors
 
@@ -99,6 +104,10 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
         selected = (selected.filter { it !in g.ids } + extra)
     }
 
+    val review = rememberHeldSession(
+        allowed = { selected.isEmpty() }, resolve = { library.byId[it] },
+        requestTrash = { ops.moveToTrash(listOf(it)) }, selectOne = { selected = listOf(it) },
+    )
     Column(Modifier.fillMaxSize().background(GalleryColors.Background)) {
         TitleBar(title = "Разобрать", onBack = onBack)
         if (state.running) {
@@ -135,12 +144,16 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
                     }
                     items(ofKind, key = { g -> "${kind.name}_${g.ids.first()}" }) { g ->
                         GroupCard(g, library.byId, state.reasons[g.keep].orEmpty(), selectedSet, ::size,
-                            onToggle = ::toggle, onKeepBest = { keepBest(g) },
+                            review = review, onToggle = ::toggle, onKeepBest = { keepBest(g) },
                             onOpen = { item -> onOpen(MediaSource.Picked(g.ids), item) })
                     }
                 }
                 item { Spacer(Modifier.height(80.dp)) }
             }
+            val heldId = review.item?.id
+            val keepGroup = if (heldId == null) null else groups.firstOrNull { it.keep == heldId }
+            HeldReviewOverlay(review, with(LocalDensity.current) { 112.dp.toPx().toInt() },
+                designation = keepGroup?.let { if (it.kind == GroupKind.DUPLICATE) "Оригинал" else "Лучший" })
         }
         if (selected.isNotEmpty()) {
             val bytes = selected.sumOf(::size)
@@ -176,6 +189,7 @@ private fun GroupCard(
     reasons: List<String>,
     selected: Set<Long>,
     sizeOf: (Long) -> Long,
+    review: ReviewCallbacks,
     onToggle: (Long) -> Unit,
     onKeepBest: () -> Unit,
     onOpen: (MediaItem) -> Unit,
@@ -204,16 +218,18 @@ private fun GroupCard(
                     Box(
                         Modifier.size(thumbDp).clip(RoundedCornerShape(8.dp))
                             .then(if (isSelected) Modifier.border(3.dp, GalleryColors.Danger, RoundedCornerShape(8.dp)) else Modifier)
+                            .heldReviewTile(id, if (selected.isEmpty()) review else null)
                             .combinedClickable(
                                 onClickLabel = if (selected.isEmpty()) "Открыть" else "Изменить выбор",
                                 onClick = { if (selected.isEmpty()) onOpen(item) else onToggle(id) },
-                                onLongClickLabel = "Изменить выбор",
-                                onLongClick = { onToggle(id) },
+                                onLongClickLabel = if (selected.isNotEmpty()) "Изменить выбор" else null,
+                                onLongClick = if (selected.isNotEmpty()) ({ onToggle(id) }) else null,
                             )
                             .semantics(mergeDescendants = true) {
                                 contentDescription = "${if (item.isVideo) "Видео" else "Фото"}, ${RuFormats.size(item.sizeBytes)}" +
                                     if (id == g.keep) ", $keepLabel" else ""
                                 this.selected = isSelected
+                                if (selected.isEmpty()) onLongClick("Выбрать") { onToggle(id); true }
                             }
                             .testTag("cleanup_item_$id"),
                     ) {

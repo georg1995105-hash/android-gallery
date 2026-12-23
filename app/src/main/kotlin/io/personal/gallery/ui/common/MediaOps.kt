@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.personal.gallery.AppContainer
 import io.personal.gallery.core.MediaItem
+import io.personal.gallery.core.TrashRecovery
 import io.personal.gallery.core.RuFormats
 import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.data.media.MediaStoreSource.Match
@@ -113,10 +114,21 @@ class MediaOps(
         }
     }
 
-    fun moveToTrash(items: List<MediaItem>, onDone: (Boolean) -> Unit = {}) =
-        runRequest(items, onDone, Match.NORMAL, "Перемещено в корзину") {
-            MediaStore.createTrashRequest(resolver, it, true).intentSender
+    fun moveToTrash(items: List<MediaItem>, onDone: (Boolean) -> Unit = {}) {
+        val original = items.distinctBy { it.volume to it.id }
+        scope.launch {
+            val snapshot = if (original.size in 1..MAX_BATCH) captureNormal(original) else emptyList()
+            runRequest(original, onDone, Match.NORMAL, "Перемещено в корзину", TrashRecovery(snapshot)) {
+                MediaStore.createTrashRequest(resolver, it, true).intentSender
+            }
         }
+    }
+
+    private suspend fun captureNormal(items: List<MediaItem>) = withContext(Dispatchers.IO) {
+        try { MediaStoreSource.stillNormal(context, items) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { emptyList() }
+    }
 
     fun restore(items: List<MediaItem>, onDone: (Boolean) -> Unit = {}) =
         runRequest(items, onDone, Match.TRASHED, "Восстановлено") {
@@ -138,6 +150,7 @@ class MediaOps(
         onDone: (Boolean) -> Unit,
         remainingMatch: Match,
         doneLabel: String,
+        recovery: TrashRecovery<MediaStoreSource.RetryTarget>? = null,
         createSender: (List<Uri>) -> IntentSender,
     ) {
         if (items.isEmpty()) { onDone(false); return }
@@ -168,8 +181,8 @@ class MediaOps(
                     return@launch
                 }
                 val verified = confirmed(targets, remainingMatch)
-                if (remainingMatch == Match.NORMAL && verified != null && verified < targets.size) {
-                    offerTrashRetry(targets, verified, doneLabel, onDone)
+                if (remainingMatch == Match.NORMAL && recovery != null && verified != null && verified < targets.size) {
+                    recoverApprovedTrash(targets, recovery, doneLabel, onDone)
                 } else finish(targets, verified, doneLabel, onDone)
             }
         } } catch (e: Exception) {
@@ -203,45 +216,37 @@ class MediaOps(
         onDone(complete)
     }
 
-    /** No second request without a tap. Only for approved trash (never restore, purge or cancel). */
-    private suspend fun offerTrashRetry(
-        all: List<MediaItem>, done: Int, label: String, onDone: (Boolean) -> Unit,
+    /**
+     * Some media providers return OK without setting IS_TRASHED. The user already selected trash:
+     * offer Android's native write consent for *only* the original, demonstrably unchanged rows.
+     * No transient retry snackbar, no automatic consent, no hard delete, and no retry loop.
+     */
+    private suspend fun recoverApprovedTrash(
+        all: List<MediaItem>, recovery: TrashRecovery<MediaStoreSource.RetryTarget>,
+        label: String, onDone: (Boolean) -> Unit,
     ) {
-        val unchanged = withContext(Dispatchers.IO) {
-            try { MediaStoreSource.stillNormal(context, all) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { emptyList() }
-        }
-        if (unchanged.isEmpty()) { finish(all, done, label, onDone); return }
-        container.media.requestRefresh()
-        snackbar.currentSnackbarData?.dismiss()
-        val answer = snackbar.showSnackbar(
-            message = if (done == 0) "Android не переместил файлы в корзину"
-                else "Перемещено: $done из ${all.size}. Остальные остались в галерее.",
-            actionLabel = "Повторить",
-            duration = androidx.compose.material3.SnackbarDuration.Long,
-        )
-        if (answer != androidx.compose.material3.SnackbarResult.ActionPerformed) { onDone(false); return }
+        val unchanged = recovery.request(captureNormal(all))
+        if (unchanged.isEmpty()) { finish(all, confirmed(all, Match.NORMAL), label, onDone); return }
         try {
             val request = MediaStore.createWriteRequest(resolver, unchanged.map { MediaStoreSource.uriOf(it.item) })
             launcher.launch(request.intentSender) { approved ->
-                if (!approved) {
-                    message("Повтор отменён"); onDone(false)
-                } else scope.launch {
-                    withContext(Dispatchers.IO) {
-                        // Fail closed on loss of access; independently verify the change afterwards.
-                        for (item in unchanged) {
-                            try { MediaStoreSource.retryTrash(context, item) }
-                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (_: Exception) { /* May be unavailable or replaced; read-back below. */ }
+                scope.launch {
+                    if (approved) {
+                        val writable = recovery.consume(true, captureNormal(unchanged.map { it.item }))
+                        withContext(Dispatchers.IO) {
+                            for (item in writable) {
+                                try { MediaStoreSource.retryTrash(context, item) }
+                                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (_: Exception) { /* Read back; never imply success on an OEM exception. */ }
+                            }
                         }
-                    }
+                    } else recovery.consume(false, emptyList())
                     finish(all, confirmed(all, Match.NORMAL), label, onDone)
                 }
             }
         } catch (e: Exception) {
-            message("Android не открыл разрешение на повтор: ${e.message ?: e.javaClass.simpleName}")
-            onDone(false)
+            recovery.consume(false, emptyList())
+            finish(all, confirmed(all, Match.NORMAL), label, onDone)
         }
     }
 

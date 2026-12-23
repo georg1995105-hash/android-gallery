@@ -7,7 +7,9 @@ test "$#" -eq 1
 q="$(adb shell getprop ro.kernel.qemu | tr -d '\r')"
 serial="$(adb get-serialno | tr -d '\r')"; bootq="$(adb shell getprop ro.boot.qemu | tr -d '\r')"
 [[ "$serial" == emulator-* && ( "$q" == 1 || "$bootq" == 1 ) ]] || { echo "Refusing to touch a non-emulator device" >&2; exit 2; }
-test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+expected_api="${GALLERY_AVD_API:-35}"
+[[ "$expected_api" == 35 || "$expected_api" == 37 ]] || exit 2
+test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$expected_api"
 root="$(cd "$(dirname "$0")" && pwd)"; work="$(mktemp -d)"; trap 'rm -rf -- "$work"' EXIT
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
 bt="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
@@ -34,7 +36,7 @@ mkdir -p "$work/assets" "$work/classes" "$work/dex"
 command -v ffmpeg >/dev/null
 ffmpeg -v error -f lavfi -i color=c=black:s=64x64:r=10 -t 1 -threads 1 -c:v mpeg4 -y "$work/assets/clip.mp4"
 "$bt/aapt2" link -I "$jarfile" --manifest "$root/AndroidManifest.xml" -A "$work/assets" -o "$work/unpacked.apk"
-javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java"
+javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java" "$root/HeldProof.java"
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$bt/d8" --min-api 30 --lib "$jarfile" --output "$work/dex" "$work/classes.jar"
 (cd "$work/dex" && zip -q "$work/unpacked.apk" classes.dex)
@@ -74,7 +76,7 @@ adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ
 fresh_phase old-viewer
 fresh_phase old-mark
 fresh_phase old-verify
-if grep -q 'old_zero=true' "$work/old-selection.log" "$work/old-viewer.log"; then echo 'BASELINE_REPRODUCED on API35 AVD'; else echo 'BASELINE_NOT_REPRODUCED on API35 AVD; not evidence about the owner phone'; fi
+if grep -q 'old_zero=true' "$work/old-selection.log" "$work/old-viewer.log"; then echo "BASELINE_REPRODUCED on API$expected_api AVD"; else echo "BASELINE_NOT_REPRODUCED on API$expected_api AVD; not evidence about the owner phone"; fi
 if [[ "$1" != --baseline-only ]]; then
   before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"; after="$(identity)"
   newver="$(android_version)"; echo "Updated Gallery versionCode=$newver"; test "$newver" -gt "$oldver"
@@ -84,6 +86,7 @@ if [[ "$1" != --baseline-only ]]; then
   fresh_phase candidate-selection
   fresh_phase candidate-viewer
   fresh_phase candidate-cancel
-  fresh_phase candidate-feed
-  echo "VERIFIED signed install-over $oldver -> $newver (no clear/uninstall), external video trash in both entrypoints and photo cancel on API35 AVD."
+  fresh_phase candidate-held
+  if [[ "$expected_api" == 35 ]]; then fresh_phase candidate-feed; fi
+  echo "VERIFIED signed install-over $oldver -> $newver (no clear/uninstall), external video trash in both entrypoints and photo cancel on API$expected_api AVD."
 fi
