@@ -57,7 +57,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Column(Modifier.fillMaxWidth().toggleable(value=homeHold,role=Role.Switch,
                         onValueChange=container.settings::setHoldPreviewHome).testTag("home_hold_switch")) {
                         Text("Предпросмотр",color=GalleryColors.PrimaryText,fontSize=15.sp)
-                        Text(if(homeHold) "На главной: удерживайте левый край. Остальная часть выбирает файлы." else
+                        Text(if(homeHold) "Везде: удерживайте левый край. Остальная часть выбирает файлы." else
                             "Удержание выбирает файлы.",color=GalleryColors.SecondaryText,fontSize=12.sp,
                             modifier=Modifier.padding(top=6.dp))
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
@@ -67,6 +67,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
                 SettingsTile(Modifier.weight(1f).fillMaxHeight()) { FaceGroupingControl() }
             }
+            SectionTitle("Доступ")
+            SettingsTile(Modifier.fillMaxWidth()) { MediaManagementControl() }
             SectionTitle("Данные")
             SettingsTile(Modifier.fillMaxWidth()) { LocalDataBackupControls() }
 

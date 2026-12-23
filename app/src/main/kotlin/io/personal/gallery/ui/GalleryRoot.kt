@@ -135,9 +135,8 @@ fun GalleryRoot(
             if (overlays.isNotEmpty()) overlays.removeAt(overlays.lastIndex)
         }
 
-        val menu = listOf(
-            MenuAction("Настройки", "menu_settings") { overlays.add(Overlay.Settings) },
-        )
+        val menu = emptyList<MenuAction>()
+        val openSettings = { overlays.add(Overlay.Settings); Unit }
 
         // Индекс поиска дополняется новыми снимками, только если поиском уже пользовались, и не сразу после запуска.
         val libraryNow by container.media.library.collectAsStateWithLifecycle()
@@ -194,6 +193,7 @@ fun GalleryRoot(
                                 onRequestAccess = onRequestAccess,
                                 onOpen = ::openViewer,
                                 onTool = { overlays.add(it) },
+                                onSettings = openSettings,
                             )
                         }
                     }
@@ -283,11 +283,13 @@ private fun TabContent(
     onRequestAccess: () -> Unit,
     onOpen: (MediaSource, MediaItem) -> Unit,
     onTool: (Overlay) -> Unit,
+    onSettings: () -> Unit,
 ) {
     when (tab) {
         Tab.PHOTOS -> MediaCollectionScreen(
             source = MediaSource.All,
             title = "Галерея",
+            onSettings = onSettings,
             titleIcon = Icons.Outlined.PhotoLibrary,
             onBack = null,
             menu = menu,
@@ -304,10 +306,11 @@ private fun TabContent(
                 )
             },
         )
-        Tab.FOLDERS -> FoldersTab(menu = menu, reveal = reveal, onOpen = onOpen, onTool = onTool)
+        Tab.FOLDERS -> FoldersTab(menu = menu, reveal = reveal, onOpen = onOpen, onTool = onTool, onSettings = onSettings)
         Tab.FAVORITES -> MediaCollectionScreen(
             source = MediaSource.Favorites,
             title = "Избранное",
+            onSettings = onSettings,
             titleIcon = Icons.Outlined.StarOutline,
             onBack = null,
             menu = menu,
@@ -321,17 +324,18 @@ private fun TabContent(
                 )
             },
         )
-        Tab.TRASH -> TrashTab(menu = menu, reveal = reveal, onOpen = onOpen)
+        Tab.TRASH -> TrashTab(reveal = reveal, onOpen = onOpen, onSettings = onSettings)
     }
 }
 
 @Composable
-private fun TrashTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit) {
+private fun TrashTab(reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit, onSettings: () -> Unit) {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
     MediaCollectionScreen(
         source = MediaSource.Trash,
         title = "Корзина",
+        onSettings = onSettings,
         titleIcon = Icons.Outlined.DeleteOutline,
         onBack = null,
         menu = emptyList(),

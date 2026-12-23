@@ -25,6 +25,7 @@ class SettingsStore(context: Context) {
         _columns.value = _columns.value + (profile to v)
     }
 
+    // Keep the existing saved key when expanding this preference to every media grid.
     private val _holdPreviewHome = MutableStateFlow(prefs.getBoolean("home_hold_preview", true))
     val holdPreviewHome: StateFlow<Boolean> = _holdPreviewHome
 

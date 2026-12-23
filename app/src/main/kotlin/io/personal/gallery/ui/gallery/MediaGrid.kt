@@ -87,7 +87,6 @@ fun MediaGrid(
     onPinch: (zoomIn: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     trashMode: Boolean = false,
-    reviewLeftEdgeOnly: Boolean = false,
     sizeLabels: Boolean = false,
     revealId: Long? = null,
     onRevealHandled: () -> Unit = {},
@@ -101,19 +100,19 @@ fun MediaGrid(
     val edgePx = with(density) { 72.dp.toPx() }
     val maxSpeed = with(density) { 1600.dp.toPx() }
 
+    val currentTrashMode by rememberUpdatedState(trashMode)
     val currentReview by rememberUpdatedState(onReviewTrash)
     val currentModel by rememberUpdatedState(model)
     val currentOnOpen by rememberUpdatedState(onOpen)
     val currentOnPinch by rememberUpdatedState(onPinch)
 
     val review = rememberHeldSession(
-        allowed = { currentReview != null && !selection.active }, resolve = { currentModel.itemById(it) },
+        allowed = { io.personal.gallery.core.selection.HoldPreviewZone.allowed(
+            currentReview != null, selection.active, currentTrashMode) }, resolve = { currentModel.itemById(it) },
         requestTrash = { currentReview?.invoke(it) }, selectOne = { selection.selectSingle(it) },
     )
-    val currentLeftEdgeOnly by rememberUpdatedState(reviewLeftEdgeOnly)
     val callbacks = remember(selection, review) {
         object : GridGestureCallbacks {
-            override fun previewLeftEdgeOnly() = currentLeftEdgeOnly
             override fun onPreviewStart(id: Long) = review.onPreviewStart(id)
             override fun hitTarget(pointInRoot: Offset?, delta: Offset, inferred: HoldReview.Choice) =
                 review.hitTarget(pointInRoot, delta, inferred)

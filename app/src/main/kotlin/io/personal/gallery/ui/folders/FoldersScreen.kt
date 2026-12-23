@@ -76,7 +76,7 @@ private data class FolderCard(val source: MediaSource, val title: String, val co
 
 /** Раздел «Папки»: обзор папок и открытая папка (та же сетка, просмотр и выделение). */
 @Composable
-fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit, onTool: (Overlay) -> Unit = {}) {
+fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource, MediaItem) -> Unit, onTool: (Overlay) -> Unit = {}, onSettings: (() -> Unit)? = null) {
     var open by rememberSaveable { mutableStateOf<MediaSource?>(null) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     val chosen = io.personal.gallery.core.search.ContentAlbum.entries.find { it.name == category }
@@ -97,7 +97,7 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
     }
     val current = open
     if (current == null) {
-        FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onContentAlbum = { category = it }, onTool = onTool)
+        FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onContentAlbum = { category = it }, onTool = onTool, onSettings = onSettings)
     } else {
         BackHandler { open = null }
         MediaCollectionScreen(
@@ -127,7 +127,7 @@ private fun titleOf(source: MediaSource): String = when (source) {
 }
 
 @Composable
-private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpenFolder: (MediaSource) -> Unit, onContentAlbum: (String) -> Unit, onTool: (Overlay) -> Unit) {
+private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpenFolder: (MediaSource) -> Unit, onContentAlbum: (String) -> Unit, onTool: (Overlay) -> Unit, onSettings: (() -> Unit)?) {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val smart by container.settings.smartFolders.collectAsStateWithLifecycle()
@@ -157,7 +157,7 @@ private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpen
         MenuAction("Часто открываемые выше", "folder_sort_smart") { container.settings.setSmartFolders(true) }
 
     Column(Modifier.fillMaxSize()) {
-        TitleBar(title = "Папки", icon = Icons.Outlined.Folder, menu = listOf(sorting) + menu)
+        TitleBar(title = "Папки", icon = Icons.Outlined.Folder, menu = listOf(sorting) + menu, onSettings = onSettings)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 !library.loaded -> CircularProgressIndicator(color = GalleryColors.Accent, modifier = Modifier.align(Alignment.Center))

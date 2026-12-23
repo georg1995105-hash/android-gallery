@@ -16,7 +16,7 @@ import org.junit.Test
 class HeldHorizontalRangeUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun heldPreviewHandsHorizontalDragToExistingTwoItemSelection() {
+    @Test fun centerHoldStartsSelectionWithoutPreviewThenDragSelectsTwoItems() {
         val a = Long.MAX_VALUE - 100
         val b = a + 1
         fun row(id: Long) = MediaItem(id, "external_primary", false, "image/png", "QA-$id", 1L,
@@ -36,7 +36,8 @@ class HeldHorizontalRangeUiTest {
         assertEquals(start.y, finish.y, 1f)
         grid.performTouchInput { down(start) }
         compose.mainClock.advanceTimeBy(1500)
-        compose.onNodeWithTag("hold_review").assertExists()
+        compose.onNodeWithTag("hold_review").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(setOf(a), selection.selected) }
         grid.performTouchInput {
             for (step in 1..8) moveTo(start + (finish - start) * (step / 8f))
             up()

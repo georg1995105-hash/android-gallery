@@ -224,7 +224,7 @@ class EditorTouchIsolationUiTest {
                 compose.onNodeWithTag("viewer").performTouchInput { click(p) }
                 compose.mainClock.advanceTimeBy(400)
                 compose.onNodeWithTag("photo_$targetId").assertIsDisplayed()
-                assertEquals("Касание в $p открыло меню галереи", 0, count("menu_settings"))
+                assertEquals("Касание в $p открыло меню галереи", 0, count("settings"))
             }
         }
         back()
@@ -234,7 +234,7 @@ class EditorTouchIsolationUiTest {
     }
 
     private fun assertEditorIsolated(after: String) {
-        assertEquals("Меню галереи открылось — $after", 0, count("menu_settings"))
+        assertEquals("Меню галереи открылось — $after", 0, count("settings"))
         assertEquals("Поверх редактора открылся просмотр — $after", 0, count("viewer"))
         assertEquals("Редактор закрыт — $after", 1, count("photo_editor"))
         assertEquals("Изменилась правка — $after", PhotoEditState(), state())

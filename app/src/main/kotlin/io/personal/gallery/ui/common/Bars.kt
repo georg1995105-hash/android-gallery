@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -72,6 +73,7 @@ fun TitleBar(
     icon: ImageVector? = null,
     onBack: (() -> Unit)? = null,
     menu: List<MenuAction> = emptyList(),
+    onSettings: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -105,6 +107,7 @@ fun TitleBar(
         )
         actions()
         if (menu.isNotEmpty()) OverflowMenu(menu)
+        onSettings?.let { BarAction(Icons.Outlined.Settings, "Настройки", "open_settings", onClick = it) }
     }
 }
 

@@ -20,8 +20,11 @@ object HoldDropTarget {
     }
 }
 
-/** A separate preview region on the main grid; outside it long press keeps normal selection. */
+/** One preview region in every media grid; the remainder always keeps normal selection. */
 object HoldPreviewZone {
+    fun allowed(enabled: Boolean, selectionActive: Boolean, trashMode: Boolean): Boolean =
+        enabled && !selectionActive && !trashMode
+
     fun inLeftQuarter(x:Float,width:Float):Boolean =
         x.isFinite() && width.isFinite() && width>0f && x>=0f && x<width*.25f
 }

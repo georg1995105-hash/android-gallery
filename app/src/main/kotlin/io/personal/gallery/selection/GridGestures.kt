@@ -36,7 +36,6 @@ interface ReviewCallbacks {
 }
 
 interface GridGestureCallbacks : ReviewCallbacks {
-    fun previewLeftEdgeOnly(): Boolean = false
     fun onTap(id: Long)
     fun onLongPress(id: Long): Boolean
     fun onDragOver(id: Long)
@@ -85,14 +84,13 @@ fun Modifier.mediaGridGestures(
                 val id = state.mediaIdAt(down.position)
                 if (id != null && !scrollingAtDown) {
                     var rangeStart: Offset? = down.position
-                    val edgeOnly = callbacks.previewLeftEdgeOnly()
                     val cell = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
-                    val inPreviewZone = !edgeOnly || cell != null &&
+                    val inPreviewZone = cell != null &&
                         io.personal.gallery.core.selection.HoldPreviewZone.inLeftQuarter(
                             down.position.x-cell.offset.x,cell.size.width.toFloat())
                     if (inPreviewZone && callbacks.onPreviewStart(id)) {
                         rangeStart = trackPreview(down.id, down.position, id, callbacks,
-                            allowRange=!edgeOnly, selectOnStill=!edgeOnly) {
+                            allowRange=false, selectOnStill=false) {
                             coordinates[0]?.takeIf { it.isAttached }?.localToRoot(it)
                         }
                     }
@@ -129,25 +127,36 @@ private suspend fun AwaitPointerEventScope.awaitPhase(pointer: PointerId, start:
     return result ?: Phase.LONG_PRESS
 }
 
-/** Held preview for a cleanup thumbnail. Existing click handles keyboard, short taps and selection mode. */
+/** Cleanup uses the same left-quarter rule, retaining its independent top-end check box.
+ * This detector owns long presses; combinedClickable below only owns short taps and semantics. */
 @Composable
-fun Modifier.heldReviewTile(id: Long, callbacks: ReviewCallbacks?): Modifier {
+fun Modifier.heldReviewTile(id: Long, callbacks: ReviewCallbacks?, onSelect: (Long) -> Unit): Modifier {
     val latest by rememberUpdatedState(callbacks)
+    val latestSelect by rememberUpdatedState(onSelect)
     val layout = LocalLayoutDirection.current
     val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     return onGloballyPositioned { coordinates[0] = it }.pointerInput(id, layout) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            val cb = latest ?: return@awaitEachGesture
-            // The separate, 48dp top-end check box remains a real independent target.
             val edge = 48.dp.toPx()
             val inEnd = if (layout == LayoutDirection.Ltr) down.position.x >= size.width - edge
                         else down.position.x < edge
             if (inEnd && down.position.y < edge) return@awaitEachGesture
-            if (awaitPhase(down.id, down.position) == Phase.LONG_PRESS && cb.onPreviewStart(id)) {
-                trackPreview(down.id, down.position, id, cb, allowRange = false) { pos ->
+            if (awaitPhase(down.id, down.position) != Phase.LONG_PRESS) return@awaitEachGesture
+            val cb = latest
+            val inPreviewZone = io.personal.gallery.core.selection.HoldPreviewZone.inLeftQuarter(
+                down.position.x, size.width.toFloat())
+            if (inPreviewZone && cb != null && cb.onPreviewStart(id)) {
+                trackPreview(down.id, down.position, id, cb, allowRange = false, selectOnStill = false) { pos ->
                     coordinates[0]?.takeIf { it.isAttached }?.localToRoot(pos)
                 }
+            } else {
+                latestSelect(id)
+                // Consume the eventual up before the short-click handler can open the viewer.
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
             }
         }
     }

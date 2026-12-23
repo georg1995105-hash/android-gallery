@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
@@ -85,6 +86,7 @@ fun MediaCollectionScreen(
     reveal: RevealState,
     empty: @Composable () -> Unit,
     header: @Composable () -> Unit = {},
+    onSettings: (() -> Unit)? = null,
     leadingCount: Int = 0,
     leadingCell: @Composable (Int, Int) -> Unit = { _, _ -> },
     /** Своя верхняя строка вместо заголовка (например, строка поиска). */
@@ -96,7 +98,7 @@ fun MediaCollectionScreen(
     val ops = LocalMediaOps.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val favorites by container.favorites.ids.collectAsStateWithLifecycle()
-    val homeHoldPreview by container.settings.holdPreviewHome.collectAsStateWithLifecycle()
+    val holdPreview by container.settings.holdPreviewHome.collectAsStateWithLifecycle()
     val columnsMap by container.settings.columns.collectAsStateWithLifecycle()
 
     // A fixed set of contexts, not file or folder identifiers. No history of opened media.
@@ -165,6 +167,9 @@ fun MediaCollectionScreen(
                         ops.moveToTrash(selectedItems()) { ok -> if (ok) selection.clear() }
                     }
                 }
+                if (isTrash && onSettings != null) BarAction(
+                    androidx.compose.material.icons.Icons.Outlined.Settings, "Настройки", "open_settings",
+                    onClick = onSettings)
                 if (!isTrash) OverflowMenu(
                     listOf(MenuAction("Выбрать все", "action_select_all") { selection.selectAll(items.map { it.id }) }),
                 )
@@ -172,7 +177,7 @@ fun MediaCollectionScreen(
         } else if (topBar != null) {
             topBar()
         } else {
-            TitleBar(title = title, icon = titleIcon, onBack = onBack,
+            TitleBar(title = title, icon = titleIcon, onBack = onBack, onSettings = onSettings,
                 menu = if(isTrash) emptyList() else listOf(MenuAction("Сетка · $columns", "menu_grid") { showGrid = true }) + sortMenu)
         }
         header()
@@ -197,10 +202,9 @@ fun MediaCollectionScreen(
                     onOpen = { onOpen(shown, it) },
                     onPinch = { zoomIn -> container.settings.setColumns(profile, profile.step(columns, zoomIn)) },
                     trashMode = isTrash,
-                    reviewLeftEdgeOnly = source == MediaSource.All,
                     sizeLabels = shown.showsSizes(),
                     // The gesture belongs to the source, not a particular sort order.
-                    onReviewTrash = if (!isTrash && (source != MediaSource.All || homeHoldPreview))
+                    onReviewTrash = if (!isTrash && holdPreview)
                         { item -> ops.moveToTrash(listOf(item)); Unit } else null,
                     revealId = reveal.id,
                     onRevealHandled = { reveal.id = null },

@@ -83,6 +83,7 @@ import io.personal.gallery.ui.theme.GalleryColors
 fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) {
     val container = LocalAppContainer.current
     val ops = LocalMediaOps.current
+    val previewEnabled by container.settings.holdPreviewHome.collectAsStateWithLifecycle()
     val library by container.media.library.collectAsStateWithLifecycle()
     val analyzer = container.analyzer
     val state by analyzer.state.collectAsStateWithLifecycle()
@@ -106,7 +107,7 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
     }
 
     val review = rememberHeldSession(
-        allowed = { selected.isEmpty() }, resolve = { library.byId[it] },
+        allowed = { io.personal.gallery.core.selection.HoldPreviewZone.allowed(previewEnabled, selected.isNotEmpty(), false) }, resolve = { library.byId[it] },
         requestTrash = { ops.moveToTrash(listOf(it)) }, selectOne = { selected = listOf(it) },
     )
     Column(Modifier.fillMaxSize().background(GalleryColors.Background)) {
@@ -219,18 +220,17 @@ private fun GroupCard(
                     Box(
                         Modifier.size(thumbDp).clip(RoundedCornerShape(8.dp))
                             .then(if (isSelected) Modifier.border(3.dp, GalleryColors.Danger, RoundedCornerShape(8.dp)) else Modifier)
-                            .heldReviewTile(id, if (selected.isEmpty()) review else null)
+                            .heldReviewTile(id, if (selected.isEmpty()) review else null, onSelect = onToggle)
                             .combinedClickable(
                                 onClickLabel = if (selected.isEmpty()) "Открыть" else "Изменить выбор",
                                 onClick = { if (selected.isEmpty()) onOpen(item) else onToggle(id) },
-                                onLongClickLabel = if (selected.isNotEmpty()) "Изменить выбор" else null,
-                                onLongClick = if (selected.isNotEmpty()) ({ onToggle(id) }) else null,
+                                onLongClick = null, // heldReviewTile owns the complete long-press gesture.
                             )
                             .semantics(mergeDescendants = true) {
                                 contentDescription = "${if (item.isVideo) "Видео" else "Фото"}, ${RuFormats.size(item.sizeBytes)}" +
                                     if (id == g.keep) ", $keepLabel" else ""
                                 this.selected = isSelected
-                                if (selected.isEmpty()) onLongClick("Выбрать") { onToggle(id); true }
+                                onLongClick("Изменить выбор") { onToggle(id); true }
                             }
                             .testTag("cleanup_item_$id"),
                     ) {

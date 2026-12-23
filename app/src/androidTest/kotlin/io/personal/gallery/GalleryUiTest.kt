@@ -223,27 +223,27 @@ class GalleryUiTest {
             compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().firstOrNull()?.boundsInRoot
         }.minByOrNull { kotlin.math.abs(it.center.x - bounds.center.x) + kotlin.math.abs(it.center.y - bounds.center.y) }
         checkNotNull(cell)
-        val start = cell.center - bounds.topLeft
+        val start = Offset(cell.left + cell.width*.12f, cell.center.y) - bounds.topLeft
         grid.performTouchInput { down(start) }
         compose.mainClock.advanceTimeBy(1200)
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("hold_frame_ready").fetchSemanticsNodes().isNotEmpty() }
         val card = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
         assertTrue("Карточка не разворачивается на весь экран", card.width < .8f*bounds.width && card.height < .60f*bounds.height)
-        val upper = compose.onNodeWithTag("hold_trash").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
-        val lower = compose.onNodeWithTag("hold_keep").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
+        val upper = compose.onNodeWithTag("hold_keep").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
+        val lower = compose.onNodeWithTag("hold_trash").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
         assertTrue(upper.y < card.top - bounds.top && lower.y > card.bottom - bounds.top)
-        grid.performTouchInput { for (i in 1..8) moveTo(start+(upper-start)*(i/8f)) }
+        grid.performTouchInput { for (i in 1..8) moveTo(start+(lower-start)*(i/8f)) }
         compose.mainClock.advanceTimeBy(400)
-        val atTop = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
-        assertTrue("Карточка следует за пальцем вверх", card.center.y - atTop.center.y > bounds.height * .08f)
+        val atBottom = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Карточка следует за пальцем вниз", atBottom.center.y - card.center.y > bounds.height * .08f)
         val graphic = compose.onNodeWithTag("hold_trash").captureToImage().asAndroidBitmap()
         val red = graphic.getPixel((graphic.width*.68f).toInt(), graphic.height/2)
         assertTrue("Активная корзина должна быть красной", Color.red(red) > Color.green(red)*1.6f)
         captureSyntheticLayout("gallery-held-trash-qa.png")
-        grid.performTouchInput { for(i in 1..8) moveTo(upper+(lower-upper)*(i/8f)) }
+        grid.performTouchInput { for(i in 1..8) moveTo(lower+(upper-lower)*(i/8f)) }
         compose.mainClock.advanceTimeBy(100)
-        val atBottom = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
-        assertTrue("Тот же палец ведёт ту же карточку вниз", atBottom.center.y - atTop.center.y > bounds.height * .16f)
+        val atTop = compose.onNodeWithTag("hold_review_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Тот же палец ведёт ту же карточку к «Оставить»", atBottom.center.y - atTop.center.y > bounds.height * .16f)
         grid.performTouchInput { up() }
         compose.onNodeWithTag("hold_review").assertDoesNotExist()
         assertEquals(FIXTURES, countFixtures())
@@ -318,8 +318,7 @@ class GalleryUiTest {
             "media_${fixtureIds.first()}" else "media_${fixtureIds.last()}"
         val initialWidth = compose.onNodeWithTag(tag).fetchSemanticsNode().size.width
         fun openSettings() {
-            compose.onNodeWithTag("menu").performClick()
-            compose.onNodeWithTag("menu_settings").performClick()
+            compose.onNodeWithTag("open_settings").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("settings").fetchSemanticsNodes().isNotEmpty() }
         }
         fun pickColumns(value: Int) {

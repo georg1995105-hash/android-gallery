@@ -22,4 +22,14 @@ class HoldDropTargetTest {
         assertEquals(false,HoldPreviewZone.inLeftQuarter(Float.NaN,200f))
         assertEquals(false,HoldPreviewZone.inLeftQuarter(0f,0f))
     }
+    @Test fun previewAvailabilityRespectsGlobalToggleSelectionAndTrash() {
+        for (enabled in listOf(false, true)) for (selection in listOf(false, true))
+            for (trash in listOf(false, true))
+                assertEquals(enabled && !selection && !trash, HoldPreviewZone.allowed(enabled, selection, trash))
+        for (width in listOf(112f, 260f, 480f)) {
+            assertEquals(true, HoldPreviewZone.inLeftQuarter(width*.1f, width))
+            assertEquals(false, HoldPreviewZone.inLeftQuarter(width*.5f, width))
+            assertEquals(false, HoldPreviewZone.inLeftQuarter(width*.9f, width))
+        }
+    }
 }
