@@ -18,7 +18,7 @@ keytool -genkeypair -noprompt -keystore "$work/fixture.p12" -storetype PKCS12 -s
 mapfile -t old < <(find "$RUNNER_TEMP/old" -type f -name '*.apk')
 mapfile -t new < <(find "$RUNNER_TEMP/new" -type f -name '*.apk')
 test "${#old[@]}" = 1 && test "${#new[@]}" = 1
-for f in "${old[0]}" "${new[0]}";do "$bt/aapt2" dump badging "$f"|head -1;done
+for f in "${old[0]}" "${new[0]}";do "$bt/aapt2" dump badging "$f"|sed -n '1p';done
 sig(){ "$bt/apksigner" verify --print-certs "$1"|grep 'Signer #1 certificate SHA-256 digest:'; }
 test "$(sig "${old[0]}")" = "$(sig "${new[0]}")"
 adb install -r "$work/fixture.apk"
