@@ -331,11 +331,32 @@ public final class Proof extends Instrumentation {
     }
     void waitTap(String pkg,String[] names,boolean hold){
         boolean needsViewer=Arrays.asList(names).contains("viewer_trash") || Arrays.asList(names).contains("В избранное");
-        long start=now(),lastReveal=0;int reveals=0;java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();
+        boolean viewerTrash=Arrays.asList(names).contains("viewer_trash");
+        long start=now(),lastReveal=0,focusSince=0;int reveals=0;java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();
         for(long stop=start+23000;now()<stop;){
+            // The first-use tutorial can be posted AFTER the viewer initially got focus. Check throughout
+            // this wait, never click through a foreign window, and never repeat the Gallery trash action.
+            AccessibilityNodeInfo focus=null;
+            if(viewerTrash){
+                if(closeLabImmersiveTip()){focusSince=0;SystemClock.sleep(120);continue;}
+                focus=activeRoot();
+                if(focus==null || !gallery(focus)){focusSince=0;SystemClock.sleep(90);continue;}
+                if(focusSince==0)focusSince=now();
+                if(now()-focusSince<300){SystemClock.sleep(75);continue;}
+            }
             AccessibilityNodeInfo n=get(x->pkg.equals(str(x.getPackageName()))&&has(x,names));
             boolean collection=needsViewer&&isLargePage();
-            if(n!=null && (!needsViewer || !collection || viewerScreen())){touch(n,hold);return;}
+            if(n!=null && (!needsViewer || !collection || viewerScreen())){
+                // Recheck because finding a node and establishing the route can cross a window transition.
+                if(viewerTrash){
+                    AccessibilityNodeInfo active=activeRoot();
+                    if(active==null||!gallery(active)||active.getWindowId()!=focus.getWindowId()
+                        ||active.getWindowId()!=n.getWindowId()||!n.refresh()||!n.isVisibleToUser()||!n.isEnabled()){
+                        focusSince=0;SystemClock.sleep(90);continue;
+                    }
+                }
+                touch(n,hold);return;
+            }
             if(needsViewer){
                 String snap=routeSnapshot();if(seen.size()<12)seen.add(snap);
                 AccessibilityNodeInfo r=activeRoot();
