@@ -37,12 +37,16 @@ public final class Proof extends Instrumentation {
                 ui.setOnAccessibilityEventListener(e->{if(armed){for(CharSequence s:e.getText()) observe(str(s)); observe(str(e.getContentDescription()));}});
                 boolean strict="candidate".equals(phase);
                 startRealGallery();requireGalleryWindowAndGrants();
-                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed","held").contains(scenario),"invalid scenario");
+                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed","held","currentlayout").contains(scenario),"invalid scenario");
                 check(!scenario.equals("mark") || !strict,"cannot reset candidate marker");
                 check(!(scenario.equals("cancel")||scenario.equals("feed")||scenario.equals("held")) || strict,"candidate-only check");
                 if(scenario.equals("consent")){check(!strict,"unexpected candidate consent phase");enterLarge();out.putString("consent_stage","real large screen after confirmed grants; no media changed");}
                 if(scenario.equals("verify"))verifyFavoriteMarker();
                 if(scenario.equals("held"))HeldProof.run(this);
+                if(scenario.equals("currentlayout")) {
+                    check(!strict,"old layout proof must run on .38 only");
+                    HeldProof.baseline38(this);
+                }
                 if(scenario.equals("selection")||scenario.equals("viewer")){
                     String entry=scenario;
                     // run.sh launched a fresh real Gallery process for this independent entry point.
@@ -382,7 +386,8 @@ public final class Proof extends Instrumentation {
     // Wait for the SAME visible MediaStore tile and stable physical coordinates before
     // touching it, then require the actual selection bar. Never toggle selected state
     // directly or issue a MediaStore delete on behalf of Gallery.
-    AccessibilityNodeInfo stableVideo(String id) {
+    AccessibilityNodeInfo stableVideo(String id) { return stableVideo(id,false); }
+    AccessibilityNodeInfo stableVideo(String id, boolean home) {
         boolean exactVideoIndex;
         try{exactVideoIndex=solePublicMediaIs(uri(true).getLastPathSegment(),true);}catch(Exception e){throw new AssertionError("cannot establish synthetic video identity",e);}
         Rect previous=new Rect();long stableSince=0;
@@ -390,9 +395,16 @@ public final class Proof extends Instrumentation {
             AccessibilityNodeInfo n=get(x->gallery(x)&&rid(x).equals(id));
             if(n==null){
                 check(exactVideoIndex,"cannot map anonymous grid tile to the sole known fixture video");
-                n=get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Видео,")&&str(x.getContentDescription()).contains("135"));
+                n=get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Видео,")&&(home||str(x.getContentDescription()).contains("135")));
             }
-            if(n!=null&&isLargePage()){
+            boolean route = isLargePage();
+            if(home) {
+                AccessibilityNodeInfo root=activeRoot(); Rect screen=new Rect();
+                if(root!=null)root.getBoundsInScreen(screen);
+                AccessibilityNodeInfo tab=screen.isEmpty()?null:navTab("Фото",screen);
+                route=tab!=null && tabSelection(tab);
+            }
+            if(n!=null&&route){
                 Rect pos=new Rect();n.getBoundsInScreen(pos);
                 if(pos.width()>8&&pos.height()>8&&pos.equals(previous)){
                     if(stableSince!=0&&now()-stableSince>=650)return n;

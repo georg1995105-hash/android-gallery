@@ -16,6 +16,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
@@ -153,7 +155,7 @@ internal fun HeldReviewOverlay(session: HeldSession, thumbPx: Int, designation: 
                     (session.drag.y * .14f).coerceIn(-maxNudge, maxNudge).roundToInt()) }
                 .size(w,h).shadow(16.dp, radius).clip(radius)
                 .background(Color(0xff17191d)).border(1.dp, Color.White.copy(alpha=.20f),radius)
-                .testTag("hold_review_card"), contentAlignment = Alignment.Center) {
+                .testTag("hold_review_card").semantics { contentDescription = "Предпросмотр медиа" }, contentAlignment = Alignment.Center) {
                 for (request in requests) {
                     AsyncImage(model=request, contentDescription=null, contentScale=ContentScale.Fit,
                         onSuccess={ val image = it.result.image
@@ -187,7 +189,12 @@ private fun HeldTarget(trash: Boolean, active: Boolean, modifier: Modifier, boun
         Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.size(48.dp).onGloballyPositioned { bounds(it.boundsInRoot()) }
             .background(bg, CircleShape).border(1.dp,Color.White.copy(alpha=.32f),CircleShape), contentAlignment=Alignment.Center) {
             Icon(if (trash) Icons.Outlined.Delete else Icons.Filled.Close,
-                contentDescription=if (trash) "В корзину" else "Оставить", tint=Color.White, modifier=Modifier.size(24.dp))
+                contentDescription=when {
+                    trash && active -> "Отпустите, чтобы переместить в корзину"
+                    !trash && active -> "Отпустите, чтобы оставить"
+                    trash -> "Корзина предпросмотра"
+                    else -> "Оставить файл"
+                }, tint=Color.White, modifier=Modifier.size(24.dp))
         }
     }
 }
@@ -199,9 +206,11 @@ private fun HeldVideo(uri: android.net.Uri, onFrame: () -> Unit, onAspect: (Floa
     val frame by rememberUpdatedState(onFrame)
     val ratio by rememberUpdatedState(onAspect)
     val player = remember(uri, owner) { ExoPlayer.Builder(app).build() }
+    var playing by remember(uri,owner) { mutableStateOf(false) }
     var hasFrame by remember(uri) { mutableStateOf(false) }
     DisposableEffect(player, owner) {
         val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onRenderedFirstFrame() { hasFrame = true; frame() }
             override fun onVideoSizeChanged(size: VideoSize) {
                 if (size.width > 0 && size.height > 0) ratio(size.width * size.pixelWidthHeightRatio / size.height)
@@ -223,5 +232,7 @@ private fun HeldVideo(uri: android.net.Uri, onFrame: () -> Unit, onAspect: (Floa
     }
     AndroidView(factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
         modifier=Modifier.fillMaxSize().graphicsLayer { alpha = if (hasFrame) 1f else 0f }
-            .testTag("hold_video"))
+            .testTag("hold_video").semantics {
+                contentDescription = if (hasFrame && playing) "Видео воспроизводится без звука" else "Загрузка видео"
+            })
 }

@@ -178,7 +178,7 @@ private suspend fun AwaitPointerEventScope.trackPreview(
             }
             hovered = direction
             if (!ch.pressed) return null
-            if (allowRange && !verticalIntent && abs(delta.x) >= lateralThreshold && abs(delta.x) > abs(delta.y) * 1.5f) {
+            if (allowRange && !verticalIntent && abs(delta.x) >= lateralThreshold && abs(delta.y) <= maxOf(viewConfiguration.touchSlop, abs(delta.x) * .20f)) {
                 return ch.position // Continue the established range-selection gesture, never trash.
             }
         }

@@ -91,6 +91,18 @@ fresh_phase old-mark
 fresh_phase old-verify
 if grep -q 'old_zero=true' "$work/old-selection.log" "$work/old-viewer.log"; then echo "BASELINE_REPRODUCED on API$expected_api AVD"; else echo "BASELINE_NOT_REPRODUCED on API$expected_api AVD; not evidence about the owner phone"; fi
 if [[ "$1" != --baseline-only ]]; then
+  # API35 retains the direct .31 upgrade; API37 additionally exercises the owner's .38 over that
+  # same UID/database, then installs our exact candidate without clearing anything.
+  if [[ "$expected_api" == 37 ]]; then
+    prev_url="https://github.com/georg1995105-hash/android-gallery/releases/download/personal-v0.1.38/gallery-stable.apk"
+    curl -fsSL --retry 2 "$prev_url" -o "$work/previous38.apk"
+    echo "3b6d148efc79c6e15a8d7fde319a768e5ddacc9e3a9300e2c73d5f8b448ac905  $work/previous38.apk" | sha256sum -c -
+    (cd "$work/verify" && python3 "$verify" "$work/previous38.apk")
+    adb install -r "$work/previous38.apk"
+    oldver="$(android_version)"; test "$oldver" = 1000038
+    test "$(identity)" = "$initial_identity"
+    fresh_phase old-currentlayout
+  fi
   before="$(identity)"; test "$before" = "$initial_identity"; adb install -r "$candidate"; after="$(identity)"
   newver="$(android_version)"; echo "Updated Gallery versionCode=$newver"; test "$newver" -gt "$oldver"
   if [[ -n "${GALLERY_EXPECTED_VERSION_CODE:-}" ]]; then test "$newver" = "$GALLERY_EXPECTED_VERSION_CODE"; fi

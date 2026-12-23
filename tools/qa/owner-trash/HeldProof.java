@@ -25,29 +25,48 @@ final class HeldProof {
         throw new AssertionError("held preview state not reached: " + text + "; " + p.routeSnapshot());
     }
 
-    private static void drag(Proof p, int dySign, boolean cancel) {
+    private static void drag(Proof p, int dySign, boolean cancel) { drag(p,dySign,cancel,false); }
+    private static void drag(Proof p, int dySign, boolean cancel, boolean home) {
         String tag = "media_" + p.uri(true).getLastPathSegment();
-        AccessibilityNodeInfo tile = p.stableVideo(tag);
+        AccessibilityNodeInfo tile = p.stableVideo(tag,home);
         p.check(tile != null, "owned video tile missing");
         Rect r = new Rect(), window = new Rect();
         tile.getBoundsInScreen(r);
         p.activeRoot().getBoundsInScreen(window);
         float x = r.exactCenterX(), y = r.exactCenterY();
         float dp = p.ctx.getResources().getDisplayMetrics().density;
-        float dst = y + dySign * 90f * dp;
-        p.check(dst > window.top + 2 && dst < window.bottom - 2, "insufficient visible swipe travel");
+        // The common inspector uses visible badges, not a directional fling from the thumbnail.
+        // Keep the real pointer down until the displayed video is playing and its target is armed.
+        String target = dySign < 0 ? "Корзина предпросмотра" : "Оставить файл";
         long down = p.now();
         boolean touching = false;
         try {
             send(p, down, MotionEvent.ACTION_DOWN, x, y); touching = true;
-            waitText(p, "↑ В корзину"); // real visible decoded preview before movement
-            for (int i = 1; i <= 8; i++) {
-                send(p, down, MotionEvent.ACTION_MOVE, x, y + (dst - y) * i / 8);
+            waitText(p, "Видео воспроизводится без звука"); // real decoded video + Player.isPlaying
+            waitText(p, "Предпросмотр медиа");
+            AccessibilityNodeInfo card=p.get(n->p.gallery(n)&&p.has(n,"Предпросмотр медиа","hold_review_card"));
+            p.check(card!=null,"preview card bounds missing");
+            Rect c=new Rect();card.getBoundsInScreen(c);
+            p.check(c.width()>0&&c.height()>0&&c.width()<window.width()*.80&&c.height()<window.height()*.60,
+                    "held preview is not a compact card: "+c+" vs "+window);
+            waitText(p, target);
+            AccessibilityNodeInfo badge = p.get(n -> p.gallery(n) && p.has(n, target));
+            p.check(badge != null && badge.isVisibleToUser(), "preview badge disappeared");
+            Rect badgeBounds = new Rect();
+            badge.getBoundsInScreen(badgeBounds);
+            float dx = badgeBounds.exactCenterX(), dst = badgeBounds.exactCenterY();
+            p.check(window.contains((int)dx,(int)dst) && dySign * (dst-y) >= 22f*dp,
+                "visible target not reachable from original tile center: " + r + " -> " + badgeBounds);
+            // Establish upward/downward intent, then aim at the actual visible icon.
+            for (int i = 1; i <= 3; i++)
+                send(p,down,MotionEvent.ACTION_MOVE,x,y+(dst-y)*i/6);
+            for (int i=1;i<=8;i++) {
+                send(p, down, MotionEvent.ACTION_MOVE, x+(dx-x)*i/8, y+(dst-y)*(.5f+i/16f));
                 SystemClock.sleep(20);
             }
             waitText(p, dySign < 0 ? "Отпустите, чтобы переместить в корзину" : "Отпустите, чтобы оставить");
             p.check(p.state(true) == 0 && p.normalVisible(true), "file moved before finger release");
-            send(p, down, cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, x, dst);
+            send(p, down, cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, dx, dst);
             touching = false;
         } finally {
             if (touching) send(p, down, MotionEvent.ACTION_CANCEL, x, y);
@@ -62,11 +81,43 @@ final class HeldProof {
         p.check(p.state(true) == 0 && p.normalVisible(true), "keep/cancel moved owned video");
     }
 
+    static void baseline38(Proof p) throws Exception {
+        p.openTab("Фото");
+        String tag = "media_" + p.uri(true).getLastPathSegment();
+        AccessibilityNodeInfo tile = p.stableVideo(tag,true);
+        p.check(tile != null, ".38 original video absent on home");
+        Rect r = new Rect(); tile.getBoundsInScreen(r);
+        long down = p.now(); float x=r.exactCenterX(), y=r.exactCenterY();
+        try {
+            send(p,down,MotionEvent.ACTION_DOWN,x,y);
+            long end=p.now()+9000; boolean selecting=false;
+            while(p.now()<end) {
+                if(p.get(n->p.gallery(n)&&(p.has(n,"selection_count","Выбрано: 1","Снять выделение") ||
+                    Proof.str(n.getText()).startsWith("Выбрано:")))!=null) { selecting=true; break; }
+                SystemClock.sleep(70);
+            }
+            p.check(selecting, ".38 home hold did not reproduce selection without preview");
+        } finally { send(p,down,MotionEvent.ACTION_UP,x,y); }
+        p.check(p.state(true)==0 && p.normalVisible(true), ".38 selection mutated the video");
+        p.ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+        p.enterLarge();
+        tile=p.stableVideo(tag);p.check(tile!=null,".38 fixture missing in Large");
+        tile.getBoundsInScreen(r);down=p.now();x=r.exactCenterX();y=r.exactCenterY();
+        try {
+            send(p,down,MotionEvent.ACTION_DOWN,x,y);
+            waitText(p,"↑ В корзину");
+        } finally { send(p,down,MotionEvent.ACTION_CANCEL,x,y); }
+        kept(p);
+        p.out.putString("baseline_38","same fixture: home selects; Large shows legacy text-only actions; no file changes");
+    }
+
     static void run(Proof p) throws Exception {
         p.untrash(true);
         p.check(p.state(true) == 0 && p.normalVisible(true), "video missing before held test");
         p.check(p.state(false) == 0 && p.normalVisible(false), "control photo absent before held test");
         String photo = p.photoDigest();
+        p.openTab("Фото");
+        drag(p, 1, false, true); kept(p); // exactly the .38 home entry point
         p.enterLarge();
         drag(p, 1, false); kept(p);
         drag(p, -1, true); kept(p);
