@@ -1,6 +1,7 @@
 package io.personal.gallery
 
 import io.personal.gallery.data.smart.StartupFrameGate
+import io.personal.gallery.data.smart.StartupContentPhase
 import io.personal.gallery.data.smart.HeavyWork
 import io.personal.gallery.ui.common.StartupFrameObserver
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,7 @@ class MainActivity : ComponentActivity() {
     private val startupReady = MutableStateFlow(false)
     private val startupGate = StartupFrameGate({ startupReady.value = it }, HeavyWork::begin)
     private var startupObserver: StartupFrameObserver? = null
+    private var armedStartupGeneration: Long? = null
 
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         updateAccess()
@@ -64,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     canAskPermission = canAskPermission,
                     onRequestAccess = ::requestAccess,
                     startupReady = startupReady,
+                    onStartupContentApplied = ::onStartupContentApplied,
                 )
             }
         }
@@ -79,11 +82,30 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         // Acquire before lifecycle RESUMED observers can dispatch optional work.
         startupObserver?.close()
-        val generation = startupGate.begin()
+        startupObserver = null
+        armedStartupGeneration = null
+        startupGate.begin()
         super.onResume()
-        startupObserver = StartupFrameObserver(window.decorView) {
-            startupGate.submitted(generation)
-        }.also { it.start() }
+        // GalleryRoot will arm the observer only after its content (not
+        // merely the initial loading frame) has actually been applied.
+    }
+
+    private fun onStartupContentApplied(phase: StartupContentPhase) {
+        val generation = startupGate.contentApplied(phase)
+        if (generation != armedStartupGeneration) {
+            startupObserver?.close()
+            startupObserver = null
+            armedStartupGeneration = null
+        }
+        if (generation != null && startupObserver == null) {
+            armedStartupGeneration = generation
+            startupObserver = StartupFrameObserver(window.decorView) {
+                if (startupGate.submitted(generation)) {
+                    startupObserver = null
+                    armedStartupGeneration = null
+                }
+            }.also { it.start() }
+        }
     }
 
     override fun onPause() {
@@ -99,6 +121,7 @@ class MainActivity : ComponentActivity() {
     private fun closeStartupObserver() {
         startupObserver?.close()
         startupObserver = null
+        armedStartupGeneration = null
         startupGate.cancel()
     }
 

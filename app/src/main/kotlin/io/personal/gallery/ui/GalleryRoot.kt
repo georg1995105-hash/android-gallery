@@ -1,5 +1,6 @@
 package io.personal.gallery.ui
 
+import io.personal.gallery.data.smart.StartupContentPhase
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import io.personal.gallery.ui.tools.CleanupScreen
@@ -86,6 +87,7 @@ fun GalleryRoot(
     canAskPermission: Boolean,
     onRequestAccess: () -> Unit,
     startupReady: StateFlow<Boolean>,
+    onStartupContentApplied: (StartupContentPhase) -> Unit,
 ) {
     val context = LocalContext.current
     val launcher = rememberSystemRequestLauncher()
@@ -148,13 +150,28 @@ fun GalleryRoot(
         LaunchedEffect(faceConsent) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { faceConsent.refresh() }
         }
+        // A hardware commit from the loading spinner is insufficient. Report the
+        // current applied content phase on each resume and after MediaStore loads.
+        // A genuinely empty collection is also GALLERY; permission/error screens
+        // complete their own frame without running library work.
+        val startupContent = when {
+            access == MediaAccess.NONE || libraryNow.error != null -> StartupContentPhase.OTHER
+            libraryNow.loaded -> StartupContentPhase.GALLERY
+            else -> StartupContentPhase.LOADING
+        }
+        LaunchedEffect(startupContent, faceVisibilityLifecycle) {
+            faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                onStartupContentApplied(startupContent)
+            }
+        }
         // One owner for all smart views. Folder, search and cleanup navigation never starts an index.
         LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceVisibilityLifecycle, startupReady) {
             if (!libraryNow.loaded || access == MediaAccess.NONE || libraryNow.error != null) return@LaunchedEffect
             val snapshot = libraryNow.items
             faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-                // A frame clock tick is not a submitted frame. Wait for the
-                // observed window commit without holding the UI or resetting indexes.
+                // Ensure this applied loaded phase owns the gate, even if a
+                // permission/error frame was just submitted earlier.
+                onStartupContentApplied(StartupContentPhase.GALLERY)
                 startupReady.first { it }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     container.searchIndex.start(snapshot)
@@ -170,6 +187,7 @@ fun GalleryRoot(
             if (!libraryNow.loaded || libraryNow.error != null) return@LaunchedEffect
             val snapshot = libraryNow.items
             faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                onStartupContentApplied(StartupContentPhase.GALLERY)
                 startupReady.first { it }
                 val eligible=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     io.personal.gallery.data.face.eligibleFaceItems(snapshot)
