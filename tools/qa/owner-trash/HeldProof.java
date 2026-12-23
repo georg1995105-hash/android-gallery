@@ -82,7 +82,7 @@ final class HeldProof {
     }
 
     static void baseline38(Proof p) throws Exception {
-        p.openTab("Фото");
+        p.openHeldHome();
         String tag = "media_" + p.uri(true).getLastPathSegment();
         AccessibilityNodeInfo tile = p.stableVideo(tag,true);
         p.check(tile != null, ".38 original video absent on home");
@@ -116,7 +116,7 @@ final class HeldProof {
         p.check(p.state(true) == 0 && p.normalVisible(true), "video missing before held test");
         p.check(p.state(false) == 0 && p.normalVisible(false), "control photo absent before held test");
         String photo = p.photoDigest();
-        p.openTab("Фото");
+        p.openHeldHome();
         drag(p, 1, false, true); kept(p); // exactly the .38 home entry point
         p.enterLarge();
         drag(p, 1, false); kept(p);

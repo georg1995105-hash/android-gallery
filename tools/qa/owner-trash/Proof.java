@@ -53,6 +53,7 @@ public final class Proof extends Instrumentation {
                     untrash(true);check(normalVisible(true),"fixture video not visible in normal collection before "+entry);
                     enterLarge();target(true, entry.equals("selection"));
                     SystemClock.sleep(350);evidence("entry-ui");
+                    if(entry.equals("viewer"))waitViewerReadyForTrash();
                     prepareObservation();
                     waitTap(gallery,entry.equals("selection")?new String[]{"В корзину","Переместить в корзину","action_trash","selection_trash"}:new String[]{"В корзину","viewer_trash"},false);
                     boolean consent=waitForTrashConsent(true,strict);
@@ -75,7 +76,7 @@ public final class Proof extends Instrumentation {
                 if(scenario.equals("mark"))createFavoriteMarker();
                 // Refusing Android consent must not touch the second fixture-owned item.
                 if (scenario.equals("cancel")) {
-                    openOriginalPhoto(); prepareObservation(); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
+                    openOriginalPhoto(); waitViewerReadyForTrash(); prepareObservation(); waitTap(gallery,new String[]{"В корзину","viewer_trash"},false);
                     waitForTrashConsent(false,true); SystemClock.sleep(900); armed=false;
                     check(state(false)==0 && normalVisible(false) && !seenSuccess, "cancel changed photo or reported success");
                     out.putString("cancel","photo remained in normal collection");
@@ -185,7 +186,11 @@ public final class Proof extends Instrumentation {
            !(android.os.Build.FINGERPRINT.contains("generic")||android.os.Build.MODEL.contains("sdk")||android.os.Build.HARDWARE.contains("ranchu")))return false;
         for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows()){
             if(w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM||!w.isActive()||!w.isFocused())continue;
-            AccessibilityNodeInfo r=w.getRoot();if(r==null||!"android".equals(str(r.getPackageName())))continue;
+            AccessibilityNodeInfo r=w.getRoot();if(r==null)continue;
+            String owner=str(r.getPackageName());
+            // Only these two system packages own the first-use full-screen education window.
+            // This match is never used for storage consent or Gallery/PermissionController input.
+            if(!("android".equals(owner)||"com.android.systemui".equals(owner)))continue;
             AccessibilityNodeInfo title=find(r,x->rid(x).equals("immersive_cling_title")&&str(x.getText()).equals("Viewing full screen"),0);
             AccessibilityNodeInfo ok=find(r,x->rid(x).equals("ok")&&"android.widget.Button".equals(str(x.getClassName()))&&str(x.getText()).equals("Got it"),0);
             if(title!=null&&ok!=null&&ok.isEnabled()&&ok.isClickable()){
@@ -196,6 +201,21 @@ public final class Proof extends Instrumentation {
         return false;
     }
 
+    // A real tap must go to Gallery, not the immersive tutorial that may appear right after video opens.
+    // Wait for the foreground viewer; the existing waitTap handles auto-hidden viewer controls.
+    void waitViewerReadyForTrash() {
+        long stable=0;
+        for(long stop=now()+18000;now()<stop;){
+            if(closeLabImmersiveTip()){stable=0;SystemClock.sleep(120);continue;}
+            AccessibilityNodeInfo r=activeRoot();
+            if(r!=null && gallery(r) && !folderTools() && !isLargePage()){
+                if(stable==0)stable=now();
+                if(now()-stable>=850)return;
+            }else stable=0;
+            SystemClock.sleep(90);
+        }
+        throw new AssertionError("Viewer did not regain focus before the trash action: "+routeSnapshot());
+    }
     void startRealGallery() throws Exception {
         check("io.personal.gallery".equals(gallery)&&"io.personal.gallery.fixture".equals(ctx.getPackageName()),"not the isolated Gallery fixture");
         boolean ok=false;String activity="",line;
@@ -399,10 +419,7 @@ public final class Proof extends Instrumentation {
             }
             boolean route = isLargePage();
             if(home) {
-                AccessibilityNodeInfo root=activeRoot(); Rect screen=new Rect();
-                if(root!=null)root.getBoundsInScreen(screen);
-                AccessibilityNodeInfo tab=screen.isEmpty()?null:navTab("Фото",screen);
-                route=tab!=null && tabSelection(tab);
+                route=heldHomeRoute();
             }
             if(n!=null&&route){
                 Rect pos=new Rect();n.getBoundsInScreen(pos);
@@ -412,7 +429,7 @@ public final class Proof extends Instrumentation {
             }else{previous.setEmpty();stableSince=0;}
             SystemClock.sleep(100);
         }
-        throw new AssertionError("Original visible video not stable in Large Files: "+id+" "+routeSnapshot());
+        throw new AssertionError("Original visible video not stable in "+(home?"Фото":"Крупные файлы")+": "+id+" "+routeSnapshot());
     }
     // Synthetic, lab-only forensic evidence. Never used with an owner device.
     void evidence(String stage){
@@ -508,6 +525,33 @@ public final class Proof extends Instrumentation {
         }
         // Never mistake an album/heading or an unrelated control for the destination.
         return peers>=3?tab:null;
+    }
+    boolean heldHomeRoute(){
+        AccessibilityNodeInfo root=activeRoot(); if(root==null || !gallery(root))return false;
+        Rect bounds=new Rect();root.getBoundsInScreen(bounds);if(bounds.isEmpty())return false;
+        return heading("Галерея") && !folderTools() && !isLargePage() && navTab("Фото",bounds)!=null;
+    }
+    void openHeldHome() throws Exception {
+        String id="media_"+uri(true).getLastPathSegment();
+        check(normalVisible(true) && state(true)==0,"held home fixture is not a normal (untrashed) video");
+        long lastPress=0;
+        for(long stop=now()+28000;now()<stop;){
+            if(heldHomeRoute()){
+                // This also proves the exact row (or the sole synthetic fixture in this isolated store),
+                // the real page, and stable bounds. A selected navigation label alone is never success.
+                stableVideo(id,true);out.putString("held_home_route","real Фото grid; "+id+"; "+routeSnapshot());return;
+            }
+            AccessibilityNodeInfo root=activeRoot();
+            if(root!=null && gallery(root) && now()-lastPress>1500){
+                Rect b=new Rect();root.getBoundsInScreen(b);
+                AccessibilityNodeInfo tab=navTab("Фото",b);
+                if(tab!=null && inNavBand(tab,b,b.width()>b.height())){
+                    touch(tab,false); lastPress=now();
+                }
+            }
+            SystemClock.sleep(130);
+        }
+        throw new AssertionError("Did not reach actual Фото grid for "+id+": "+routeSnapshot());
     }
     void openTab(String name) {
         long end=now()+36000,lastClick=0;boolean pressed=false;String last="no-window";
