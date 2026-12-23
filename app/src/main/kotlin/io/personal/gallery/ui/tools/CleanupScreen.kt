@@ -1,5 +1,7 @@
 package io.personal.gallery.ui.tools
 
+import io.personal.gallery.ui.theme.MatteBento
+import io.personal.gallery.ui.theme.matteBento
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -213,7 +215,7 @@ private fun GroupCard(
     val thumbDp = 112.dp
     val thumbPx = with(LocalDensity.current) { thumbDp.toPx() }.toInt()
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-        .clip(RoundedCornerShape(12.dp)).background(GalleryColors.Surface).padding(10.dp)
+        .matteBento(MatteBento.paper).padding(12.dp)
         .testTag("cleanup_group")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${RuFormats.plural(g.ids.size, "файл", "файла", "файлов")} · освободится ${RuFormats.size(reclaim)}" +

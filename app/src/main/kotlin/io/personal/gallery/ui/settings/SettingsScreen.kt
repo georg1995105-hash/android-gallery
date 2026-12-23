@@ -1,11 +1,11 @@
 package io.personal.gallery.ui.settings
 
+import io.personal.gallery.ui.theme.MatteBento
+import io.personal.gallery.ui.theme.BentoInk
+import io.personal.gallery.ui.theme.BentoPair
+import io.personal.gallery.ui.theme.matteBento
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
@@ -52,25 +50,32 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             SectionTitle("Удобство")
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                SettingsTile(Modifier.weight(1f).fillMaxHeight()) {
-                    Column(Modifier.fillMaxWidth().toggleable(value=homeHold,role=Role.Switch,
-                        onValueChange=container.settings::setHoldPreviewHome).testTag("home_hold_switch")) {
-                        Text("Предпросмотр",color=GalleryColors.PrimaryText,fontSize=15.sp)
-                        Text(if(homeHold) "Везде: удерживайте левый край. Остальная часть выбирает файлы." else
-                            "Удержание выбирает файлы.",color=GalleryColors.SecondaryText,fontSize=12.sp,
-                            modifier=Modifier.padding(top=6.dp))
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                            Switch(checked=homeHold,onCheckedChange=null)
+            BentoPair(150.dp, first = { tile ->
+                SettingsTile(tile, MatteBento.frost) {
+                    Column(Modifier.fillMaxWidth().toggleable(value = homeHold, role = Role.Switch,
+                        onValueChange = container.settings::setHoldPreviewHome).testTag("home_hold_switch")) {
+                        Text("Предпросмотр", color = GalleryColors.PrimaryText, fontSize = 15.sp)
+                        Text(if (homeHold) "Левый край: просмотр. Центр: выбор." else "Удержание выбирает файлы.",
+                            color = GalleryColors.SecondaryText, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Switch(checked = homeHold, onCheckedChange = null)
                         }
                     }
                 }
-                SettingsTile(Modifier.weight(1f).fillMaxHeight()) { FaceGroupingControl() }
-            }
-            SectionTitle("Доступ")
-            SettingsTile(Modifier.fillMaxWidth()) { MediaManagementControl() }
-            SectionTitle("Данные")
-            SettingsTile(Modifier.fillMaxWidth()) { LocalDataBackupControls() }
+            }, second = { tile ->
+                SettingsTile(tile, MatteBento.dusk) { FaceGroupingControl() }
+            })
+            BentoPair(265.dp, first = { tile ->
+                Column(tile) {
+                    SectionTitle("Доступ")
+                    SettingsTile(Modifier.fillMaxWidth(), MatteBento.paper) { MediaManagementControl() }
+                }
+            }, second = { tile ->
+                Column(tile) {
+                    SectionTitle("Данные")
+                    SettingsTile(Modifier.fillMaxWidth()) { LocalDataBackupControls() }
+                }
+            })
 
             SectionTitle("О приложении")
             SettingsTile(Modifier.fillMaxWidth()) {
@@ -94,9 +99,6 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun SettingsTile(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent) {
-        Column(Modifier.fillMaxWidth().background(GalleryColors.Glass)
-            .border(.5.dp,GalleryColors.GlassEdge,RoundedCornerShape(18.dp)).padding(14.dp),content=content)
-    }
+private fun SettingsTile(modifier: Modifier, ink: BentoInk = MatteBento.graphite, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.matteBento(ink).padding(14.dp), content = content)
 }

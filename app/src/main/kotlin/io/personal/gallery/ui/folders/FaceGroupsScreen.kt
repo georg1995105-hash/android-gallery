@@ -1,5 +1,7 @@
 package io.personal.gallery.ui.folders
 
+import io.personal.gallery.ui.theme.MatteBento
+import io.personal.gallery.ui.theme.matteBento
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -152,9 +154,9 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
                 if (groups.isNotEmpty()) {
                     LazyVerticalGrid(columns=GridCells.Adaptive(140.dp), horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(groups){i,g->
-                            Card(onClick={selected=i; selectedItems=g.ids.mapNotNull(lookup::get)},shape=RoundedCornerShape(18.dp),
-                                colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow),
-                                modifier=Modifier.testTag("face_group_"+i)) {
+                            Card(onClick={selected=i; selectedItems=g.ids.mapNotNull(lookup::get)},shape=MatteBento.radius,
+                                colors=CardDefaults.cardColors(containerColor=androidx.compose.ui.graphics.Color.Transparent, contentColor=MaterialTheme.colorScheme.onSurface),
+                                modifier=Modifier.matteBento(MatteBento.paper).testTag("face_group_"+i)) {
                                 val cover=g.cover
                                 if(cover!=null) AsyncImage(
                                     model=remember(cover) { io.personal.gallery.data.media.FaceCoverRequest(

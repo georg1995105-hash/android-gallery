@@ -1,5 +1,6 @@
 package io.personal.gallery.ui.common
 
+import io.personal.gallery.ui.theme.MatteBento
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
@@ -13,16 +14,13 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
 
 // Slightly opaque matte gradient: readable over media without an expensive live blur.
-private val ModalBase = Color(0xFF353D48)
-private val ModalGlass = Brush.linearGradient(listOf(
-    Color(0xFF353D48), Color(0xFF303238), Color(0xFF36333D),
-))
+private val ModalBase = MatteBento.graphite.base
+private val ModalGlass = MatteBento.graphite.fill
 
 /** Shared system-sized Material dialog, retaining native focus/back/semantics and all
  * callers' original confirmation/cancellation handlers. */
@@ -43,7 +41,7 @@ fun GalleryDialog(
         title = title,
         text = text,
         modifier = modifier.clip(shape).background(ModalGlass)
-            .border(.5.dp, GalleryColors.GlassEdge, shape),
+            .border(1.dp, MatteBento.graphite.edge, shape),
         shape = shape,
         containerColor = Color.Transparent,
         titleContentColor = GalleryColors.PrimaryText,

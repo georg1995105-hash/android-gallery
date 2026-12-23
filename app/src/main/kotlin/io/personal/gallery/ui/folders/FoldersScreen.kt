@@ -1,5 +1,10 @@
 package io.personal.gallery.ui.folders
 
+import io.personal.gallery.ui.theme.MatteBento
+import io.personal.gallery.ui.theme.BentoPair
+import io.personal.gallery.ui.theme.matteBento
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.font.FontWeight
 import io.personal.gallery.ui.nav.Overlay
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.outlined.Inventory2
@@ -165,9 +170,9 @@ private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpen
                 else -> LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     state = state,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(MatteBento.gap),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize().testTag("folders_grid"),
                 ) {
                     // Инструменты места на устройстве — одна строка над папками, без новых вкладок и кнопок на панелях.
@@ -176,12 +181,13 @@ private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpen
                             // Поиск — здесь, а не на главной ленте: там по замыслу только фото по датам.
                             ToolCard(Icons.Outlined.Search, "Поиск по фото", "По содержимому и тексту на фото", "tool_search",
                                 Modifier.fillMaxWidth()) { onTool(Overlay.Search) }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BentoPair(142.dp, first = { tile ->
                                 ToolCard(Icons.Outlined.AutoAwesomeMosaic, "Разобрать", "Дубликаты и похожие", "tool_cleanup",
-                                    Modifier.weight(1f)) { onTool(Overlay.Cleanup) }
+                                    tile) { onTool(Overlay.Cleanup) }
+                            }, second = { tile ->
                                 ToolCard(Icons.Outlined.Inventory2, "Крупные файлы", "От самых больших", "tool_large",
-                                    Modifier.weight(1f)) { onTool(Overlay.LargeFiles) }
-                            }
+                                    tile) { onTool(Overlay.LargeFiles) }
+                            })
                         }
                     }
                     // Aggregate, virtual and physical folders share the same scrolling grid.
@@ -217,10 +223,10 @@ private fun FolderCardView(card: FolderCard, thumbPx: Int, onClick: () -> Unit) 
 @Composable
 private fun FolderTile(title: String, subtitle: String, cover: MediaItem?,
     icon: androidx.compose.ui.graphics.vector.ImageVector, thumbPx: Int, tag: String, onClick: () -> Unit) {
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+    Column(Modifier.matteBento().clickable(onClick = onClick)
         .semantics(mergeDescendants = true) { contentDescription = listOf(title, subtitle).filter { it.isNotBlank() }.joinToString(", ") }
         .testTag(tag)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(1f)
             .background(GalleryColors.Surface), contentAlignment = Alignment.Center) {
             if (cover != null) {
                 val request = remember(cover.volume, cover.id, cover.dateModifiedSec, thumbPx) {
@@ -230,32 +236,55 @@ private fun FolderTile(title: String, subtitle: String, cover: MediaItem?,
                     modifier = Modifier.fillMaxSize())
             } else Icon(icon, contentDescription = null, tint = GalleryColors.MutedText, modifier = Modifier.size(32.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        Text(title, color = GalleryColors.PrimaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (subtitle.isNotBlank()) Text(subtitle, color = GalleryColors.MutedText, fontSize = 12.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(title, color = GalleryColors.PrimaryText, fontWeight = FontWeight.Medium,
+                fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, color = GalleryColors.SecondaryText, fontSize = 12.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
 @Composable
 private fun ToolCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, text: String, tag: String,
     modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(GalleryColors.Surface)
-            .clickable(onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "$title, $text" }
-            .testTag(tag)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = GalleryColors.Accent, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text(title, color = GalleryColors.PrimaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(text, color = GalleryColors.MutedText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val hero = tag == "tool_search"
+    val ink = when (tag) {
+        "tool_search" -> MatteBento.frost
+        "tool_cleanup" -> MatteBento.dusk
+        else -> MatteBento.paper
+    }
+    val shape = if (hero) MatteBento.featureRadius else MatteBento.radius
+    val frame = modifier.matteBento(ink, shape).clickable(onClick = onClick)
+        .semantics(mergeDescendants = true) { contentDescription = "$title, $text" }.testTag(tag)
+    if (hero) {
+        Row(frame.heightIn(min = 70.dp).padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            ToolMark(icon, true)
+            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                Text(title, color = GalleryColors.PrimaryText, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                Text(text, color = GalleryColors.SecondaryText, fontSize = 12.sp)
+            }
         }
+    } else {
+        Column(frame.heightIn(min = 100.dp).padding(horizontal = 12.dp, vertical = 10.dp)) {
+            ToolMark(icon, false)
+            Spacer(Modifier.height(6.dp))
+            Text(title, color = GalleryColors.PrimaryText, fontWeight = FontWeight.Medium,
+                fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(text, color = GalleryColors.SecondaryText, fontSize = 11.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun ToolMark(icon: androidx.compose.ui.graphics.vector.ImageVector, featured: Boolean) {
+    val size = if (featured) 40.dp else 30.dp
+    Box(Modifier.size(size).background(androidx.compose.ui.graphics.Color(0xFF47566A), RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = androidx.compose.ui.graphics.Color(0xFFC6DCFF),
+            modifier = Modifier.size(if (featured) 23.dp else 18.dp))
     }
 }
 
