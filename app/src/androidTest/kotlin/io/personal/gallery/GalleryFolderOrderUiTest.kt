@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -84,16 +85,22 @@ class GalleryFolderOrderUiTest {
             compose.onNodeWithTag("menu").performClick()
             compose.onNodeWithTag("folder_sort_smart").performClick()
             compose.onNodeWithTag("tab_photos").performClick()
-            if (previousFiles != SizeOrder.SMART) {
-                compose.onNodeWithTag("menu").performClick()
-                compose.onNodeWithTag("sort_smart").performClick()
-            }
+            compose.onNodeWithTag("menu").performClick()
+            compose.onNodeWithTag("sort_smart").assertDoesNotExist()
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.activityRule.scenario.recreate()
             compose.onNodeWithTag("tab_folders").performClick()
             compose.onNodeWithTag("menu").performClick()
             compose.onNodeWithTag("folder_sort_date").assertExists()
             assertTrue(SettingsStore(context).smartFolders.value)
-            assertEquals(SizeOrder.SMART, SettingsStore(context).fileOrder("library"))
+            assertEquals(previousFiles, SettingsStore(context).fileOrder("library"))
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            val docs = hasTestTag("content_album_documents")
+            compose.onNodeWithTag("folders_grid").performScrollToNode(docs)
+            compose.onNodeWithTag("content_album_documents").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Документы").assertIsDisplayed()
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("folders_grid").assertExists()
         } finally {
             SettingsStore(context).apply { setSmartFolders(previous); setFileOrder("library", previousFiles) }
             inserted.forEach { resolver.delete(it, null, null) }
