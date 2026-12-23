@@ -17,8 +17,19 @@ object ContentAlbums {
         // Search results can match OCR anywhere, even a caption. For an album use visual
         // classes only, with the strict model threshold; ordinary text is not a document.
         val n = minOf(topK, entry.concepts.size, entry.probs.size)
-        return (0 until n).any { i ->
+        val strict = (0 until n).any { i ->
             entry.probs[i] >= minProbability && labels.getOrNull(entry.concepts[i])?.let(album.labels::contains) == true
         }
+        if (strict || album != ContentAlbum.DOCUMENTS) return strict
+        // Text-heavy scans can be labelled "text". Require two independent signals:
+        // document layout from the image encoder AND several documentary word stems from OCR.
+        val looksLikePage = (0 until minOf(3, entry.concepts.size, entry.probs.size)).any { i ->
+            val label = labels.getOrNull(entry.concepts[i])
+            entry.probs[i] >= 0.08f && (label in album.labels || label == "text" || label == "table" || label == "handwriting")
+        }
+        if (!looksLikePage) return false
+        val words = SearchText.tokens(entry.text)
+        val cues = listOf("договор", "аренд", "квитанц", "оплат", "накладн", "подпис", "паспорт", "выдан", "реквизит", "invoice", "receipt", "contract", "signature")
+        return cues.count { cue -> words.any { it.startsWith(cue) } } >= 2
     }
 }
