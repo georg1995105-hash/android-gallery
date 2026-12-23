@@ -33,7 +33,7 @@ final class HeldProof {
         Rect r = new Rect(), window = new Rect();
         tile.getBoundsInScreen(r);
         p.activeRoot().getBoundsInScreen(window);
-        float x = r.exactCenterX(), y = r.exactCenterY();
+        float x = r.exactCenterX(), y = r.top + r.height() * .75f;
         float dp = p.ctx.getResources().getDisplayMetrics().density;
         // The common inspector uses visible badges, not a directional fling from the thumbnail.
         // Keep the real pointer down until the displayed video is playing and its target is armed.
@@ -54,15 +54,19 @@ final class HeldProof {
             p.check(badge != null && badge.isVisibleToUser(), "preview badge disappeared");
             Rect badgeBounds = new Rect();
             badge.getBoundsInScreen(badgeBounds);
-            float dx = badgeBounds.exactCenterX(), dst = badgeBounds.exactCenterY();
-            p.check(window.contains((int)dx,(int)dst) && dySign * (dst-y) >= 22f*dp,
-                "visible target not reachable from original tile center: " + r + " -> " + badgeBounds);
-            // Establish upward/downward intent, then aim at the actual visible icon.
-            for (int i = 1; i <= 3; i++)
-                send(p,down,MotionEvent.ACTION_MOVE,x,y+(dst-y)*i/6);
+            // The card follows displacement 1:1, independent of the thumbnail location.
+            // Test real edge contact without dragging all the way to the badge center.
+            float gap = dySign < 0 ? c.top - badgeBounds.bottom : badgeBounds.top - c.bottom;
+            p.check(c.right > badgeBounds.left && c.left < badgeBounds.right,
+                "stationary card/target not horizontally aligned");
+            p.check(gap >= -dp && gap <= 26f*dp,
+                "target not close to the resting card edge: " + c + " -> " + badgeBounds);
+            float dx=x, dst=y + dySign * (Math.max(0f,gap) + 10f*dp);
+            p.check(window.contains((int)dx,(int)dst),
+                "edge target not reachable by one continuous touch");
             for (int i=1;i<=8;i++) {
-                send(p, down, MotionEvent.ACTION_MOVE, x+(dx-x)*i/8, y+(dst-y)*(.5f+i/16f));
-                SystemClock.sleep(20);
+                send(p, down, MotionEvent.ACTION_MOVE, x, y+(dst-y)*i/8f);
+                SystemClock.sleep(18);
             }
             waitText(p, dySign < 0 ? "Отпустите, чтобы переместить в корзину" : "Отпустите, чтобы оставить");
             p.check(p.state(true) == 0 && p.normalVisible(true), "file moved before finger release");
