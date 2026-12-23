@@ -36,6 +36,13 @@ class GalleryFolderOrderUiTest {
 
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun systemBack() {
+        // A DropdownMenu owns a separate Android PopupWindow. Calling Activity's dispatcher
+        // directly bypasses that window and can finish MainActivity instead of closing the menu.
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
+    }
+
     // Isolated QA only; cleanup is by the exact URIs just inserted, never by folder or a broad query.
     @Test fun folderReturnsToScrolledPositionAndSmartChoicesSurviveRecreation() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -82,28 +89,31 @@ class GalleryFolderOrderUiTest {
             compose.onNodeWithTag("media_grid").assertExists()
             compose.onNodeWithTag("content_album_face_groups").assertIsDisplayed().performClick()
             compose.onNodeWithText("Группировать фото").assertIsDisplayed()
-            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            systemBack()
             compose.onNodeWithTag("content_album_documents").assertExists()
-            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            systemBack()
             compose.onNodeWithTag(tag).assertIsDisplayed()
             compose.onNodeWithTag("menu").performClick()
             compose.onNodeWithTag("folder_sort_smart").performClick()
             compose.onNodeWithTag("tab_photos").performClick()
             compose.onNodeWithTag("menu").performClick()
             compose.onNodeWithTag("sort_smart").assertDoesNotExist()
-            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            systemBack()
+            compose.onNodeWithTag("media_grid").assertExists()
+            compose.onNodeWithTag("sort_largest").assertDoesNotExist()
+            assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, compose.activityRule.scenario.state)
             compose.activityRule.scenario.recreate()
             compose.onNodeWithTag("tab_folders").performClick()
             compose.onNodeWithTag("menu").performClick()
             compose.onNodeWithTag("folder_sort_date").assertExists()
             assertTrue(SettingsStore(context).smartFolders.value)
             assertEquals(previousFiles, SettingsStore(context).fileOrder("library"))
-            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            systemBack()
             val docs = hasTestTag("content_album_documents")
             compose.onNodeWithTag("folders_grid").performScrollToNode(docs)
             compose.onNodeWithTag("content_album_documents").assertIsDisplayed().performClick()
             compose.onNodeWithText("Документы").assertIsDisplayed()
-            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            systemBack()
             compose.onNodeWithTag("folders_grid").assertExists()
         } finally {
             SettingsStore(context).apply { setSmartFolders(previous); setFileOrder("library", previousFiles) }
@@ -170,7 +180,7 @@ class GalleryFolderOrderUiTest {
                     assertTrue(it.moveToFirst()); assertEquals(path, it.getString(0))
                 }
             }
-            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            systemBack()
             compose.onNodeWithTag("content_album_documents").assertExists()
         } finally { inserted.forEach { resolver.delete(it, null, null) } }
     }
