@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
+import io.personal.gallery.ui.common.GalleryDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -73,7 +73,7 @@ internal fun CloudEraserSettings() {
 @Composable
 private fun CloudKeyDialog(onDismiss: () -> Unit, onSave: (String) -> Unit, onForget: () -> Unit, hasKey: Boolean) {
     var key by remember { mutableStateOf("") }
-    AlertDialog(
+    GalleryDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(onClick = { onSave(key) }, enabled = key.isNotBlank(), modifier = Modifier.testTag("cloud_key_save")) { Text("Сохранить") }
@@ -96,6 +96,5 @@ private fun CloudKeyDialog(onDismiss: () -> Unit, onSave: (String) -> Unit, onFo
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("cloud_key_field"))
             }
         },
-        containerColor = GalleryColors.SurfaceElevated,
     )
 }

@@ -8,6 +8,12 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.MaterialTheme
+import io.personal.gallery.ui.common.GalleryDialog
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +45,7 @@ fun MediaManagementControl() {
     } else false
     var granted by remember(context) { mutableStateOf(current()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var explain by rememberSaveable { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         granted = current()
     }
@@ -50,41 +57,38 @@ fun MediaManagementControl() {
         onDispose { lifecycle.removeObserver(observer) }
     }
 
-    Text("Управление медиафайлами", color = GalleryColors.PrimaryText, fontSize = 15.sp)
-    Text(
-        if (!supported) "На этой версии Android операции подтверждаются системным окном."
-        else if (granted) "Доступ включён. Корзина и восстановление без повторного окна Android."
-        else "Можно разрешить операции с фото и видео без повторного окна Android.",
-        color = GalleryColors.SecondaryText, fontSize = 12.sp,
-        modifier = Modifier.padding(top = 6.dp).testTag("media_management_status"),
-    )
-    if (supported) {
-        Text(
-            "Право позволяет изменять и удалять медиа. Доступ к фото и видео нужен отдельно. " +
-                "Окончательное удаление по-прежнему требует подтверждения в Галерее. " +
-                "Отключить право можно в том же системном экране.",
-            color = GalleryColors.SecondaryText, fontSize = 12.sp,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        TextButton(
-            onClick = {
-                error = null
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val request = Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA)
-                    try {
-                        launcher.launch(Intent(request).setData(Uri.parse("package:" + context.packageName)))
-                    } catch (_: RuntimeException) {
-                        // Some OEMs expose only the list, not the per-package destination.
-                        try { launcher.launch(request) } catch (_: RuntimeException) {
-                            error = "Системный экран недоступен. Операции продолжат работать с подтверждением Android."
-                        }
-                    }
+    fun openAndroid() {
+        error = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val request = Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA)
+            try {
+                launcher.launch(Intent(request).setData(Uri.parse("package:" + context.packageName)))
+            } catch (_: RuntimeException) {
+                try { launcher.launch(request) } catch (_: RuntimeException) {
+                    error = "Системный экран недоступен. Подтверждение Android сохранится."
                 }
-            },
-            modifier = Modifier.fillMaxWidth().testTag("media_management_settings"),
-        ) {
-            Text(if (granted) "Изменить доступ в Android" else "Разрешить в Android")
+            }
         }
     }
+
+    Text("Управление медиафайлами", color = GalleryColors.PrimaryText, fontSize = 15.sp)
+    Text(if (!supported) "Недоступно на этой версии Android" else if (granted) "Включено" else "Выключено",
+        color = if (granted) GalleryColors.Accent else GalleryColors.SecondaryText,
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier.padding(top = 4.dp).testTag("media_management_status"))
+    Text(if (supported) "Меньше системных подтверждений при работе с корзиной."
+        else "Android подтверждает операции с корзиной.", color = GalleryColors.SecondaryText,
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+    if (supported) TextButton(onClick = {
+        if (granted) openAndroid() else explain = true
+    }, modifier = Modifier.testTag("media_management_settings")) { Text("Изменить в Android") }
+    if (explain) GalleryDialog(
+        onDismissRequest = { explain = false },
+        title = { Text("Управление медиафайлами") },
+        text = { Text("Этот доступ позволяет изменять и удалять фото и видео без повторных системных запросов. "
+            + "Окончательное удаление требует подтверждения в Галерее. Доступ можно отключить в Android.") },
+        confirmButton = { TextButton(onClick = { explain = false; openAndroid() }) { Text("Продолжить") } },
+        dismissButton = { TextButton(onClick = { explain = false }) { Text("Отмена") } },
+    )
     error?.let { Text(it, color = GalleryColors.SecondaryText, fontSize = 12.sp) }
 }

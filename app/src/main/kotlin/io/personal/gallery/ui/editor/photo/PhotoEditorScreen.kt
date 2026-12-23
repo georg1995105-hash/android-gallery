@@ -52,7 +52,7 @@ import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.AlertDialog
+import io.personal.gallery.ui.common.GalleryDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -646,7 +646,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     }
 
     saveState?.let { frozen ->
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = { saveState = null },
             title = { Text("Сохранить копию") },
             text = {
@@ -677,7 +677,6 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 }) { Text("Сохранить") }
             },
             dismissButton = { TextButton(onClick = { saveState = null }) { Text("Отмена") } },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
 
@@ -791,7 +790,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
     }
 
     if (saving != null) {
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = {},
             confirmButton = {},
             dismissButton = { TextButton(onClick = { saving?.cancel() }) { Text("Отменить") } },
@@ -802,7 +801,6 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     Text("Полное разрешение", modifier = Modifier.padding(start = 16.dp))
                 }
             },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
     if (removing != null) {
@@ -813,7 +811,7 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 elapsed++
             }
         }
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = {},
             confirmButton = {},
             dismissButton = {
@@ -829,11 +827,10 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     Text("Прошло $elapsed с", modifier = Modifier.padding(start = 16.dp).testTag("remove_progress"))
                 }
             },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
     reducedPlan?.let { plan ->
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = { reducedPlan = null },
             title = { Text("Не хватает памяти для полного размера") },
             text = {
@@ -849,11 +846,10 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 }) { Text("Сохранить уменьшенную") }
             },
             dismissButton = { TextButton(onClick = { reducedPlan = null }) { Text("Отмена") } },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
     if (confirmExit) {
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = { confirmExit = false },
             title = { Text("Выйти без сохранения?") },
             text = { Text("Правки будут потеряны. Оригинал не изменится.") },
@@ -864,7 +860,6 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 }) { Text("Выйти", color = GalleryColors.Danger) }
             },
             dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Остаться") } },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
     if (settings.showResize && source != null) {
@@ -1970,7 +1965,7 @@ private fun ResizeDialog(source: EditorSource, state: PhotoEditState, onDismiss:
     val width = widthText.toIntOrNull()
     val scale = width?.let { (it.toFloat() / full.outWidth).coerceIn(0.01f, 1f) }
     val height = scale?.let { (full.outHeight * it).roundToInt() }
-    AlertDialog(
+    GalleryDialog(
         onDismissRequest = onDismiss,
         title = { Text("Размер копии") },
         text = {
@@ -2002,7 +1997,6 @@ private fun ResizeDialog(source: EditorSource, state: PhotoEditState, onDismiss:
                 TextButton(onClick = onDismiss) { Text("Отмена") }
             }
         },
-        containerColor = GalleryColors.SurfaceElevated,
     )
 }
 

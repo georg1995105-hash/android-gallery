@@ -2,7 +2,14 @@ package io.personal.gallery.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,7 +41,6 @@ internal fun LocalDataBackupControls() {
     val ops = LocalMediaOps.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var showActions by rememberSaveable { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             busy = true
@@ -66,28 +72,22 @@ internal fun LocalDataBackupControls() {
             } finally { busy = false }
         }
     }
-    OutlinedButton(enabled = !busy, onClick = { showActions = true }, modifier = Modifier.testTag("backup_open")) {
-        Text(if (busy) "Обработка…" else "Резервная копия")
+    Text("Избранное и настройки · без медиа", color = GalleryColors.SecondaryText,
+        style = MaterialTheme.typography.bodySmall)
+    Text("Избранное объединяется, настройки заменяются.", color = GalleryColors.SecondaryText,
+        style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = !busy, onClick = {
+            export.launch("gallery-${System.currentTimeMillis()}.gallery-backup.json")
+        }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("backup_export")) {
+            Text("Сохранить")
+        }
+        OutlinedButton(enabled = !busy, onClick = {
+            restore.launch(arrayOf("application/json", "application/octet-stream"))
+        }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("backup_restore")) {
+            Text("Восстановить")
+        }
     }
-    if (showActions) {
-        AlertDialog(
-            onDismissRequest = { showActions = false },
-            title = { Text("Резервная копия", color = GalleryColors.PrimaryText) },
-            text = {
-                Column {
-                    Text("Только избранное и настройки, без фото и видео. При восстановлении избранное объединяется, настройки заменяются.", color = GalleryColors.SecondaryText)
-                    TextButton(enabled = !busy, onClick = {
-                        showActions = false
-                        export.launch("gallery-${System.currentTimeMillis()}.gallery-backup.json")
-                    }, modifier = Modifier.testTag("backup_export")) { Text("Сохранить в файл") }
-                    TextButton(enabled = !busy, onClick = {
-                        showActions = false
-                        restore.launch(arrayOf("application/json", "application/octet-stream"))
-                    }, modifier = Modifier.testTag("backup_restore")) { Text("Восстановить из файла") }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showActions = false }) { Text("Закрыть") } },
-            containerColor = GalleryColors.SurfaceElevated,
-        )
-    }
+    if (busy) Text("Обработка…", style = MaterialTheme.typography.bodySmall,
+        color = GalleryColors.SecondaryText, modifier = Modifier.padding(top = 4.dp))
 }

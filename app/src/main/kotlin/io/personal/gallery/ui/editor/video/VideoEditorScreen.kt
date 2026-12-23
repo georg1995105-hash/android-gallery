@@ -53,7 +53,7 @@ import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.TrackChanges
-import androidx.compose.material3.AlertDialog
+import io.personal.gallery.ui.common.GalleryDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -823,7 +823,7 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 elapsed++
             }
         }
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = {},
             confirmButton = {},
             dismissButton = { TextButton(onClick = { job?.cancel() }) { Text("Отменить") } },
@@ -842,7 +842,6 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                     )
                 }
             },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
 
@@ -853,7 +852,7 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
         val range = KeyframeMath.losslessRange(i.keyframesUs, e.startMs * 1000, e.endMs * 1000, i.durationUs)
         val encoder = if (VideoTools.hasHevcEncoder()) "H.265" else "H.264"
         val fps = if (i.frameRate > 0) ", ${i.frameRate.roundToInt()} к/с" else ""
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = { askMode = false },
             title = { Text("Сохранить видео") },
             text = {
@@ -882,11 +881,10 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 }
             },
             dismissButton = { TextButton(onClick = { askMode = false }) { Text("Отмена") } },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
     if (askHdr) {
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = { askHdr = false },
             title = { Text("HDR не поддерживается кодером") },
             text = { Text("Сохранить копию в SDR? Оригинал не изменится.") },
@@ -897,11 +895,10 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 }) { Text("Сохранить в SDR") }
             },
             dismissButton = { TextButton(onClick = { askHdr = false }) { Text("Отмена") } },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
     if (confirmExit) {
-        AlertDialog(
+        GalleryDialog(
             onDismissRequest = { confirmExit = false },
             title = { Text("Выйти без сохранения?") },
             text = { Text("Правки будут потеряны. Оригинал не изменится.") },
@@ -912,7 +909,6 @@ fun VideoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
                 }) { Text("Выйти", color = GalleryColors.Danger) }
             },
             dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Остаться") } },
-            containerColor = GalleryColors.SurfaceElevated,
         )
     }
 }

@@ -1,11 +1,14 @@
 package io.personal.gallery.ui.settings
 
 import android.content.Intent
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.unit.dp
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
+import io.personal.gallery.ui.common.GalleryDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -111,7 +114,17 @@ private enum class Step { CHECK, CURRENT, AVAILABLE, DOWNLOAD, READY, PERMISSION
         Step.SYSTEM->"Запрос передан Android. Установку можно отменить в системном окне."
         Step.RESULT,Step.ERROR->message
     }
-    AlertDialog(onDismissRequest={dismiss()},title={Text("Обновление Галереи")},text={Text(detail)},
+    GalleryDialog(onDismissRequest={dismiss()},title={Text("Обновление Галереи")},text={
+            androidx.compose.foundation.layout.Column {
+                Text(detail)
+                if (step in setOf(Step.CHECK, Step.DOWNLOAD, Step.READY, Step.STAGE, Step.WAIT)) {
+                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(12.dp))
+                    androidx.compose.material3.LinearProgressIndicator(
+                        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                        color = io.personal.gallery.ui.theme.GalleryColors.Accent)
+                }
+            }
+        },
         dismissButton={TextButton(onClick={dismiss()}){Text(if(step in setOf(Step.CHECK,Step.DOWNLOAD,Step.STAGE))"Отмена" else "Закрыть")}},
         confirmButton={
             when(step){

@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
+import io.personal.gallery.ui.common.GalleryDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,7 +24,7 @@ import io.personal.gallery.ui.theme.GalleryColors
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GridColumnsDialog(profile: GridProfile, columns: Int, choose: (Int) -> Unit, close: () -> Unit) {
-    AlertDialog(
+    GalleryDialog(
         modifier = Modifier.testTag("grid_columns_dialog"),
         onDismissRequest = close,
         title = { Text("Столбцы сетки", color = GalleryColors.PrimaryText) },
@@ -43,6 +43,5 @@ internal fun GridColumnsDialog(profile: GridProfile, columns: Int, choose: (Int)
             }
         },
         confirmButton = { TextButton(onClick = close) { Text("Закрыть") } },
-        containerColor = GalleryColors.SurfaceElevated,
     )
 }

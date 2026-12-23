@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import io.personal.gallery.ui.common.GalleryDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
+import io.personal.gallery.ui.common.GallerySheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -70,7 +70,7 @@ fun InfoSheet(item: MediaItem, onDismiss: () -> Unit) {
         if (!item.isVideo) exif = withContext(Dispatchers.IO) { readExif(context, item) }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = GalleryColors.SurfaceElevated) {
+    GallerySheet(onDismissRequest = onDismiss) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -175,11 +175,10 @@ fun TracksDialog(player: Player, onDismiss: () -> Unit) {
     val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
     val textDisabled = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
 
-    AlertDialog(
+    GalleryDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } },
         title = { Text("Дорожки") },
-        containerColor = GalleryColors.SurfaceElevated,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Звук", color = GalleryColors.MutedText, fontSize = 12.sp)
