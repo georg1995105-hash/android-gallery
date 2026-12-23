@@ -99,13 +99,27 @@ def do_test():
         observed('verified',apk.name,hashlib.sha256(apk.read_bytes()).hexdigest())
     adb('install','-g',old);u=uid_first()
     assert 'versionCode=1000048 ' in sh('dumpsys','package',P)
-    sh('mkdir','-p','/sdcard/Pictures/FocusQA')
+    # A broadcast only schedules an async media scan and may not index the blank AVD
+    # before Gallery queries it. Insert into the same primary MediaStore table Gallery reads.
+    import shlex
+    def content(*args):return sh(shlex.join(['content',*args]))
+    sh('pm','grant',P,'android.permission.READ_MEDIA_IMAGES')
+    sh('pm','grant',P,'android.permission.READ_MEDIA_VIDEO')
+    table='content://media/external_primary/images/media'
     for n,color in enumerate([(226,26,181),(213,32,175)]):
-        seed=Path(gettempdir())/('modal-fixture-'+str(n)+'.png')
-        seed.write_bytes(png(200,160,(b'\0'+bytes(color)*200)*160))
-        dst='/sdcard/Pictures/FocusQA/'+seed.name
-        adb('push',seed,dst);sh('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+dst)
-    launch();oldscreen,_=check_sheet('before-home',False);back()
+        name='modal-fixture-'+str(n)+'.png'
+        payload=png(200,160,(b'\0'+bytes(color)*200)*160)
+        content('insert','--uri',table,'--bind','_display_name:s:'+name,'--bind','mime_type:s:image/png',
+                '--bind','relative_path:s:Pictures/FocusQA/','--bind','datetaken:l:'+str(int(time.time()*1000)))
+        row=content('query','--uri',table,'--projection','_id:_display_name','--where',"_display_name='"+name+"'")
+        ids=re.findall(r'_id=(\d+)',row);assert len(ids)==1,('Fixture not in MediaStore',row)
+        uri=table+'/'+ids[0]
+        subprocess.run(['adb','shell','-T','content','write','--uri',uri],input=payload,check=True,timeout=25)
+        assert adb('exec-out','content','read','--uri',uri)==payload,'Incomplete synthetic media'
+        evidence=content('query','--uri',uri,'--projection','_id:_display_name:is_pending:is_trashed:_size')
+        observed('fixture row',evidence)
+        assert 'is_pending=0' in evidence and 'is_trashed=0' in evidence
+    launch();named('Ещё',tries=12);oldscreen,_=check_sheet('before-home',False);back()
     # Persist a real Gallery favourite, not merely an OS permission, before upgrading.
     x,y=card_center();sh('input','tap',str(x),str(y));tap(named('В избранное'));back()
     tap(named('Избранное'));card_center();observed('old favourite present')

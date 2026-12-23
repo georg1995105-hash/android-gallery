@@ -144,7 +144,13 @@ jobs:
             r=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
             test "$(jq -r .path <<< "$r")" = '.github/workflows/personal-apk.yml'
             test "$(jq -r .conclusion <<< "$r")" = success
-            if [[ "$directory" = new ]]; then test "$(jq -r .head_sha <<< "$r")" = "$GITHUB_SHA"; fi
+            if [[ "$directory" = new ]]; then
+              product=$(jq -r .head_sha <<< "$r")
+              if [[ "$product" != "$GITHUB_SHA" ]]; then
+                changes=$(gh api "repos/$GITHUB_REPOSITORY/compare/$product...$GITHUB_SHA")
+                jq -e '.behind_by == 0 and .ahead_by == 1 and (.files|length == 2) and all(.files[]; .filename == "tools/qa/signed-modal-smoke.py" or .filename == ".github/workflows/emulator.yml")' <<< "$changes" >/dev/null
+              fi
+            fi
             n=$(jq -r .run_number <<< "$r")
             gh run download "$id" --name "gallery-personal-$n" --dir "$RUNNER_TEMP/$directory"
           done
