@@ -390,6 +390,19 @@ public final class Proof extends Instrumentation {
                         focusSince=0;SystemClock.sleep(90);continue;
                     }
                 }
+                if(viewerTrash && !hold) {
+                    // Click the public viewer action exactly once, not its screen coordinates:
+                    // a first-use SystemUI overlay can consume raw touch even after Gallery had focus.
+                    AccessibilityNodeInfo button=n;
+                    for(int i=0;i<4 && button!=null && gallery(button) && button.getWindowId()==n.getWindowId();i++,button=button.getParent()){
+                        if(button.isVisibleToUser() && button.isEnabled() && button.isClickable()){
+                            check(button.performAction(AccessibilityNodeInfo.ACTION_CLICK),"exact Gallery viewer trash action rejected");
+                            out.putString("viewer_action","single accessibility CLICK on visible Gallery viewer control");
+                            return;
+                        }
+                    }
+                    throw new AssertionError("no clickable native Gallery viewer control: "+routeSnapshot());
+                }
                 touch(n,hold);return;
             }
             if(needsViewer){

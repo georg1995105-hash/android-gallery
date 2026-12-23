@@ -24,6 +24,17 @@ capture_synthetic_failure() {
   exit "$rc"
 }
 trap capture_synthetic_failure EXIT
+# A moving picture alone cannot prove silence. Guard the signed source's mute policy
+# independently: exactly one assignment, before media preparation, no later unmute.
+python3 - "$root/../../../app/src/main/kotlin/io/personal/gallery/ui/gallery/HeldReview.kt" <<'GALLERY_MUTE_GUARD'
+from pathlib import Path
+import re,sys
+source=Path(sys.argv[1]).read_text().split("private fun HeldVideo(",1)[1]
+assign=re.findall(r"player\s*\.\s*volume\s*=\s*([^\s;/]+)",source)
+assert assign==["0f"] and not re.search(r"player\s*\.\s*setVolume\s*\(",source), "held playback mute invariant changed"
+assert source.index("player.volume = 0f") < source.index("player.setMediaItem(") < source.index("player.prepare()")
+print("Signed-source held-video mute guard: fixed zero volume before media/prepare; no later unmute")
+GALLERY_MUTE_GUARD
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
 bt="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
 jarfile="$sdk/platforms/android-35/android.jar"; test -f "$jarfile"
@@ -47,7 +58,7 @@ android_version() { adb shell dumpsys package "$app" | tr -d '\r' | sed -nE 's/^
 printf 'API %s; target ABIs %s\n' "$(adb shell getprop ro.build.version.sdk)" "$(adb shell getprop ro.product.cpu.abilist)"
 mkdir -p "$work/assets" "$work/classes" "$work/dex"
 command -v ffmpeg >/dev/null
-ffmpeg -v error -f lavfi -i color=c=black:s=64x64:r=10 -t 1 -threads 1 -c:v mpeg4 -y "$work/assets/clip.mp4"
+ffmpeg -v error -f lavfi -i color=c=red:s=320x240:r=24 -vf "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='lt(mod(t,1),0.5)'" -t 3 -threads 1 -c:v libx264 -profile:v baseline -level 3.0 -pix_fmt yuv420p -movflags +faststart -y "$work/assets/clip.mp4"
 "$bt/aapt2" link -I "$jarfile" --manifest "$root/AndroidManifest.xml" -A "$work/assets" -o "$work/unpacked.apk"
 javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java" "$root/HeldProof.java"
 jar cf "$work/classes.jar" -C "$work/classes" .

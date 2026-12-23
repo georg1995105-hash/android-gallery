@@ -16,12 +16,40 @@ final class HeldProof {
         } finally { e.recycle(); }
     }
 
+    // Independent black-box proof: a static thumbnail or a fading card cannot generate
+    // red-blue-red (or blue-red-blue) in the center of this deterministic fixture.
+    private static void verifyMovingFixture(Proof p) {
+        waitText(p, "Предпросмотр медиа"); SystemClock.sleep(450);
+        // A fresh accessibility tree walk for every frame can itself consume several seconds
+        // on API 35. The stationary inspector does not move while this pointer stays down.
+        AccessibilityNodeInfo card=p.get(n->p.gallery(n)&&p.has(n,"Предпросмотр медиа","hold_review_card"));
+        p.check(card!=null,"real media inspector missing"); Rect r=new Rect();card.getBoundsInScreen(r);
+        long end=p.now()+23000; int last=0, changes=0, red=0, blue=0;
+        while(p.now()<end) {
+            android.graphics.Bitmap b=p.ui.takeScreenshot();
+            if(b!=null) {
+                try {
+                    int x=r.centerX(), y=r.centerY();
+                    if(x>=0&&y>=0&&x<b.getWidth()&&y<b.getHeight()){
+                        int c=b.getPixel(x,y),rr=android.graphics.Color.red(c),gg=android.graphics.Color.green(c),bb=android.graphics.Color.blue(c);
+                        int current=rr>100 && rr-bb>65 && rr-gg>65 ? 1 : bb>100 && bb-rr>65 && bb-gg>65 ? 2 : 0;
+                        if(current!=0) {if(current==1)red++;else blue++;if(last!=0 && last!=current)changes++;last=current;}
+                    }
+                }finally{b.recycle();}
+            }
+            if(changes>=2) { p.out.putString("held_video_motion","red="+red+" blue="+blue+" transitions="+changes+" while original finger stays down");return; }
+            SystemClock.sleep(93 + (red+blue)%3 * 43);
+        }
+        p.evidence("no-moving-video-before-cancel"); throw new AssertionError("real fixture did not visibly play: red="+red+" blue="+blue+" transitions="+changes);
+    }
+
     private static void waitText(Proof p, String text) {
         long end = p.now() + 12000;
         while (p.now() < end) {
             if (p.get(n -> p.gallery(n) && p.has(n, text)) != null) return;
             SystemClock.sleep(70);
         }
+        p.evidence("held-before-cancel");
         throw new AssertionError("held preview state not reached: " + text + "; " + p.routeSnapshot());
     }
 
@@ -41,8 +69,12 @@ final class HeldProof {
         long down = p.now();
         boolean touching = false;
         try {
+            p.out.putString("held_geometry", "tile="+r+" window="+window+" touch="+x+","+y);
             send(p, down, MotionEvent.ACTION_DOWN, x, y); touching = true;
-            waitText(p, "Видео воспроизводится без звука"); // real decoded video + Player.isPlaying
+            verifyMovingFixture(p);
+            // The accessibility bridge does not expose Compose state on native TextureView.
+            // Two actual alternating video-frame transitions above prove real playback.
+            // run.sh independently guards the approved source's mute-before-prepare invariant.
             waitText(p, "Предпросмотр медиа");
             AccessibilityNodeInfo card=p.get(n->p.gallery(n)&&p.has(n,"Предпросмотр медиа","hold_review_card"));
             p.check(card!=null,"preview card bounds missing");
