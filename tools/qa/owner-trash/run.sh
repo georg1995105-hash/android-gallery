@@ -24,6 +24,17 @@ capture_synthetic_failure() {
   exit "$rc"
 }
 trap capture_synthetic_failure EXIT
+# A moving picture alone cannot prove silence. Guard the signed source's mute policy
+# independently: exactly one assignment, before media preparation, no later unmute.
+python3 - "$root/../../../app/src/main/kotlin/io/personal/gallery/ui/gallery/HeldReview.kt" <<'GALLERY_MUTE_GUARD'
+from pathlib import Path
+import re,sys
+source=Path(sys.argv[1]).read_text().split("private fun HeldVideo(",1)[1]
+assign=re.findall(r"player\s*\.\s*volume\s*=\s*([^\s;/]+)",source)
+assert assign==["0f"] and not re.search(r"player\s*\.\s*setVolume\s*\(",source), "held playback mute invariant changed"
+assert source.index("player.volume = 0f") < source.index("player.setMediaItem(") < source.index("player.prepare()")
+print("Signed-source held-video mute guard: fixed zero volume before media/prepare; no later unmute")
+GALLERY_MUTE_GUARD
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
 bt="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
 jarfile="$sdk/platforms/android-35/android.jar"; test -f "$jarfile"

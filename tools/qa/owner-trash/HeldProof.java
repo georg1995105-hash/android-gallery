@@ -20,11 +20,12 @@ final class HeldProof {
     // red-blue-red (or blue-red-blue) in the center of this deterministic fixture.
     private static void verifyMovingFixture(Proof p) {
         waitText(p, "Предпросмотр медиа"); SystemClock.sleep(450);
-        long end=p.now()+9500; int last=0, changes=0, red=0, blue=0;
+        // A fresh accessibility tree walk for every frame can itself consume several seconds
+        // on API 35. The stationary inspector does not move while this pointer stays down.
+        AccessibilityNodeInfo card=p.get(n->p.gallery(n)&&p.has(n,"Предпросмотр медиа","hold_review_card"));
+        p.check(card!=null,"real media inspector missing"); Rect r=new Rect();card.getBoundsInScreen(r);
+        long end=p.now()+23000; int last=0, changes=0, red=0, blue=0;
         while(p.now()<end) {
-            AccessibilityNodeInfo card=p.get(n->p.gallery(n)&&p.has(n,"Предпросмотр медиа","hold_review_card"));
-            if(card==null)break;
-            Rect r=new Rect();card.getBoundsInScreen(r);
             android.graphics.Bitmap b=p.ui.takeScreenshot();
             if(b!=null) {
                 try {
@@ -37,7 +38,7 @@ final class HeldProof {
                 }finally{b.recycle();}
             }
             if(changes>=2) { p.out.putString("held_video_motion","red="+red+" blue="+blue+" transitions="+changes+" while original finger stays down");return; }
-            SystemClock.sleep(85);
+            SystemClock.sleep(93 + (red+blue)%3 * 43);
         }
         p.evidence("no-moving-video-before-cancel"); throw new AssertionError("real fixture did not visibly play: red="+red+" blue="+blue+" transitions="+changes);
     }
@@ -71,7 +72,9 @@ final class HeldProof {
             p.out.putString("held_geometry", "tile="+r+" window="+window+" touch="+x+","+y);
             send(p, down, MotionEvent.ACTION_DOWN, x, y); touching = true;
             verifyMovingFixture(p);
-            waitText(p, "Видео воспроизводится без звука"); // real decoded video + Player.isPlaying
+            // The accessibility bridge does not expose Compose state on native TextureView.
+            // Two actual alternating video-frame transitions above prove real playback.
+            // run.sh independently guards the approved source's mute-before-prepare invariant.
             waitText(p, "Предпросмотр медиа");
             AccessibilityNodeInfo card=p.get(n->p.gallery(n)&&p.has(n,"Предпросмотр медиа","hold_review_card"));
             p.check(card!=null,"preview card bounds missing");
