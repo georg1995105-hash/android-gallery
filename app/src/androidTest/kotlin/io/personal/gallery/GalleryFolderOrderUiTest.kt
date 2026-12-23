@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,6 +42,26 @@ class GalleryFolderOrderUiTest {
         // directly bypasses that window and can finish MainActivity instead of closing the menu.
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.waitForIdle()
+    }
+
+    private fun assertReturnedToFolder(expectedTitle: String) {
+        // Input dispatch can complete before the next Compose frame and subtree attachment.
+        // Wait for this physical folder, not simply any screen that contains a Documents card.
+        fun tag(s: String) = compose.onAllNodesWithTag(s).fetchSemanticsNodes().isNotEmpty()
+        fun title(s: String) = compose.onAllNodesWithText(s).fetchSemanticsNodes().isNotEmpty()
+        try {
+            compose.waitUntil(5_000) {
+                title(expectedTitle) && tag("media_grid") && tag("content_album_documents") && !tag("folders_grid")
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError(
+                "Back did not restore expected folder: title=" + title(expectedTitle) +
+                    ", media_grid=" + tag("media_grid") + ", overview=" + tag("folders_grid") +
+                    ", face_page=" + title("Группировать фото") + ", album_card=" + tag("content_album_documents"),
+                e,
+            )
+        }
+        compose.onNodeWithTag("content_album_documents").assertIsDisplayed()
     }
 
     // Isolated QA only; cleanup is by the exact URIs just inserted, never by folder or a broad query.
@@ -90,7 +111,7 @@ class GalleryFolderOrderUiTest {
             compose.onNodeWithTag("content_album_face_groups").assertIsDisplayed().performClick()
             compose.onNodeWithText("Группировать фото").assertIsDisplayed()
             systemBack()
-            compose.onNodeWithTag("content_album_documents").assertExists()
+            assertReturnedToFolder("${prefix}35")
             systemBack()
             compose.onNodeWithTag(tag).assertIsDisplayed()
             compose.onNodeWithTag("menu").performClick()
@@ -181,7 +202,7 @@ class GalleryFolderOrderUiTest {
                 }
             }
             systemBack()
-            compose.onNodeWithTag("content_album_documents").assertExists()
+            assertReturnedToFolder(root + "a")
         } finally { inserted.forEach { resolver.delete(it, null, null) } }
     }
 }
