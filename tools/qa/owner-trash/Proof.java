@@ -50,17 +50,18 @@ public final class Proof extends Instrumentation {
                     prepareObservation();
                     waitTap(gallery,entry.equals("selection")?new String[]{"В корзину","Переместить в корзину","action_trash","selection_trash"}:new String[]{"В корзину","viewer_trash"},false);
                     boolean consent=waitForTrashConsent(true,strict);
-                    boolean actual=false;
-                    long until=SystemClock.uptimeMillis()+8000;
+                    boolean actual=false, nativeRecovery=false;
+                    long until=SystemClock.uptimeMillis()+14000;
                     while (SystemClock.uptimeMillis()<until) {
                         scan(activeRoot(),0);
                         actual=state(true)==1;
+                        if(strict && !actual && !nativeRecovery)nativeRecovery=allowVisibleRecoveryForFixtureVideo();
                         if ((seenZero || seenSuccess) && actual) break;
                         SystemClock.sleep(80);
                     }
                     armed=false;
                     boolean normal=normalVisible(true);
-                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; old_zero="+seenZero+"; success_feedback="+seenSuccess);
+                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; native_recovery="+nativeRecovery+"; old_zero="+seenZero+"; success_feedback="+seenSuccess);
                     if (strict) check(actual && !normal && seenSuccess && !seenZero,"candidate did not report and perform trash: "+out.getString(entry));
                     // Restore solely this fixture-owned row via its own UID for the next identical entry point.
                     untrash(true);
@@ -617,6 +618,22 @@ public final class Proof extends Instrumentation {
             if(old==null){seenZero=false;seenSuccess=false;armed=true;return;} SystemClock.sleep(120);
         }
         throw new AssertionError("previous feedback did not clear");
+    }
+    // Android may accept createTrashRequest while leaving this same row unchanged. A targeted
+    // write-consent is a DIFFERENT system dialog: only handle it in this explicit synthetic test.
+    // The test never grants by shell, mutates Gallery state, or tries again after a denial.
+    boolean allowVisibleRecoveryForFixtureVideo(){
+        if(state(true)!=0||!normalVisible(true))return false;
+        AccessibilityNodeInfo prompt=get(x->{
+            if(!mediaDialog(x))return false;
+            String t=(str(x.getText())+" "+str(x.getContentDescription())).toLowerCase(Locale.ROOT);
+            return (t.contains("modify")||t.contains("измен")||t.contains("редактир")) &&
+                (t.contains("video")||t.contains("видео")||t.contains("this item")||t.contains("этот объект"));
+        });
+        if(prompt==null)return false;
+        AccessibilityNodeInfo ok=get(x->mediaDialog(x)&&has(x,"button1","positive","Allow","Разрешить"));
+        if(ok==null)return false;
+        touch(ok,false);return true;
     }
     boolean waitForTrashConsent(boolean allow, boolean strict){
         for(long stop=now()+10000;now()<stop;){
