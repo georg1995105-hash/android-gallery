@@ -2,6 +2,8 @@ package io.personal.gallery.ui.common
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -17,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
 
 // Slightly opaque matte gradient: readable over media without an expensive live blur.
+private val ModalBase = Color(0xFF353D48)
 private val ModalGlass = Brush.linearGradient(listOf(
     Color(0xFF353D48), Color(0xFF303238), Color(0xFF36333D),
 ))
@@ -58,12 +61,15 @@ fun GallerySheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        modifier = Modifier.clip(shape).background(ModalGlass)
-            .border(.5.dp, GalleryColors.GlassEdge, shape),
+        // Material applies sheet positioning after the caller modifier. Clipping
+        // that outer layer would hide the translated rows on short sheets.
         shape = shape,
-        containerColor = Color.Transparent,
+        containerColor = ModalBase,
         contentColor = GalleryColors.PrimaryText,
         tonalElevation = 0.dp,
-        content = content,
-    )
+    ) {
+        // Paint inside the moving sheet. Keep Material’s handle, gesture semantics,
+        // native content insets and wrap-content measurement intact.
+        Column(Modifier.fillMaxWidth().background(ModalGlass), content = content)
+    }
 }

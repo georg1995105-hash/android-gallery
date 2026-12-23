@@ -4,6 +4,10 @@ name: Emulator tests
 on:
   workflow_dispatch:
     inputs:
+      modal_candidate_run:
+        description: 'Optional: run ID of a signed personal APK at this commit for the focused modal/selection upgrade check.'
+        required: false
+        default: ''
       tests:
         description: 'Классы/методы через запятую (io.personal.gallery.Класс#метод). Пусто — все тесты.'
         required: false
@@ -33,6 +37,7 @@ concurrency:
 
 jobs:
   ui-tests:
+    if: inputs.modal_candidate_run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -117,3 +122,51 @@ jobs:
             app/build/outputs/androidTest-results/
             app/build/quality-evidence/
           retention-days: 14
+
+  signed-modal-smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.modal_candidate_run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Fetch two private-check artifacts from the same Gallery workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.modal_candidate_run }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[0-9]+$ ]]
+          for spec in "51394208045 old" "$CANDIDATE new"; do
+            read -r id directory <<< "$spec"
+            r=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+            test "$(jq -r .path <<< "$r")" = '.github/workflows/personal-apk.yml'
+            test "$(jq -r .conclusion <<< "$r")" = success
+            if [[ "$directory" = new ]]; then test "$(jq -r .head_sha <<< "$r")" = "$GITHUB_SHA"; fi
+            n=$(jq -r .run_number <<< "$r")
+            gh run download "$id" --name "gallery-personal-$n" --dir "$RUNNER_TEMP/$directory"
+          done
+      - name: Enable the isolated AVD
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Compare original .48 and the new signed APK on the same handset emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 tools/qa/signed-modal-smoke.py
+      - name: Save synthetic before/after screenshots and observations
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gallery-modal-evidence-${{ github.run_id }}
+          path: build/modal-proof/
+          if-no-files-found: warn

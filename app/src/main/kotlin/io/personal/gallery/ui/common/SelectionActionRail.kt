@@ -1,6 +1,7 @@
 package io.personal.gallery.ui.common
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
@@ -22,12 +23,17 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
+
+private val ActionShape = RoundedCornerShape(10.dp)
+private val ShareSurface = Brush.linearGradient(listOf(Color(0xFF49596C), Color(0xFF303A49)))
+private val TrashSurface = Brush.linearGradient(listOf(Color(0xFF59434C), Color(0xFF382F39)))
 
 data class SelectionAction(
     val icon: ImageVector,
@@ -46,28 +52,29 @@ fun BoxScope.SelectionActionRail(actions: List<SelectionAction>) {
     Column(
         Modifier.align(BiasAlignment(horizontalBias = 1f, verticalBias = .10f))
             .windowInsetsPadding(WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal))
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(end = 32.dp, top = 6.dp, bottom = 6.dp)
             .verticalScroll(rememberScrollState())
             .testTag("selection_action_rail"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         actions.forEach { action ->
             Box(
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(7.dp))
+                modifier = Modifier.size(54.dp).clip(ActionShape)
                     .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
                     .testTag(action.tag),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(7.dp))
-                        .background(Color.Black.copy(alpha = if (action.danger) .65f else .46f)),
+                    Modifier.size(46.dp).clip(ActionShape)
+                        .background(if (action.danger) TrashSurface else ShareSurface)
+                        .border(1.dp, Color(0xFF78818E), ActionShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(action.icon, action.label, tint = when {
                         !action.enabled -> GalleryColors.MutedText
-                        action.danger -> GalleryColors.Danger
+                        action.danger -> Color(0xFFFFB1AB)
                         else -> Color.White
-                    }, modifier = Modifier.size(23.dp))
+                    }, modifier = Modifier.size(28.dp))
                 }
             }
         }
