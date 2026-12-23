@@ -209,6 +209,12 @@ class GalleryUiTest {
 
     @Test
     fun mainHoldShowsSmallCardActivatesExactTrashTargetThenCancelsWithoutDeleting() {
+        // App intentionally restores the last tab. Exercise a real return from Folders, also
+        // when this test runs after the face-album class; do not clear saved app preferences.
+        compose.onNodeWithTag("tab_folders").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("tab_photos").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("tab_photos").performClick()
         waitForGrid()
         val grid = compose.onNodeWithTag("media_grid")
         val bounds = grid.fetchSemanticsNode().boundsInRoot
