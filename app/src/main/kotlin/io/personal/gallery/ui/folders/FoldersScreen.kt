@@ -3,6 +3,10 @@ package io.personal.gallery.ui.folders
 import io.personal.gallery.ui.nav.Overlay
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -77,13 +81,17 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     val chosen = io.personal.gallery.core.search.ContentAlbum.entries.find { it.name == category }
     val overviewState = rememberLazyGridState()
+    if (category == "FACE_GROUPS") {
+        FaceGroupsScreen(open, reveal, { category = null }, onOpen)
+        return
+    }
     if (chosen != null) {
         ContentAlbumScreen(chosen, open, reveal, { category = null }, onOpen)
         return
     }
     val current = open
     if (current == null) {
-        FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onContentAlbum = { category = it.name }, onTool = onTool)
+        FoldersOverview(menu = menu, state = overviewState, onOpenFolder = { open = it }, onContentAlbum = { category = it }, onTool = onTool)
     } else {
         BackHandler { open = null }
         MediaCollectionScreen(
@@ -94,7 +102,7 @@ fun FoldersTab(menu: List<MenuAction>, reveal: RevealState, onOpen: (MediaSource
             menu = menu,
             onOpen = onOpen,
             reveal = reveal,
-            header = { if (current != MediaSource.AllVideos) ContentAlbumRow { category = it.name } },
+            header = { if (current != MediaSource.AllVideos) ContentAlbumRow { category = it } },
             empty = {
                 EmptyState(
                     Icons.Outlined.FolderOff,
@@ -114,7 +122,7 @@ private fun titleOf(source: MediaSource): String = when (source) {
 }
 
 @Composable
-private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpenFolder: (MediaSource) -> Unit, onContentAlbum: (io.personal.gallery.core.search.ContentAlbum) -> Unit, onTool: (Overlay) -> Unit) {
+private fun FoldersOverview(menu: List<MenuAction>, state: LazyGridState, onOpenFolder: (MediaSource) -> Unit, onContentAlbum: (String) -> Unit, onTool: (Overlay) -> Unit) {
     val container = LocalAppContainer.current
     val library by container.media.library.collectAsStateWithLifecycle()
     val smart by container.settings.smartFolders.collectAsStateWithLifecycle()
@@ -238,27 +246,38 @@ private fun ToolCard(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
     }
 }
 
+private data class AlbumShortcut(val id: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+
 @Composable
-private fun ContentAlbumRow(open: (io.personal.gallery.core.search.ContentAlbum) -> Unit) {
-    val narrow = LocalConfiguration.current.screenWidthDp < 360
+private fun ContentAlbumRow(open: (String) -> Unit) {
+    val narrow = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.4f
+    val shortcuts = remember { listOf(
+        AlbumShortcut("DOCUMENTS", "Документы", Icons.Outlined.Description),
+        AlbumShortcut("FACE_GROUPS", "По лицам", Icons.Outlined.Face),
+        AlbumShortcut("SCREENSHOTS", "Снимки экрана", Icons.Outlined.CropFree),
+        AlbumShortcut("PEOPLE", "Фото с людьми", Icons.Outlined.People),
+    ) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Умные альбомы", fontSize = 17.sp)
-        val albums = io.personal.gallery.core.search.ContentAlbum.entries
-        albums.chunked(if (narrow) 1 else 2).forEach { group ->
+        shortcuts.chunked(if (narrow) 1 else 2).forEach { group ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 group.forEach { album ->
                     androidx.compose.material3.Surface(
-                        onClick = { open(album) },
-                        shape = RoundedCornerShape(18.dp),
+                        onClick = { open(album.id) }, shape = RoundedCornerShape(18.dp),
                         color = GalleryColors.SurfaceElevated,
-                        modifier = Modifier.weight(1f).testTag("content_album_" + album.name.lowercase()),
+                        modifier = Modifier.weight(1f).testTag("content_album_" + album.id.lowercase()),
                     ) {
-                        Text(album.title, fontSize = 15.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(GalleryColors.Accent.copy(alpha = .14f)),
+                                contentAlignment = Alignment.Center) {
+                                Icon(album.icon, contentDescription = null, tint = GalleryColors.Accent, modifier = Modifier.size(20.dp))
+                            }
+                            Text(album.title, fontSize = 15.sp)
+                        }
                     }
                 }
-                if (!narrow && group.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

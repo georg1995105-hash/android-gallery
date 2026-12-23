@@ -80,6 +80,10 @@ class GalleryFolderOrderUiTest {
             compose.onNodeWithTag("folders_grid").performScrollToNode(hasTestTag(tag))
             compose.onNodeWithTag(tag).assertIsDisplayed().performClick()
             compose.onNodeWithTag("media_grid").assertExists()
+            compose.onNodeWithTag("content_album_face_groups").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Группировать фото").assertIsDisplayed()
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("content_album_documents").assertExists()
             compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithTag(tag).assertIsDisplayed()
             compose.onNodeWithTag("menu").performClick()
