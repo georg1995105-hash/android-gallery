@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
@@ -176,6 +177,24 @@ class GalleryUiTest {
     private fun selectionCountOrNull(): Int? =
         if (compose.onAllNodesWithTag("selection_count").fetchSemanticsNodes().isEmpty()) null else selectionCount()
 
+    /** Never export a screenshot from a physical or populated device. Only QA bitmaps are eligible. */
+    private fun captureSyntheticLayout(name: String) {
+        if (Build.HARDWARE !in setOf("ranchu", "goldfish") || Build.VERSION.SDK_INT < 29) return
+        val resolver=InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+        val table=MediaStore.Files.getContentUri("external")
+        val media=MediaStore.Files.FileColumns.MEDIA_TYPE
+        val known = resolver.query(table, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), "$media IN (1,3)", null, null)
+            ?.use { cursor ->
+                var safe=true
+                while(cursor.moveToNext()) {
+                    val path=cursor.getString(0)?.trimEnd('/')
+                    if(path != "Pictures/GalleryUiTest" && path != "Download/GalleryQualityEvidence") {safe=false;break}
+                }
+                safe
+            } ?: false
+        if(known) saveQualityEvidence(name,compose.onRoot().captureToImage().asAndroidBitmap())
+    }
+
     private fun assertOrdinaryViewerControls() {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isNotEmpty() }
         val trash = compose.onNodeWithTag("viewer_trash").fetchSemanticsNode().boundsInRoot
@@ -212,6 +231,7 @@ class GalleryUiTest {
         val graphic = compose.onNodeWithTag("hold_trash").captureToImage().asAndroidBitmap()
         val red = graphic.getPixel((graphic.width*.68f).toInt(), graphic.height/2)
         assertTrue("Активная корзина должна быть красной", Color.red(red) > Color.green(red)*1.6f)
+        captureSyntheticLayout("gallery-held-trash-qa.png")
         grid.performTouchInput { for(i in 1..8) moveTo(upper+(lower-upper)*(i/8f)); up() }
         compose.onNodeWithTag("hold_review").assertDoesNotExist()
         assertEquals(FIXTURES, countFixtures())
@@ -291,6 +311,7 @@ class GalleryUiTest {
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("settings").fetchSemanticsNodes().isNotEmpty() }
         }
         openSettings()
+        captureSyntheticLayout("gallery-settings-qa.png")
         compose.onNodeWithTag("columns_${profile.name}_$next").performScrollTo().performClick()
         back()
         compose.waitUntil(10_000) { compose.onNodeWithTag(tag).fetchSemanticsNode().size.width != initialWidth }
