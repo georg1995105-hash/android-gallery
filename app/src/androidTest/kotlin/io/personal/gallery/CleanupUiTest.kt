@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -117,12 +119,15 @@ class CleanupUiTest {
         compose.onNodeWithTag("cleanup_item_${a.id}").performClick()
         compose.runOnIdle { assertEquals(a.id, openedId) }
         compose.onNodeWithTag("cleanup_select_${a.id}").performClick()
-        compose.onNodeWithTag("cleanup_count").assertTextContains("Выбрано: 1")
+        compose.onNodeWithTag("selection_count").assertTextContains("Выбрано: 1")
         compose.onNodeWithTag("cleanup_item_${a.id}").performClick()
         assertTrue(compose.onAllNodesWithTag("cleanup_trash").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("cleanup_pick_SERIES").performClick()
-        compose.onNodeWithTag("cleanup_count").assertTextContains("Выбрано: 2")
-        compose.onNodeWithTag("cleanup_bytes").assertTextContains(RuFormats.size(shaken.sizeBytes + shifted.sizeBytes), substring = true)
+        compose.onNodeWithTag("selection_count").assertTextContains("Выбрано: 2")
+        compose.onNodeWithTag("selection_action_rail").assertExists()
+        compose.onNodeWithTag("action_share").assertExists()
+        compose.onNodeWithTag("action_favorite").assertExists()
+        compose.onNodeWithTag("action_select_all").assertExists()
         logShot("cleanup", compose.onNodeWithTag("cleanup_list").captureToImage().asAndroidBitmap())
 
         // A second run with the same files reuses the cache: no fingerprints are recomputed.
@@ -163,6 +168,7 @@ class CleanupUiTest {
                         item = item, isCurrent = true, controlsVisible = true,
                         onToggleControls = {}, onInteraction = {}, onHoldControls = {},
                         onPlayer = { live.set(it) }, startPositionMs = 0L, onSavePosition = {},
+                        dismissEnabled = true, onDismiss = { show.value = false },
                     )
                 }
             }
@@ -187,7 +193,11 @@ class CleanupUiTest {
             // Close during playback, not after natural completion.
             compose.activityRule.scenario.onActivity { player.seekTo(0L); player.play() }
             compose.waitUntil(10_000) { playerMatches { it.isPlaying && it.currentPosition > 0L } }
-            compose.runOnIdle { show.value = false }
+            // The same viewer swipe as a photo, not a programmatic close or a seek-bar gesture.
+            compose.onNodeWithTag("video_$id").performTouchInput {
+                swipe(start = Offset(width * .25f, height * .20f),
+                    end = Offset(width * .25f, height * .78f), durationMillis = 420)
+            }
             compose.waitUntil(5_000) { live.get() == null }
             compose.runOnIdle { assertTrue("Плеер отпущен при закрытии", !player.isPlaying) }
         } finally { resolver.delete(uri, null, null) }
@@ -206,7 +216,10 @@ class CleanupUiTest {
         compose.runOnIdle { assertEquals(big.id, openedId) }
         compose.onNodeWithTag("large_photos").performClick()
         compose.onNodeWithTag("media_${big.id}").performTouchInput { longClick() }
-        compose.onNodeWithTag("selection_size").assertTextContains(RuFormats.size(big.sizeBytes))
+        compose.onNodeWithTag("selection_count").assertTextContains("Выбрано: 1")
+        compose.onNodeWithTag("selection_action_rail").assertExists()
+        compose.onNodeWithTag("action_trash").assertExists()
+        compose.onNodeWithTag("action_select_all").assertExists()
         assertTrue(bigTop >= 0f)
     }
 }

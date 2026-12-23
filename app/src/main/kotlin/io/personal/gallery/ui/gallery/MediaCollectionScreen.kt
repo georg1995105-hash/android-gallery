@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Share
@@ -26,7 +28,7 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.AlertDialog
+import io.personal.gallery.ui.common.GalleryDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +55,8 @@ import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.common.MenuAction
 import io.personal.gallery.ui.common.OverflowMenu
 import io.personal.gallery.ui.common.SelectionBar
+import io.personal.gallery.ui.common.SelectionAction
+import io.personal.gallery.ui.common.SelectionActionRail
 import io.personal.gallery.ui.common.TitleBar
 import io.personal.gallery.ui.nav.usesFavoritesForOrdering
 import io.personal.gallery.ui.nav.MediaSource
@@ -137,6 +141,9 @@ fun MediaCollectionScreen(
     val gridState = rememberLazyGridState()
     val selection = rememberSelectionState()
     val isTrash = source == MediaSource.Trash
+    val selectableIds = remember(items) { items.filterNot { it.ambiguousId }.map { it.id } }
+    val allSelected = selectableIds.isNotEmpty() && selectableIds.all { it in selection.selected }
+    val selectedTargets = remember(items, selection.selected) { items.actionableSelection(selection.selected) }
     var confirmDelete by remember { mutableStateOf<List<MediaItem>?>(null) }
 
     BackHandler(enabled = selection.active) { selection.clear() }
@@ -145,40 +152,12 @@ fun MediaCollectionScreen(
 
     Column(Modifier.fillMaxSize()) {
         if (selection.active) {
-            val selectedBytes = if (shown.showsSizes()) {
-                remember(selection.selected, items) { MediaSorting.totalBytes(items.actionableSelection(selection.selected)) }
-            } else null
-            SelectionBar(count = selection.count, onClose = selection::clear,
-                subtitle = selectedBytes?.let { RuFormats.size(it) }) {
-                if (!isTrash) {
-                    val allFavorite = selection.count > 0 && selection.selected.all { it in favorites }
-                    BarAction(Icons.Outlined.Share, "Поделиться", "action_share", selection.count > 0) {
-                        ops.share(selectedItems())
-                    }
-                    BarAction(
-                        if (allFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                        if (allFavorite) "Убрать из избранного" else "В избранное",
-                        "action_favorite",
-                        selection.count > 0,
-                    ) {
-                        ops.setFavorite(selectedItems(), favorite = !allFavorite)
-                    }
-                    BarAction(Icons.Outlined.Delete, "В корзину", "action_trash", selection.count > 0) {
-                        ops.moveToTrash(selectedItems()) { ok -> if (ok) selection.clear() }
-                    }
-                }
-                if (isTrash && onSettings != null) BarAction(
-                    androidx.compose.material.icons.Icons.Outlined.Settings, "Настройки", "open_settings",
-                    onClick = onSettings)
-                if (!isTrash) OverflowMenu(
-                    listOf(MenuAction("Выбрать все", "action_select_all") { selection.selectAll(items.map { it.id }) }),
-                )
-            }
+            SelectionBar(count = selectedTargets.size, onClose = selection::clear)
         } else if (topBar != null) {
             topBar()
         } else {
             TitleBar(title = title, icon = titleIcon, onBack = onBack, onSettings = onSettings,
-                menu = if(isTrash) emptyList() else listOf(MenuAction("Сетка · $columns", "menu_grid") { showGrid = true }) + sortMenu)
+                menu = if(isTrash || items.isEmpty()) menu else listOf(MenuAction("Сетка · $columns", "menu_grid") { showGrid = true }) + (if (items.size > 1) sortMenu else menu))
         }
         header()
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -210,12 +189,42 @@ fun MediaCollectionScreen(
                     onRevealHandled = { reveal.id = null },
                 )
             }
+            if (selection.active && !isTrash) {
+                val allFavorite = selectedTargets.isNotEmpty() && selectedTargets.all { it.id in favorites }
+                SelectionActionRail(
+                    actions = listOf(
+                        SelectionAction(Icons.Outlined.Delete, "В корзину", "action_trash", selectedTargets.isNotEmpty(), danger = true) {
+                            ops.moveToTrash(selectedTargets) { ok -> if (ok) selection.clear() }
+                        },
+                        SelectionAction(Icons.Outlined.Share, "Поделиться", "action_share", selectedTargets.isNotEmpty()) {
+                            ops.share(selectedTargets)
+                        },
+                        SelectionAction(if (allFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            if (allFavorite) "Убрать из избранного" else "В избранное", "action_favorite", selectedTargets.isNotEmpty()) {
+                            ops.setFavorite(selectedTargets, favorite = !allFavorite)
+                        },
+                        SelectionAction(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                            if (allSelected) "Снять выделение" else "Выбрать все", "action_select_all", selectableIds.isNotEmpty()) {
+                            if (allSelected) selection.clear() else selection.selectAll(selectableIds)
+                        },
+                    ),
+                )
+            }
+            if (selection.active && isTrash) {
+                // Restore/delete remain the two explicit bottom actions, never duplicated here.
+                SelectionActionRail(listOf(
+                    SelectionAction(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                        if (allSelected) "Снять выделение" else "Выбрать все", "action_select_all", selectableIds.isNotEmpty()) {
+                        if (allSelected) selection.clear() else selection.selectAll(selectableIds)
+                    },
+                ))
+            }
         }
         if(isTrash && items.isNotEmpty()) {
             val targets = if(selection.active) selectedItems() else items.filterNot { it.ambiguousId }
             Column(Modifier.fillMaxWidth().background(GalleryColors.Glass)
                 .padding(horizontal=16.dp,vertical=10.dp)) {
-                Text((if(selection.active) "Выбрано: " else "Все файлы: ")+targets.size,
+                if (!selection.active) Text("Все файлы: "+targets.size,
                     color=GalleryColors.SecondaryText,
                     style=androidx.compose.material3.MaterialTheme.typography.labelMedium,
                     modifier=Modifier.padding(bottom=6.dp).testTag("trash_action_scope"))
@@ -253,7 +262,7 @@ fun MediaCollectionScreen(
 /** Отдельное явное подтверждение окончательного удаления (ТЗ F). Затем Android спросит ещё раз. */
 @Composable
 fun ConfirmDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    GalleryDialog(
         onDismissRequest = onDismiss,
         title = { Text("Удалить ${RuFormats.plural(count, "файл", "файла", "файлов")}?") },
         text = { Text("Безвозвратно. Восстановить эти файлы не получится.") },
@@ -261,6 +270,5 @@ fun ConfirmDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit
             TextButton(onClick = onConfirm) { Text("Удалить", color = GalleryColors.Danger) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-        containerColor = GalleryColors.SurfaceElevated,
     )
 }

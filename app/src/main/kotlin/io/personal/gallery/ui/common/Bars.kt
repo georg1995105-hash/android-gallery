@@ -27,6 +27,11 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Sort
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -114,38 +119,43 @@ fun TitleBar(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OverflowMenu(items: List<MenuAction>, tint: Color = GalleryColors.PrimaryText) {
+    if (items.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     IconButton(onClick = { open = true }, modifier = Modifier.testTag("menu")) {
         Icon(Icons.Filled.MoreVert, contentDescription = "Ещё", tint = tint)
     }
     if (open) {
-        ModalBottomSheet(
-            onDismissRequest = { open = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        ) {
+        GallerySheet(onDismissRequest = { open = false }) {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                     .testTag("overflow_actions"),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     "Действия",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
                 )
                 items.forEach { action ->
                     DropdownMenuItem(
                         text = { Text(action.title, style = MaterialTheme.typography.bodyLarge) },
+                        leadingIcon = {
+                            val icon = when {
+                                action.tag == "menu_grid" -> Icons.Outlined.GridView
+                                action.tag.startsWith("sort_") || action.tag.startsWith("folder_sort") -> Icons.Outlined.Sort
+                                action.tag == "viewer_menu_info" -> Icons.Outlined.Info
+                                action.tag == "viewer_menu_tracks" -> Icons.Outlined.QueueMusic
+                                else -> Icons.Outlined.MoreHoriz
+                            }
+                            Icon(icon, contentDescription = null, tint = GalleryColors.SecondaryText)
+                        },
                         onClick = {
                             open = false
                             action.onClick()
                         },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(14.dp)).testTag(action.tag),
                     )
                 }
@@ -154,9 +164,9 @@ fun OverflowMenu(items: List<MenuAction>, tint: Color = GalleryColors.PrimaryTex
     }
 }
 
-/** Строка режима выбора: × · «Выбрано: N» · действия. */
+/** Только закрытие режима выбора и счётчик. Действия принадлежат SelectionActionRail. */
 @Composable
-fun SelectionBar(count: Int, onClose: () -> Unit, subtitle: String? = null, actions: @Composable RowScope.() -> Unit) {
+fun SelectionBar(count: Int, onClose: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -176,10 +186,7 @@ fun SelectionBar(count: Int, onClose: () -> Unit, subtitle: String? = null, acti
                 fontSize = 19.sp,
                 modifier = Modifier.testTag("selection_count"),
             )
-            if (subtitle != null) Text(subtitle, color = GalleryColors.SecondaryText, fontSize = 12.sp,
-                modifier = Modifier.testTag("selection_size"))
         }
-        actions()
     }
 }
 

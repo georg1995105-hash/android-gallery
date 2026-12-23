@@ -25,6 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +71,9 @@ import io.personal.gallery.ui.common.EmptyState
 import io.personal.gallery.ui.common.LocalAppContainer
 import io.personal.gallery.ui.common.LocalMediaOps
 import io.personal.gallery.ui.common.TitleBar
+import io.personal.gallery.ui.common.SelectionBar
+import io.personal.gallery.ui.common.SelectionActionRail
+import io.personal.gallery.ui.common.SelectionAction
 import androidx.compose.ui.semantics.onLongClick
 import io.personal.gallery.selection.ReviewCallbacks
 import io.personal.gallery.selection.heldReviewTile
@@ -89,7 +98,7 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
     val state by analyzer.state.collectAsStateWithLifecycle()
     LaunchedEffect(library.items, library.loaded) { if (library.loaded) analyzer.start(library.items.filterNot { it.ambiguousId }) }
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
-    BackHandler(onBack = onBack)
+    BackHandler { if (selected.isNotEmpty()) selected = emptyList() else onBack() }
 
     // Только существующие файлы: удалённые в корзину сразу пропадают из групп.
     val groups = remember(state.groups, library) {
@@ -99,6 +108,10 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
         }
     }
     val selectedSet = selected.toSet()
+    val eligibleIds = remember(groups, library) { groups.flatMap { it.ids }.distinct().filter { library.byId[it]?.ambiguousId == false } }
+    val selectedItems = remember(eligibleIds, selected, library) { eligibleIds.filter { it in selectedSet }.mapNotNull { library.byId[it] } }
+    val favorites by container.favorites.ids.collectAsStateWithLifecycle()
+    val allSelected = eligibleIds.isNotEmpty() && eligibleIds.all { it in selectedSet }
     fun size(id: Long) = library.byId[id]?.sizeBytes ?: 0L
     fun toggle(id: Long) { selected = if (id in selectedSet) selected - id else selected + id }
     fun keepBest(g: CleanupGroup) {
@@ -111,7 +124,8 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
         requestTrash = { ops.moveToTrash(listOf(it)) }, selectOne = { selected = listOf(it) },
     )
     Column(Modifier.fillMaxSize().background(GalleryColors.Background)) {
-        TitleBar(title = "Разобрать", onBack = onBack)
+        if (selected.isNotEmpty()) SelectionBar(count = selectedItems.size, onClose = { selected = emptyList() })
+        else TitleBar(title = "Разобрать", onBack = onBack)
         if (state.running) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("cleanup_progress")) {
                 Text("${state.stage}: ${state.done} из ${state.total}", color = GalleryColors.SecondaryText, fontSize = 12.sp)
@@ -123,7 +137,7 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
                 )
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
             if (state.analyzed && groups.isEmpty()) {
                 EmptyState(Icons.Outlined.AutoAwesomeMosaic, "Всё в порядке", "Копий, серий и похожих снимков не найдено.")
             } else LazyColumn(Modifier.fillMaxSize().blur(if (review.item != null) 12.dp else 0.dp).testTag("cleanup_list")) {
@@ -150,34 +164,28 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
                             onOpen = { item -> onOpen(MediaSource.Picked(g.ids), item) })
                     }
                 }
-                item { Spacer(Modifier.height(80.dp)) }
+                item { Spacer(Modifier.height(16.dp)) }
             }
             val heldId = review.item?.id
             val keepGroup = if (heldId == null) null else groups.firstOrNull { it.keep == heldId }
             HeldReviewOverlay(review, with(LocalDensity.current) { 112.dp.toPx().toInt() },
                 designation = keepGroup?.let { if (it.kind == GroupKind.DUPLICATE) "Оригинал" else "Лучший" })
-        }
-        if (selected.isNotEmpty()) {
-            val bytes = selected.sumOf(::size)
-            Row(
-                Modifier.fillMaxWidth().background(GalleryColors.SurfaceElevated).navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Выбрано: ${selected.size}", color = GalleryColors.PrimaryText, fontSize = 15.sp, modifier = Modifier.testTag("cleanup_count"))
-                    Text("Освободится ${RuFormats.size(bytes)}", color = GalleryColors.SecondaryText, fontSize = 12.sp,
-                        modifier = Modifier.testTag("cleanup_bytes"))
-                }
-                TextButton(onClick = { selected = emptyList() }) { Text("Сбросить") }
-                Button(
-                    onClick = {
-                        val items = selected.mapNotNull { library.byId[it] }
-                        ops.moveToTrash(items) { ok -> if (ok) selected = emptyList() }
+            if (selected.isNotEmpty()) {
+                val allFavorite = selectedItems.isNotEmpty() && selectedItems.all { it.id in favorites }
+                SelectionActionRail(listOf(
+                    SelectionAction(Icons.Outlined.Delete, "В корзину", "cleanup_trash", selectedItems.isNotEmpty(), danger = true) {
+                        ops.moveToTrash(selectedItems) { ok -> if (ok) selected = emptyList() }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.Accent),
-                    modifier = Modifier.testTag("cleanup_trash"),
-                ) { Text("В корзину") }
+                    SelectionAction(Icons.Outlined.Share, "Поделиться", "action_share", selectedItems.isNotEmpty()) { ops.share(selectedItems) },
+                    SelectionAction(if (allFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        if (allFavorite) "Убрать из избранного" else "В избранное", "action_favorite", selectedItems.isNotEmpty()) {
+                        ops.setFavorite(selectedItems, favorite = !allFavorite)
+                    },
+                    SelectionAction(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                        if (allSelected) "Снять выделение" else "Выбрать все", "action_select_all", eligibleIds.isNotEmpty()) {
+                        selected = if (allSelected) emptyList() else eligibleIds
+                    },
+                ))
             }
         }
     }
