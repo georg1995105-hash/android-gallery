@@ -54,7 +54,7 @@ class FaceAlbumsEntryTest {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val resolver=ctx.contentResolver;val name="FaceAlbumQA_"+System.nanoTime()
         val inserted=mutableListOf<Uri>()
-        fun back()=compose.activityRule.scenario.onActivity{it.onBackPressedDispatcher.onBackPressed()}
+        fun back() { androidx.test.espresso.Espresso.pressBack(); compose.waitForIdle() }
         try {
             for ((i,tilt) in listOf(0f,9f).withIndex()){
                 val uri=checkNotNull(resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),ContentValues().apply{
@@ -88,8 +88,10 @@ class FaceAlbumsEntryTest {
             compose.onNodeWithTag("face_group_0").assertIsDisplayed().performClick()
             compose.onNodeWithTag("media_grid").assertExists()
             back()
+            compose.onNodeWithTag("face_group_0").assertIsDisplayed()
             back()
-            compose.onNodeWithTag("open_settings").performClick()
+            compose.onNodeWithTag("folders_grid").assertIsDisplayed()
+            compose.onNodeWithTag("open_settings").assertIsDisplayed().performClick()
             compose.onNodeWithTag("face_groups_enable").assertIsOn().performClick()
             back()
             compose.onNodeWithTag("folders_grid").performScrollToNode(hasTestTag("content_album_face_groups"))
