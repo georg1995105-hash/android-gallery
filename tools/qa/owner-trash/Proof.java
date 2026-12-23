@@ -37,11 +37,12 @@ public final class Proof extends Instrumentation {
                 ui.setOnAccessibilityEventListener(e->{if(armed){for(CharSequence s:e.getText()) observe(str(s)); observe(str(e.getContentDescription()));}});
                 boolean strict="candidate".equals(phase);
                 startRealGallery();requireGalleryWindowAndGrants();
-                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed").contains(scenario),"invalid scenario");
+                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed","held").contains(scenario),"invalid scenario");
                 check(!scenario.equals("mark") || !strict,"cannot reset candidate marker");
-                check(!(scenario.equals("cancel")||scenario.equals("feed")) || strict,"candidate-only check");
+                check(!(scenario.equals("cancel")||scenario.equals("feed")||scenario.equals("held")) || strict,"candidate-only check");
                 if(scenario.equals("consent")){check(!strict,"unexpected candidate consent phase");enterLarge();out.putString("consent_stage","real large screen after confirmed grants; no media changed");}
                 if(scenario.equals("verify"))verifyFavoriteMarker();
+                if(scenario.equals("held"))HeldProof.run(this);
                 if(scenario.equals("selection")||scenario.equals("viewer")){
                     String entry=scenario;
                     // run.sh launched a fresh real Gallery process for this independent entry point.
@@ -350,10 +351,13 @@ public final class Proof extends Instrumentation {
     // touching it, then require the actual selection bar. Never toggle selected state
     // directly or issue a MediaStore delete on behalf of Gallery.
     AccessibilityNodeInfo stableVideo(String id) {
+        boolean exactVideoIndex;
+        try{exactVideoIndex=solePublicMediaIs(uri(true).getLastPathSegment(),true);}catch(Exception e){throw new AssertionError("cannot establish synthetic video identity",e);}
         Rect previous=new Rect();long stableSince=0;
         for(long stop=now()+12000;now()<stop;){
             AccessibilityNodeInfo n=get(x->gallery(x)&&rid(x).equals(id));
             if(n==null){
+                check(exactVideoIndex,"cannot map anonymous grid tile to the sole known fixture video");
                 n=get(x->gallery(x)&&str(x.getContentDescription()).startsWith("Видео,")&&str(x.getContentDescription()).contains("135"));
             }
             if(n!=null&&isLargePage()){
@@ -368,19 +372,19 @@ public final class Proof extends Instrumentation {
     }
     String selectAccessibleVideo(String id) {
         AccessibilityNodeInfo tile=stableVideo(id);
-        check(rid(tile).equals(id),"fixture ID is not the selected tile: "+rid(tile));
         String label=str(tile.getContentDescription());
-        boolean selectAction=false;
-        for(AccessibilityNodeInfo.AccessibilityAction a:tile.getActionList()){
-            if(a.getId()==AccessibilityNodeInfo.ACTION_LONG_CLICK && str(a.getLabel()).equals("Выбрать"))selectAction=true;
+        AccessibilityNodeInfo control=null, cursor=tile;
+        for(int i=0;cursor!=null&&i<4&&gallery(cursor);i++,cursor=cursor.getParent()){
+            for(AccessibilityNodeInfo.AccessibilityAction a:cursor.getActionList()){
+                if(a.getId()==AccessibilityNodeInfo.ACTION_LONG_CLICK && str(a.getLabel()).equals("Выбрать"))control=cursor;
+            }
+            if(control!=null)break;
         }
-        check(selectAction,"missing Gallery accessibility action Выбрать on "+id+": "+tile.getActionList());
-        // This is the shipping, user-visible TalkBack control. It does NOT directly manipulate
-        // Gallery selection or MediaStore. Keep physical hold/drag acceptance separate.
-        check(tile.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK),"Gallery declined Выбрать: "+id);
+        check(control!=null,"missing public Gallery Выбрать action for exact fixture "+id+"; "+tile.getActionList());
+        check(control.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK),"Gallery declined Выбрать: "+id);
         for(long stop=now()+7000;now()<stop;){
-            boolean toolbar=get(x->gallery(x)&&rid(x).equals("action_trash"))!=null;
-            boolean selected=get(x->gallery(x)&&rid(x).equals(id)&&x.isSelected())!=null;
+            boolean toolbar=get(x->gallery(x)&&has(x,"action_trash","В корзину","Переместить в корзину"))!=null;
+            boolean selected=get(x->gallery(x)&&(rid(x).equals(id)||(!label.isEmpty()&&str(x.getContentDescription()).equals(label)))&&x.isSelected())!=null;
             boolean one=get(x->gallery(x)&&(str(x.getText()).trim().equals("Выбрано: 1")||str(x.getContentDescription()).trim().equals("Выбрано: 1")))!=null;
             if(toolbar && (selected||one)){
                 out.putString("selected_tile",id+"; explicit Выбрать; action_trash; selected="+selected+"; Выбрано:1="+one);return label;
@@ -517,12 +521,13 @@ public final class Proof extends Instrumentation {
         }
         throw new AssertionError("real Folders overview not found: "+routeSnapshot());
     }
-    boolean solePublicImageIs(String id) throws Exception {
+    boolean solePublicImageIs(String id) throws Exception { return solePublicMediaIs(id,false); }
+    boolean solePublicMediaIs(String id,boolean video) throws Exception {
         check(id.matches("[0-9]+"),"invalid synthetic row ID");
         int count=0;boolean match=false;
         // Diagnostic row IDs only on a fresh isolated AVD. Never read arbitrary image files.
         try(BufferedReader br=new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(
-                "content query --user 0 --uri content://media/external_primary/images/media --projection _id"))))){
+                "content query --user 0 --uri content://media/external_primary/"+(video?"video":"images")+"/media --projection _id"))))){
             for(String l;(l=br.readLine())!=null;){
                 java.util.regex.Matcher m=java.util.regex.Pattern.compile("^Row:\\s*[0-9]+\\s+_id=([0-9]+)\\s*$").matcher(l.trim());
                 if(m.matches()){count++;if(m.group(1).equals(id))match=true;}

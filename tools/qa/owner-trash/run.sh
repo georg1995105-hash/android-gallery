@@ -34,7 +34,7 @@ mkdir -p "$work/assets" "$work/classes" "$work/dex"
 command -v ffmpeg >/dev/null
 ffmpeg -v error -f lavfi -i color=c=black:s=64x64:r=10 -t 1 -threads 1 -c:v mpeg4 -y "$work/assets/clip.mp4"
 "$bt/aapt2" link -I "$jarfile" --manifest "$root/AndroidManifest.xml" -A "$work/assets" -o "$work/unpacked.apk"
-javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java"
+javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java" "$root/HeldProof.java"
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$bt/d8" --min-api 30 --lib "$jarfile" --output "$work/dex" "$work/classes.jar"
 (cd "$work/dex" && zip -q "$work/unpacked.apk" classes.dex)
@@ -84,6 +84,7 @@ if [[ "$1" != --baseline-only ]]; then
   fresh_phase candidate-selection
   fresh_phase candidate-viewer
   fresh_phase candidate-cancel
+  fresh_phase candidate-held
   fresh_phase candidate-feed
   echo "VERIFIED signed install-over $oldver -> $newver (no clear/uninstall), external video trash in both entrypoints and photo cancel on API35 AVD."
 fi

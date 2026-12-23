@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.personal.gallery.core.selection.HoldReview
 import io.personal.gallery.core.GridModel
 import io.personal.gallery.core.HeaderEntry
 import io.personal.gallery.core.MediaEntry
@@ -87,6 +88,7 @@ fun MediaGrid(
     sizeLabels: Boolean = false,
     revealId: Long? = null,
     onRevealHandled: () -> Unit = {},
+    onReviewTrash: ((MediaItem) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val frameScope = rememberCoroutineScope()
@@ -94,12 +96,21 @@ fun MediaGrid(
     val edgePx = with(density) { 72.dp.toPx() }
     val maxSpeed = with(density) { 1600.dp.toPx() }
 
+    val currentReview by rememberUpdatedState(onReviewTrash)
     val currentModel by rememberUpdatedState(model)
     val currentOnOpen by rememberUpdatedState(onOpen)
     val currentOnPinch by rememberUpdatedState(onPinch)
 
-    val callbacks = remember(selection) {
+    val review = rememberHeldSession(
+        allowed = { currentReview != null && !selection.active }, resolve = { currentModel.itemById(it) },
+        requestTrash = { currentReview?.invoke(it) }, selectOne = { selection.selectSingle(it) },
+    )
+    val callbacks = remember(selection, review) {
         object : GridGestureCallbacks {
+            override fun onPreviewStart(id: Long) = review.onPreviewStart(id)
+            override fun onPreviewDirection(choice: HoldReview.Choice) = review.onPreviewDirection(choice)
+            override fun onPreviewFinish(id: Long, choice: HoldReview.Choice, stationary: Boolean) =
+                review.onPreviewFinish(id, choice, stationary)
             override fun onTap(id: Long) {
                 if (selection.active) selection.toggle(id)
                 else currentModel.itemById(id)?.let(currentOnOpen)
@@ -174,6 +185,7 @@ fun MediaGrid(
                 }
             }
         }
+        HeldReviewOverlay(review, thumbPx)
     }
 }
 

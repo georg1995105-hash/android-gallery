@@ -189,6 +189,9 @@ fun MediaCollectionScreen(
                     onPinch = { zoomIn -> container.settings.setColumns(profile, profile.step(columns, zoomIn)) },
                     trashMode = isTrash,
                     sizeLabels = shown.showsSizes(),
+                    // Dedicated Large Files and explicit file sorting; the default timeline and Trash are unchanged.
+                    onReviewTrash = if (shown is MediaSource.Large || shown is MediaSource.Sorted)
+                        { item -> ops.moveToTrash(listOf(item)); Unit } else null,
                     revealId = reveal.id,
                     onRevealHandled = { reveal.id = null },
                 )
