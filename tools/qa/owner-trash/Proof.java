@@ -19,7 +19,9 @@ public final class Proof extends Instrumentation {
     UiAutomation ui;
     Context ctx;
     String gallery;
-    volatile boolean armed, seenZero, seenSuccess;
+    volatile boolean armed, seenZero, seenSuccess, seenReadbackError;
+    long observationStart;
+    final LinkedHashMap<String,Long> feedbackTimeline=new LinkedHashMap<>();
     @Override public void onCreate(Bundle b) { super.onCreate(b); arg=b; start(); }
     @Override public void onStart() {
         try {
@@ -34,7 +36,12 @@ public final class Proof extends Instrumentation {
             if ("seed".equals(phase)) { writeMedia(true); writeMedia(false); }
             else {
                 check("old".equals(phase) || "candidate".equals(phase), "invalid phase");
-                ui.setOnAccessibilityEventListener(e->{if(armed){for(CharSequence s:e.getText()) observe(str(s)); observe(str(e.getContentDescription()));}});
+                ui.setOnAccessibilityEventListener(e->{
+                    if(!armed||!gallery.equals(str(e.getPackageName())))return;
+                    for(CharSequence s:e.getText())observe(str(s));observe(str(e.getContentDescription()));
+                    AccessibilityNodeInfo src=e.getSource();
+                    if(src!=null && gallery(src)){observe(str(src.getText()));observe(str(src.getContentDescription()));}
+                });
                 boolean strict="candidate".equals(phase);
                 startRealGallery();requireGalleryWindowAndGrants();
                 check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed","held","currentlayout").contains(scenario),"invalid scenario");
@@ -68,8 +75,8 @@ public final class Proof extends Instrumentation {
                     }
                     armed=false;
                     boolean normal=normalVisible(true);
-                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; native_recovery="+nativeRecovery+"; old_zero="+seenZero+"; success_feedback="+seenSuccess);
-                    if (strict) check(actual && !normal && seenSuccess && !seenZero,"candidate did not report and perform trash: "+out.getString(entry));
+                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; native_recovery="+nativeRecovery+"; old_zero="+seenZero+"; success_feedback="+seenSuccess+"; gallery_feedback_ms_since_arming="+observedFeedback());
+                    if (strict) check(actual && !normal && seenSuccess && !seenZero && !seenReadbackError,"candidate did not report and perform trash: "+out.getString(entry));
                     // Restore solely this fixture-owned row via its own UID for the next identical entry point.
                     untrash(true);
                 }
@@ -119,10 +126,14 @@ public final class Proof extends Instrumentation {
         check(ctx.getSharedPreferences("proof",0).edit().putString(v?"video":"photo",u.toString()).commit(),"store fixture URI");
         check(state(v)==0,"seed not visible"); out.putString(v?"video_id":"photo_id",u.getLastPathSegment());
     }
+    static final class MissingFixtureRow extends AssertionError {
+        MissingFixtureRow(String kind){super(kind);}
+    }
     int state(boolean v) {
         Bundle b=new Bundle();b.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE);
         try(Cursor c=ctx.getContentResolver().query(uri(v),new String[]{"is_trashed","owner_package_name","_size","_display_name"},b,null)){
-            check(c!=null && c.moveToFirst(),"fixture proof row lost");
+            if(c==null)throw new MissingFixtureRow("null cursor");
+            if(!c.moveToFirst())throw new MissingFixtureRow("empty cursor");
             check(ctx.getPackageName().equals(c.getString(1)), "unexpected owner");
             if(v)check(c.getLong(2)==135L*1024*1024,"wrong fixture size");
             return c.getInt(0);
@@ -135,10 +146,34 @@ public final class Proof extends Instrumentation {
         Uri table=v?MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY):MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
         try(Cursor c=ctx.getContentResolver().query(table,new String[]{"_id"},b,null)){check(c!=null,"null normal query");return c.moveToFirst();}
     }
+    int observeOwnedRestoreRow(boolean v, Uri same, boolean after) {
+        final String stage=after?"post":"pre";String last="no sample";int samples=0;
+        for(long stop=now()+3000;;SystemClock.sleep(100)){
+            check(same.equals(uri(v)),"fixture URI changed");
+            try{
+                int value=state(v); // Existing exact item URI, fixture owner and video size checks are mandatory.
+                check(value==0||value==1,"unexpected fixture trash state");
+                boolean normal=normalVisible(v);
+                last="is_trashed="+value+"; normal="+normal;
+                samples++;
+                if((!after||value==0) && normal==(value==0)){
+                    out.putString("fixture_restore_"+stage,"id="+same.getLastPathSegment()+"; samples="+samples+"; "+last);
+                    return value;
+                }
+            }catch(MissingFixtureRow missing){samples++;last=String.valueOf(missing.getMessage());}
+            if(now()>=stop)throw new AssertionError("fixture "+stage+" read timed out at unchanged id "+same.getLastPathSegment()+": "+last+"; samples="+samples);
+        }
+    }
     void untrash(boolean v) {
-        if(state(v)==0)return;
+        Uri same=uri(v);
+        check("media".equals(same.getAuthority()) && MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(MediaStore.getVolumeName(same))
+            && ContentUris.parseId(same)>=0,"invalid fixture restore URI");
+        if(observeOwnedRestoreRow(v,same,false)==0)return;
         ContentValues cv=new ContentValues();cv.put("is_trashed",0);
-        check(ctx.getContentResolver().update(uri(v),cv,null,null)==1 && state(v)==0,"could not reset only this owned fixture");
+        int changed=ctx.getContentResolver().update(same,cv,null,null); // Exactly one update; no fallback or replacement row.
+        out.putString("fixture_restore_update","id="+same.getLastPathSegment()+"; rows="+changed);
+        check(changed==1,"fixture restore update did not affect exactly the same one row");
+        check(observeOwnedRestoreRow(v,same,true)==0,"owned fixture not restored");
         SystemClock.sleep(500);
     }
     long now(){return SystemClock.uptimeMillis();}
@@ -742,10 +777,31 @@ public final class Proof extends Instrumentation {
         check(expected.equals(photoDigest()),"reading favorite changed original PNG bytes");
         out.putString("favorite","same URI, owner and PNG SHA-256; viewer reports Убрать из избранного after separate Gallery launch; URI="+uri(false)+" sha256="+expected);
     }
-    void observe(String s){
-        String t=s.toLowerCase(Locale.ROOT);
-        if(t.contains("выполнено для 0 из 1")||t.contains("android не переместил файлы в корзину"))seenZero=true;
-        if(t.contains("перемещено в корзину")||t.contains("перемещён в корзину")||t.contains("перемещен в корзину"))seenSuccess=true;
+    String feedbackKind(String s){
+        String t=s.trim().toLowerCase(Locale.ROOT);
+        if(t.contains("выполнено для 0 из 1")||t.contains("android не переместил файлы в корзину"))return "legacy_zero";
+        if(t.startsWith("не удалось проверить результат в медиатеке android"))return "readback_unknown";
+        if(t.startsWith("android не подтвердил операцию"))return "readback_zero";
+        if(t.contains("остальные файлы не подтверждены"))return "readback_partial";
+        if(t.startsWith("отменено")&&t.contains("не изменены"))return "canceled";
+        if(t.startsWith("android отклонил запрос")||t.startsWith("не удалось открыть подтверждение android"))return "request_error";
+        if(t.contains("перемещено в корзину")||t.contains("перемещён в корзину")||t.contains("перемещен в корзину"))return "success";
+        return "";
+    }
+    synchronized void observe(String s){
+        if(!armed)return;
+        String k=feedbackKind(s);if(k.isEmpty())return;
+        if(!feedbackTimeline.containsKey(k))feedbackTimeline.put(k,now()-observationStart);
+        if(k.equals("legacy_zero"))seenZero=true;
+        else if(k.equals("success"))seenSuccess=true;
+        else seenReadbackError=true;
+    }
+    synchronized void armFeedback(){
+        armed=false; feedbackTimeline.clear(); seenZero=false;seenSuccess=false;seenReadbackError=false;
+        observationStart=now();armed=true;
+    }
+    synchronized String observedFeedback(){
+        return feedbackTimeline.isEmpty()?"none observed":feedbackTimeline.toString();
     }
     void scan(AccessibilityNodeInfo n,int d){
         if(n==null || d>32)return; if(gallery(n)){observe(str(n.getText()));observe(str(n.getContentDescription()));}
@@ -754,8 +810,8 @@ public final class Proof extends Instrumentation {
     void prepareObservation(){
         // Do not attribute a snackbar still visible from the preceding action to this action.
         for(long stop=now()+6000;now()<stop;){
-            AccessibilityNodeInfo old=get(x->gallery(x)&&(str(x.getText()).contains("Выполнено для")||str(x.getText()).contains("Перемещено в корзину")));
-            if(old==null){seenZero=false;seenSuccess=false;armed=true;return;} SystemClock.sleep(120);
+            AccessibilityNodeInfo old=get(x->gallery(x)&&(!feedbackKind(str(x.getText())).isEmpty()||!feedbackKind(str(x.getContentDescription())).isEmpty()));
+            if(old==null){armFeedback();return;} SystemClock.sleep(120);
         }
         throw new AssertionError("previous feedback did not clear");
     }
