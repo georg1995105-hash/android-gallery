@@ -1,5 +1,6 @@
 package io.personal.gallery.ui.editor.photo
 
+import io.personal.gallery.ui.common.PhotoOpeningPreview
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalConfiguration
 import android.content.ComponentName
@@ -720,9 +721,9 @@ fun PhotoEditorScreen(item: MediaItem, onClose: (savedId: Long?) -> Unit) {
             },
             stage = { modifier ->
                 when {
-                    loaded == null -> Box(modifier, contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = GalleryColors.Accent)
-                    }
+                    // On entry retain the already decoded media, not an empty
+                    // black/graphite frame with a spinner. Loader stays async.
+                    loaded == null -> PhotoOpeningPreview(item, modifier.fillMaxSize())
                     source == null -> Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
                         Text("Не удалось открыть фото: формат не поддерживается или файл повреждён.", color = GalleryColors.PrimaryText)
                     }
@@ -1014,7 +1015,12 @@ private fun PhotoStage(
             return@BoxWithConstraints
         }
         if (shown == null) {
-            CircularProgressIndicator(color = GalleryColors.Accent)
+            // The real oriented editor source is already decoded. Show it
+            // while the first composited edit frame is being prepared; no
+            // editing overlay is enabled until that frame exists.
+            Image(bitmap = remember(source.preview) { source.preview.asImageBitmap() },
+                contentDescription = null, contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize())
             return@BoxWithConstraints
         }
         if (composition) {
