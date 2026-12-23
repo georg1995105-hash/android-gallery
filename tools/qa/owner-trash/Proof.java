@@ -214,18 +214,40 @@ public final class Proof extends Instrumentation {
             if(tryReadConsent()){presses++;continue;}
             SystemClock.sleep(130);
         }
+        try(BufferedReader br=new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("dumpsys window windows"))))){
+            String s;while((s=br.readLine())!=null){if(s.contains("mCurrentFocus=")||s.contains("mFocusedApp="))out.putString(s.contains("mCurrentFocus=")?"qa_window_focus":"qa_focused_activity",s.trim().substring(0,Math.min(220,s.trim().length())));}
+        }
+        StringBuilder d=new StringBuilder();for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows()){
+            AccessibilityNodeInfo r=w.getRoot();if(r==null||d.length()>550)continue;
+            d.append(" type=").append(w.getType()).append(" active=").append(w.isActive()).append(" focus=").append(w.isFocused()).append(" pkg=").append(r.getPackageName()).append(" children=").append(r.getChildCount());
+        }
+        out.putString("qa_window_owners",d.toString());
         throw new AssertionError("real Gallery window/media grants unresolved; image="+grants[0]+" video="+grants[1]+" native-actions="+presses+" actual="+last+" visited="+seen);
     }
+    // A framework-owned FrameLayout can wrap the real permission-controller view.
+    // Never grant by shell, use coordinates through an obscuring window, or accept an
+    // unrelated consent request. Select the live visual-media control in its own tree.
+    AccessibilityNodeInfo consentIn(AccessibilityNodeInfo root) {
+        if(root==null)return null;
+        final boolean visual=find(root,x->{
+            String text=(str(x.getText())+" "+str(x.getContentDescription())).toLowerCase(java.util.Locale.ROOT);
+            return permission(x)&&(text.contains("photos")||text.contains("videos")||text.contains("фото")||text.contains("видео")||rid(x).equals("permission_allow_selected_button"));
+        },0)!=null;
+        AccessibilityNodeInfo all=find(root,x->permission(x)&&has(x,"permission_allow_all_button","Allow all photos and videos","Разрешить доступ ко всем фото и видео"),0);
+        if(all!=null)return all;
+        return visual?find(root,x->permission(x)&&has(x,"permission_allow_button","Allow","Allow all","Allow full access","Разрешить","Разрешить все","Разрешить всё","Полный доступ"),0):null;
+    }
     boolean tryReadConsent() {
-        AccessibilityNodeInfo root=activeRoot(); if(root==null)return false;
-        AccessibilityNodeInfo n=null;
-        if(permission(root)){
-            // Only choose the generic Allow button when the controller actually describes photo/video access.
-            boolean visual=get(x->{String text=(str(x.getText())+" "+str(x.getContentDescription())).toLowerCase(java.util.Locale.ROOT);
-                return permission(x)&&(text.contains("photos")||text.contains("videos")||text.contains("фото")||text.contains("видео")||rid(x).equals("permission_allow_selected_button"));})!=null;
-            n=get(x->permission(x)&&has(x,"permission_allow_all_button","Allow all photos and videos","Разрешить доступ ко всем фото и видео"));
-            if(n==null&&visual)n=get(x->permission(x)&&has(x,"permission_allow_button","Allow","Allow all","Allow full access","Разрешить","Разрешить все","Разрешить всё","Полный доступ"));
-        }else if(gallery(root)){
+        AccessibilityNodeInfo root=activeRoot();
+        AccessibilityNodeInfo n=consentIn(root);
+        if(n==null){
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws=ui.getWindows();
+            if(ws!=null)for(android.view.accessibility.AccessibilityWindowInfo w:ws){
+                if(!w.isActive()&&!w.isFocused())continue;
+                n=consentIn(w.getRoot());if(n!=null)break;
+            }
+        }
+        if(n==null&&root!=null&&gallery(root)){
             n=get(x->gallery(x)&&has(x,"Предоставить доступ","Разрешить доступ","Дать доступ","Разрешить доступ к фото и видео","grant_access"));
             if(n==null)n=get(x->gallery(x)&&(str(x.getText()).startsWith("Предоставить доступ к")||str(x.getText()).startsWith("Разрешить доступ к")));
         }
