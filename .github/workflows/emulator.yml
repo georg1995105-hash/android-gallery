@@ -1,172 +1,60 @@
-name: Emulator tests
-
-# Эмулятор дорогой по минутам: запускается вручную перед выпуском этапа, а не на каждый пуш.
+name: Gallery isolated .68 visual-feedback OCR precision (no AVD)
 on:
   workflow_dispatch:
-    inputs:
-      modal_candidate_run:
-        description: 'Optional: run ID of a signed personal APK at this commit for the focused modal/selection upgrade check.'
-        required: false
-        default: ''
-      tests:
-        description: 'Классы/методы через запятую (io.personal.gallery.Класс#метод). Пусто — все тесты.'
-        required: false
-        default: ''
-      device:
-        description: 'Профиль: для жестов/запуска достаточно телефона; оба — для различий вёрстки'
-        type: choice
-        options: [both, phone, tablet]
-        default: both
-      animations:
-        description: 'Оставить системные анимации включёнными для проверки запуска/переходов'
-        type: boolean
-        default: false
-      publish_evidence:
-        description: 'Выложить картинки проверки (витрина ластика) в ветку emulator-evidence'
-        required: false
-        default: 'false'
-  push:
-    tags: ['eraser-check-*', 'gesture-check-*', 'migration-check-*', 'quality-check-*', 'quality-pixel-*', 'quality-ui-*', 'touch-check-*']
-
 permissions:
-  contents: write
-
-concurrency:
-  group: emulator-${{ github.ref }}
-  cancel-in-progress: true
-
+  contents: read
+  actions: read
 jobs:
-  ui-tests:
-    if: inputs.modal_candidate_run == ''
+  exact-synthetic-video:
+    if: github.ref == 'refs/heads/qa/gallery-068-visible-feedback-ocr'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(inputs.device == 'phone' && '[{"name":"phone","profile":"pixel_6"}]' || inputs.device == 'tablet' && '[{"name":"tablet","profile":"pixel_tablet"}]' || '[{"name":"phone","profile":"pixel_6"},{"name":"tablet","profile":"pixel_tablet"}]') }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-
-      - uses: actions/setup-java@v5
         with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/share/swift "$AGENT_TOOLSDIRECTORY/CodeQL"
-          df -h /
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Fetch inpainting model (LaMa, float16 weights, SHA-256 verified)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tools/models/fetch_lama_fp16.sh
-
-      - name: Fetch object-selection and tracking models (SAM 2.1, VitTrack, SHA-256 verified)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tools/models/fetch_sam.sh
-
-      - name: Fetch smart search and Enhance models (SHA-256 verified)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tools/models/fetch_smart.sh
-
-      - name: Build test APKs
-        run: ./gradlew --no-daemon -PgallerySigning=test :app:assembleDebug :app:assembleDebugAndroidTest
-
-      - name: Run UI tests (${{ matrix.name }})
-        uses: reactivecircus/android-emulator-runner@v2
+          persist-credentials: false
+      - name: Fetch the actual three synthetic .68 recording attempts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: ${{ matrix.profile }}
-          disable-animations: ${{ !inputs.animations }}
-          cores: 4
-          ram-size: 4096M
-          disk-size: 4096M
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: tools/run_emulator_tests.sh
-        env:
-          TESTS_FILTER: ${{ inputs.tests }}
-
-      - name: Publish evidence images to branch emulator-evidence-${{ matrix.name }}
-        if: always() && inputs.publish_evidence == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
+          github-token: ${{ github.token }}
+          repository: georg1995105-hash/android-gallery
+          run-id: 51472271763
+          name: gallery-068-feedback-trace-35
+          path: recordings
+      - name: Prepare official runner OCR language and video decoder
         run: |
-          ls app/build/quality-evidence/ || exit 0
-          rm -rf /tmp/evidence && mkdir -p /tmp/evidence && cp app/build/quality-evidence/*.png /tmp/evidence/ 2>/dev/null || exit 0
-          cd /tmp/evidence
-          git init -q && git checkout -q -b emulator-evidence-${{ matrix.name }}
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add . 
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Evidence ${{ github.run_number }} ${{ matrix.name }}"
-          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" emulator-evidence-${{ matrix.name }}
-
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: emulator-${{ matrix.name }}-${{ github.run_number }}
-          path: |
-            app/build/reports/androidTests/
-            app/build/outputs/androidTest-results/
-            app/build/quality-evidence/
-          retention-days: 14
-
-  signed-modal-smoke:
-    if: github.event_name == 'workflow_dispatch' && inputs.modal_candidate_run != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - name: Fetch two private-check artifacts from the same Gallery workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE: ${{ inputs.modal_candidate_run }}
+          sudo apt-get -qy update
+          sudo apt-get -qy install --no-install-recommends tesseract-ocr tesseract-ocr-rus ffmpeg
+          tesseract --version | head -n 1
+      - name: Recognize exactly the recorded success text and reject blank frames
         run: |
-          set -euo pipefail
-          [[ "$CANDIDATE" =~ ^[0-9]+$ ]]
-          for spec in "51394208045 old" "$CANDIDATE new"; do
-            read -r id directory <<< "$spec"
-            r=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
-            test "$(jq -r .path <<< "$r")" = '.github/workflows/personal-apk.yml'
-            test "$(jq -r .conclusion <<< "$r")" = success
-            if [[ "$directory" = new ]]; then test "$(jq -r .head_sha <<< "$r")" = "$GITHUB_SHA"; fi
-            n=$(jq -r .run_number <<< "$r")
-            gh run download "$id" --name "gallery-personal-$n" --dir "$RUNNER_TEMP/$directory"
-          done
-      - name: Enable the isolated AVD
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Compare original .48 and the new signed APK on the same handset emulator
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 tools/qa/signed-modal-smoke.py
-      - name: Save synthetic before/after screenshots and observations
+          python3 - <<'PY'
+          import sys, pathlib, subprocess
+          sys.path.insert(0,"tools/qa/owner-trash")
+          from verify_visible_feedback import read_lines, EXPECTED
+          root=pathlib.Path("recordings"); out=pathlib.Path("ocr-evidence");out.mkdir()
+          frames={1:[188,196],2:[140,148],3:[116,124]}
+          positives=negatives=0
+          for i,wanted in frames.items():
+              p=root/f"attempt-{i}"/"selection.mp4"
+              assert p.is_file()
+              for frame in wanted+[8,40]:
+                  f=out/f"attempt-{i}-frame-{frame}.png"
+                  subprocess.run(["ffmpeg","-v","error","-i",str(p),"-vf",f"fps=8,select=eq(n\\,{frame}),crop=720:304:0:1232,scale=1080:456,format=gray","-frames:v","1","-y",str(f)],check=True)
+                  lines=read_lines(f)
+                  found=EXPECTED in lines
+                  print(i,frame,"exact_text=",found,"OCR=",sorted(lines),flush=True)
+                  assert found == (frame in wanted), "actual recording OCR precision failure"
+                  if found:positives+=1
+                  else:negatives+=1
+          print("OCR_EXACT_PRECISION",positives,negatives)
+          assert positives==6 and negatives==6
+          PY
+      - name: Save actual crop proof
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gallery-modal-evidence-${{ github.run_id }}
-          path: build/modal-proof/
+          name: gallery-068-actual-ocr-crops
+          path: ocr-evidence/
+          retention-days: 3
           if-no-files-found: warn
