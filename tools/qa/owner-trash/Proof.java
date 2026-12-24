@@ -806,27 +806,36 @@ public final class Proof extends Instrumentation {
         if(t.contains("перемещено в корзину")||t.contains("перемещён в корзину")||t.contains("перемещен в корзину"))return "success";
         return "";
     }
+    String lastWindowTrace="";
+    void traceFeedback(String message){
+        if("candidate-selection".equals(arg.getString("phase")))
+            android.util.Log.i("GalleryQaFeedback", "uptime="+now()+" elapsed="+(now()-observationStart)+" "+message);
+    }
     synchronized void observe(String s){
         if(!armed)return;
         String k=feedbackKind(s);if(k.isEmpty())return;
         if(!feedbackTimeline.containsKey(k))feedbackTimeline.put(k,now()-observationStart);
+        traceFeedback("actual_feedback="+k);
         if(k.equals("legacy_zero"))seenZero=true;
         else if(k.equals("success"))seenSuccess=true;
         else seenReadbackError=true;
     }
     synchronized void armFeedback(){
         armed=false; feedbackTimeline.clear(); seenZero=false;seenSuccess=false;seenReadbackError=false;
-        observationStart=now();armed=true;
+        observationStart=now();armed=true;lastWindowTrace="";traceFeedback("armed");
     }
     synchronized String observedFeedback(){
         return feedbackTimeline.isEmpty()?"none observed":feedbackTimeline.toString();
     }
     boolean scanGalleryMessages() {
         boolean visibleFeedback=false;
+        StringBuilder windowTrace=new StringBuilder();
         // Look up actual Snackbar text in the app windows, including while Android's return
         // animation still owns focus. No inferred success from merely hiding or trashing the row.
         for(android.view.accessibility.AccessibilityWindowInfo win:ui.getWindows()) {
-            AccessibilityNodeInfo root=win.getRoot(); if(root==null||!gallery(root)||!root.refresh())continue;
+            AccessibilityNodeInfo root=win.getRoot();
+            windowTrace.append("[").append(root==null?"null":str(root.getPackageName())).append(" active=").append(win.isActive()).append(" focus=").append(win.isFocused()).append("]");
+            if(root==null||!gallery(root)||!root.refresh())continue;
             for(String token:new String[]{"корзину","подтверд","проверить","Отменено","Выполнено","отклонил"}){
                 java.util.List<AccessibilityNodeInfo> xs=root.findAccessibilityNodeInfosByText(token);
                 if(xs!=null)for(AccessibilityNodeInfo x:xs)if(gallery(x)&&x.isVisibleToUser()){
@@ -836,6 +845,8 @@ public final class Proof extends Instrumentation {
                 }
             }
         }
+        String trace=windowTrace.toString()+" visibleFeedback="+visibleFeedback;
+        if(armed&&!trace.equals(lastWindowTrace)){lastWindowTrace=trace;traceFeedback(trace);}
         return visibleFeedback;
     }
     void scan(AccessibilityNodeInfo n,int d){
@@ -887,12 +898,13 @@ public final class Proof extends Instrumentation {
                     (allow?has(n,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(n,"button2","negative","Cancel","Отмена","Deny","Не разрешать")),0);
                 check(thumb!=null&&action!=null&&action.getWindowId()==live.getWindowId()&&action.refresh()&&action.isVisibleToUser()&&
                     action.performAction(AccessibilityNodeInfo.ACTION_CLICK),"exact OS consent action did not dispatch for original synthetic media");
+                traceFeedback("native consent ACTION_CLICK accepted");
                 // Decline or accept must actually close this exact request, not just queue a tap.
                 for(long until=now()+5500;now()<until;){
                     scanGalleryMessages();
                     AccessibilityNodeInfo cur=activeRoot();
                     if(cur!=null&&(!mediaDialog(cur)||cur.getWindowId()!=live.getWindowId()||
-                        find(cur,n->mediaDialog(n)&&filename.equals(str(n.getContentDescription())),0)==null))return true;
+                        find(cur,n->mediaDialog(n)&&filename.equals(str(n.getContentDescription())),0)==null)){traceFeedback("original consent dismissed");return true;}
                     SystemClock.sleep(60);
                 }
                 evidence("original-consent-still-open");throw new AssertionError("exact original MediaProvider request remained after one OS action");

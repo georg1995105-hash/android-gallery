@@ -14,7 +14,7 @@ root="$(cd "$(dirname "$0")" && pwd)"; work="$(mktemp -d)"
 capture_synthetic_failure() {
   local rc="$?" dst
   trap - EXIT
-  if [[ "$rc" -ne 0 && -n "${GITHUB_WORKSPACE:-}" && "$serial" =~ ^emulator-[0-9]+$ && ( "$q" == 1 || "$bootq" == 1 ) ]]; then
+  if [[ -n "${GITHUB_WORKSPACE:-}" && "$serial" =~ ^emulator-[0-9]+$ && ( "$q" == 1 || "$bootq" == 1 ) ]]; then
     dst="$GITHUB_WORKSPACE/gallery-qa-failure"
     mkdir -p -- "$dst"
     adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$dst/" >/dev/null 2>&1 || :
@@ -72,9 +72,8 @@ adb install -r "$work/fixture.apk"; adb install -r "$work/base.apk"
 oldver="$(android_version)"; echo "Installed baseline package=$app versionCode=$oldver"; test "$oldver" = 1000031
 phase() {
   local p="$1"
-  adb shell am instrument -w -e phase "$p" -e gallery "$app" io.personal.gallery.fixture/.Proof | tr -d '\r' | tee "$work/$p.log"
-  grep -q '^INSTRUMENTATION_RESULT: proof_ok=true' "$work/$p.log"
-  grep -q '^INSTRUMENTATION_CODE: -1' "$work/$p.log"
+  adb shell am instrument -w -e phase "$p" -e gallery "$app" io.personal.gallery.fixture/.Proof | tr -d '\r' | tee "$work/$p.log" || return 1
+  grep -q '^INSTRUMENTATION_RESULT: proof_ok=true' "$work/$p.log" && grep -q '^INSTRUMENTATION_CODE: -1' "$work/$p.log"
 }
 identity() {
   local listed dump uid first
@@ -94,13 +93,10 @@ fresh_phase() {
 phase seed
 initial_identity="$(identity)"; test -n "$initial_identity"; printf 'BASELINE_IDENTITY\n%s\n' "$initial_identity"
 fresh_phase old-consent
-fresh_phase old-selection
 adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_IMAGES: granted=true'
 adb shell dumpsys package "$app" | tr -d '\r' | grep -E 'android.permission.READ_MEDIA_VIDEO: granted=true'
-fresh_phase old-viewer
 fresh_phase old-mark
 fresh_phase old-verify
-if grep -q 'old_zero=true' "$work/old-selection.log" "$work/old-viewer.log"; then echo "BASELINE_REPRODUCED on API$expected_api AVD"; else echo "BASELINE_NOT_REPRODUCED on API$expected_api AVD; not evidence about the owner phone"; fi
 if [[ "$1" != --baseline-only ]]; then
   # API35 retains the direct .31 upgrade; API37 additionally exercises the owner's .38 over that
   # same UID/database, then installs our exact candidate without clearing anything.
@@ -119,10 +115,28 @@ if [[ "$1" != --baseline-only ]]; then
   if [[ -n "${GALLERY_EXPECTED_VERSION_CODE:-}" ]]; then test "$newver" = "$GALLERY_EXPECTED_VERSION_CODE"; fi
   test "$after" = "$before" || { echo "Gallery UID or firstInstallTime changed" >&2; exit 1; }
   fresh_phase candidate-verify
-  fresh_phase candidate-selection
-  fresh_phase candidate-viewer
-  fresh_phase candidate-cancel
-  fresh_phase candidate-held
-  if [[ "$expected_api" == 35 ]]; then fresh_phase candidate-feed; fi
-  echo "VERIFIED signed install-over $oldver -> $newver (no clear/uninstall), external video trash in both entrypoints and photo cancel on API$expected_api AVD."
+  # The earlier .67/.68 exact signed gates already passed these independent routes. Diagnose only feed + intermittent selection.
+  test "$expected_api" = 35
+  result=0
+  if fresh_phase candidate-feed; then echo "DIRECT_GEAR_FEED_PASS"; else echo "DIRECT_GEAR_FEED_FAIL"; result=1; fi
+  dst="$GITHUB_WORKSPACE/gallery-qa-failure"
+  mkdir -p "$dst"
+  for i in 1 2 3; do
+    mkdir -p "$dst/attempt-$i"
+    adb logcat -c
+    remote="/sdcard/gallery-qa-synthetic-$i.mp4"
+    adb shell screenrecord --time-limit 35 --size 720x1600 --bit-rate 600000 "$remote" > "$dst/attempt-$i/recorder.log" 2>&1 &
+    recorder=$!
+    sleep 0.5
+    if fresh_phase candidate-selection; then echo "SELECTION_TRACE_$i PASS"; else echo "SELECTION_TRACE_$i FAIL"; result=1; fi
+    adb logcat -d -v threadtime -s GalleryQaFeedback:I > "$dst/attempt-$i/feedback-trace.log" || :
+    cp "$work/candidate-selection.log" "$dst/attempt-$i/selection.log"
+    adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/. "$dst/attempt-$i/" >/dev/null 2>&1 || :
+    wait "$recorder" || :
+    adb pull "$remote" "$dst/attempt-$i/selection.mp4" >/dev/null 2>&1 || :
+    adb shell rm -f "$remote"
+    test "$(identity)" = "$initial_identity"
+  done
+  echo "EXACT_SIGNED_DIAGNOSTIC_ONLY $oldver -> $newver same UID; result=$result; no release"
+  exit "$result"
 fi
