@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -90,13 +89,29 @@ class LivePhotoTextTest {
         fun clip() = compose.runOnIdle { clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
         val node=compose.onNodeWithTag("photo_${item.id}")
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("photo_${item.id}").fetchSemanticsNodes().isNotEmpty() }
-        compose.runOnIdle { clipboard.setPrimaryClip(ClipData.newPlainText("fixture","before")) }
+        // A synthetic pre-copy spawns Android's own ClipboardOverlay and can remove focus
+        // before any touch is injected. Use the actual existing clipboard, never a priming write.
+        fun waitFocus(stage: String) {
+            try {
+                compose.waitUntil(20_000) { compose.activity.hasWindowFocus() }
+            } catch (e: Throwable) {
+                val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+                val foreground=automation.executeShellCommand("dumpsys window").use { fd ->
+                    java.io.FileInputStream(fd.fileDescriptor).bufferedReader().useLines { lines ->
+                        lines.filter { it.contains("mCurrentFocus=") || it.contains("mFocusedApp=") }.take(3).joinToString()
+                    }
+                }
+                throw AssertionError("Foreground precondition failed at $stage: $foreground",e)
+            }
+        }
+        waitFocus("visible photo")
         compose.waitUntil(20_000) {
             val b = node.captureToImage().asAndroidBitmap()
             val px = b.getPixel(b.width / 4, b.height / 2)
             Color.red(px) > 225 && Color.green(px) > 225 && Color.blue(px) > 225
         }
         fun holdScreen(x: Float, y: Float) {
+            waitFocus("before real touch")
             val layout = node.fetchSemanticsNode().layoutInfo
             val screen = compose.runOnIdle {
                 val c=layout.coordinates
@@ -118,8 +133,6 @@ class LivePhotoTextTest {
                 if (left>0) SystemClock.sleep(left)
             } finally { event(MotionEvent.ACTION_UP) }
         }
-        holdScreen(.5f,.05f)
-        assertEquals("before",clip())
         holdScreen(.5f,.5f)
         try {
             compose.waitUntil(25_000) { compose.onAllNodesWithTag("photo_text_panel").fetchSemanticsNodes().isNotEmpty() }
@@ -129,6 +142,7 @@ class LivePhotoTextTest {
             throw AssertionError("Real hold failed: mode=$states, input=$input, fixtureBoxes=${fixture.boxes.size}, centerHit=${fixture.hit(Offset(.5f,.5f))}, recognized=${fixture.read.values.map { it.length }}, focus=${compose.activity.hasWindowFocus()}",e)
         }
         assertTrue("Wrong line copied",clip()?.equals("Паспорт",ignoreCase=true)==true)
+        waitFocus("select all")
         compose.onNodeWithTag("photo_text_all").performClick()
         compose.waitUntil(60_000) { compose.onAllNodes(hasText("Hello world",substring=true,ignoreCase=true)).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("Select all must not overwrite clipboard",clip()?.equals("Паспорт",ignoreCase=true)==true)
@@ -139,5 +153,11 @@ class LivePhotoTextTest {
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("photo_text_panel").assertDoesNotExist()
         node.assertExists()
+        waitFocus("negative-hit case")
+        val previous=clip()
+        assertTrue(previous?.equals("Пас",ignoreCase=true)==true)
+        holdScreen(.5f,.20f)
+        assertEquals("An empty area must leave the clipboard alone",previous,clip())
+        compose.onNodeWithTag("photo_text_panel").assertDoesNotExist()
     }
 }
