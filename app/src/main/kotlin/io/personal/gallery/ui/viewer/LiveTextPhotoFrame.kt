@@ -1,3 +1,5 @@
+@file:OptIn(me.saket.telephoto.ExperimentalTelephotoApi::class)
+
 package io.personal.gallery.ui.viewer
 
 import android.content.ClipData
