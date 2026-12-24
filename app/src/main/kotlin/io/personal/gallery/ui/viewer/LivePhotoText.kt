@@ -35,18 +35,19 @@ internal fun fittedPhotoBounds(vw: Int, vh: Int, width: Int, height: Int): Rect?
 internal fun Rect.photoRect(bounds: Rect) = Rect(bounds.left + left * bounds.width, bounds.top + top * bounds.height,
     bounds.left + right * bounds.width, bounds.top + bottom * bounds.height)
 
-internal data class TextPoint(val line: Int, val index: Int) : Comparable<TextPoint> {
-    override fun compareTo(other: TextPoint) = if (line != other.line) line.compareTo(other.line) else index.compareTo(other.index)
-}
+internal data class TextPoint(val line: Int, val index: Int)
 internal data class PhotoTextRange(val start: TextPoint, val end: TextPoint) {
-    init { require(start < end) }
+    init { require(start != end) }
 }
 internal data class LiveDocument(val boxes: List<Rect>, val read: Map<Int, String> = emptyMap(),
-    val geometry: Map<Int, List<Float>> = emptyMap()) {
-    private val lines get() = boxes.indices.filter { !read[it].isNullOrBlank() }
+    val geometry: Map<Int, List<Float>> = emptyMap(),
+    val layout: PhotoReadingLayout = PhotoReadingLayout.build(boxes)) {
+    private val lines get() = layout.order.filter { !read[it].isNullOrBlank() }
+    fun compare(a:TextPoint,b:TextPoint):Int =
+        if(a.line==b.line)a.index.compareTo(b.index)else layout.rank(a.line).compareTo(layout.rank(b.line))
     fun hit(p: Offset): Int? = boxes.indices.filter { boxes[it].contains(p) }.minByOrNull { boxes[it].width * boxes[it].height }
     fun complete() = boxes.indices.all { it in read }
-    fun allText() = lines.joinToString("\n") { read.getValue(it) }
+    fun allText() = allRange()?.let(::text).orEmpty()
     fun cut(id: Int, index: Int): Float {
         val text = read.getValue(id)
         return geometry[id]?.takeIf { it.size == text.length+1 }?.get(index)
@@ -74,40 +75,64 @@ internal data class LiveDocument(val boxes: List<Rect>, val read: Map<Int, Strin
         val last=lines.last()
         return PhotoTextRange(TextPoint(first,0),TextPoint(last,read.getValue(last).length))
     }
-    fun text(range: PhotoTextRange): String = lines.filter { it in range.start.line..range.end.line }.mapNotNull { id ->
-        val s=read.getValue(id)
-        val a=if(id==range.start.line)range.start.index else 0
-        val b=if(id==range.end.line)range.end.index else s.length
-        s.substring(a,b).takeIf {it.isNotEmpty()}
-    }.joinToString("\n")
-    fun highlights(range: PhotoTextRange): List<Rect> = lines.filter { it in range.start.line..range.end.line }.mapNotNull { id ->
-        val a=if(id==range.start.line)range.start.index else 0
-        val b=if(id==range.end.line)range.end.index else read.getValue(id).length
-        val bounds=boxes[id]
-        if(a>=b)null else Rect(cut(id,a),bounds.top,cut(id,b),bounds.bottom)
+    private data class Fragment(val id:Int,val start:Int,val end:Int)
+    // The clipboard and the blue highlight must describe exactly the same characters.
+    private fun selected(range:PhotoTextRange):List<Fragment>{
+        val first=layout.rank(range.start.line);val last=layout.rank(range.end.line)
+        if(first>last)return emptyList()
+        return lines.filter{layout.rank(it) in first..last}.mapNotNull{id->
+            val n=read.getValue(id).length
+            val start=(if(id==range.start.line)range.start.index else 0).coerceIn(0,n)
+            val end=(if(id==range.end.line)range.end.index else n).coerceIn(0,n)
+            if(end>start)Fragment(id,start,end)else null
+        }
+    }
+    fun text(range:PhotoTextRange):String {
+        var previous:Int?=null
+        val parts=selected(range).map{f->
+            val separator=previous?.let{layout.separator(it,f.id)}.orEmpty()
+            previous=f.id
+            separator to read.getValue(f.id).substring(f.start,f.end)
+        }
+        return naturalPhotoText(parts)
+    }
+    fun highlights(range:PhotoTextRange):List<Rect> = selected(range).map{f->
+        val b=boxes[f.id]
+        Rect(cut(f.id,f.start),b.top,cut(f.id,f.end),b.bottom)
     }
     fun handle(p: TextPoint) = Offset(cut(p.line,p.index),boxes[p.line].bottom)
     fun step(p:TextPoint,direction:Int):TextPoint? {
         val n=read[p.line]?.length ?: return null
         if(p.index+direction in 0..n)return TextPoint(p.line,p.index+direction)
-        val line=if(direction>0)lines.firstOrNull{it>p.line}else lines.lastOrNull{it<p.line}
+        val rank=layout.rank(p.line)
+        val line=if(direction>0)lines.firstOrNull{layout.rank(it)>rank}else lines.lastOrNull{layout.rank(it)<rank}
         return line?.let{TextPoint(it,if(direction>0)0 else read.getValue(it).length)}
     }
-    fun nearest(p: Offset): TextPoint? {
-        val id=lines.minByOrNull { i ->
-            val b=boxes[i]; val dy=max(0f,max(b.top-p.y,p.y-b.bottom))
-            val dx=max(0f,max(b.left-p.x,p.x-b.right))
-            dy*4f+dx*.15f
-        } ?: return null
-        val cut=(0..read.getValue(id).length).minByOrNull { abs(cut(id,it)-p.x) }!!
+    fun nearest(p:Offset,preferredBlock:Int?=null):TextPoint?{
+        fun distance(i:Int):Float{
+            val b=boxes[i]
+            val dy=max(0f,max(b.top-p.y,p.y-b.bottom))
+            val dx=max(0f,max(b.left-p.x,p.x-b.right))*layout.aspect
+            return kotlin.math.sqrt(dx*dx+dy*dy)
+        }
+        val closest=lines.minWithOrNull(compareBy<Int>({distance(it)},
+            {abs(boxes[it].center.y-p.y)},{layout.rank(it)})) ?: return null
+        val preferred=preferredBlock?.let{block->lines.filter{layout.block(it)==block}
+            .minByOrNull(::distance)}
+        // A handle moved into the ragged right margin of a paragraph must not jump to
+        // a nearby timestamp/side label. A deliberate drag farther into another block
+        // still works, including selection across multiple paragraphs or columns.
+        val id=if(preferred!=null&&distance(preferred)<=distance(closest)+boxes[preferred].height*.42f)preferred else closest
+        val cut=(0..read.getValue(id).length).minByOrNull{abs(cut(id,it)-p.x)}!!
         return TextPoint(id,cut)
     }
-    fun moved(range: PhotoTextRange, start: Boolean, p: Offset): PhotoTextRange {
-        val point=nearest(p) ?: return range
-        return if(start && point < range.end) PhotoTextRange(point,range.end)
-        else if(!start && point > range.start) PhotoTextRange(range.start,point)
+    fun moved(range:PhotoTextRange,start:Boolean,p:Offset):PhotoTextRange{
+        val point=nearest(p,layout.block(if(start)range.start.line else range.end.line))?:return range
+        return if(start&&compare(point,range.end)<0)PhotoTextRange(point,range.end)
+        else if(!start&&compare(point,range.start)>0)PhotoTextRange(range.start,point)
         else range
     }
+
 }
 private val photoReadLane = Mutex()
 
@@ -140,10 +165,11 @@ internal suspend fun recognizePhoto(
                     val width=bitmap.width.toFloat(); val height=bitmap.height.toFloat()
                     currentCoroutineContext().ensureActive()
                     OcrEngine(context).use { ocr ->
-                        val doc=cached ?: LiveDocument(ocr.detect(bitmap).map { b -> Rect(b.left/width,b.top/height,b.right/width,b.bottom/height) })
+                        val doc=cached ?: ocr.detect(bitmap).map { b -> Rect(b.left/width,b.top/height,b.right/width,b.bottom/height) }
+                            .let { boxes -> LiveDocument(boxes,layout=PhotoReadingLayout.build(boxes,width/height)) }
                         val hit=doc.hit(p) ?: return@use doc.also {onHit(it)}
                         val result=doc.read.toMutableMap(); val coords=doc.geometry.toMutableMap()
-                        fun snapshot()=LiveDocument(doc.boxes,result.toMap(),coords.toMap())
+                        fun snapshot()=doc.copy(read=result.toMap(),geometry=coords.toMap())
                         val indexes=listOf(hit)+(if(all) doc.boxes.indices.filter {it!=hit} else emptyList())
                         for(i in indexes) {
                             currentCoroutineContext().ensureActive()

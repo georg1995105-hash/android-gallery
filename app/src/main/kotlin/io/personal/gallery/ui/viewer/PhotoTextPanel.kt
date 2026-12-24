@@ -159,8 +159,8 @@ internal fun PhotoSelectionOverlay(
                 customActions=listOf(-1 to "На символ назад",1 to "На символ вперёд").map{(direction,label)->
                     CustomAccessibilityAction(label){
                         doc.step(point,direction)?.let{p ->
-                            val next=if(start&&p<range.end)PhotoTextRange(p,range.end)
-                            else if(!start&&p>range.start)PhotoTextRange(range.start,p)else range
+                            val next=if(start&&doc.compare(p,range.end)<0)PhotoTextRange(p,range.end)
+                            else if(!start&&doc.compare(p,range.start)>0)PhotoTextRange(range.start,p)else range
                             if(next!=range)onRange(next)
                             next!=range
                         }?:false
