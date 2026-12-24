@@ -197,9 +197,15 @@ class OcrEngine(context: Context) : Closeable {
         return boxes.filter { it in chosen }.mapNotNull { box -> line(bitmap, box).takeIf { it.isNotBlank() } }
     }
 
-    private fun line(bitmap: Bitmap, box: RectF): String {
+    private fun line(bitmap: Bitmap, box: RectF): String = readLine(bitmap, box, false).text
+
+    /** CTC horizontal emission positions within the exact crop. They approximate glyph boundaries,
+     * not pixel-perfect quadrilateral character detections. No new model/inference. */
+    internal fun locatedLine(bitmap: Bitmap, box: RectF): OcrLocatedLine = readLine(bitmap, box, true)
+
+    private fun readLine(bitmap: Bitmap, box: RectF, layout: Boolean): OcrLocatedLine {
         val r = Rect(box.left.toInt(), box.top.toInt(), ceil(box.right).toInt(), ceil(box.bottom).toInt())
-        if (r.width() < 4 || r.height() < 4 || !r.intersect(0, 0, bitmap.width, bitmap.height)) return ""
+        if (r.width() < 4 || r.height() < 4 || !r.intersect(0, 0, bitmap.width, bitmap.height)) return OcrLocatedLine("", emptyList())
         val h = 48
         val w = (ceil(h.toFloat() * r.width() / r.height()).toInt()).coerceIn(16, 1280)
         val crop = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -218,7 +224,11 @@ class OcrEngine(context: Context) : Closeable {
                 val shape = tensor.info.shape
                 val fb = tensor.floatBuffer
                 val arr = FloatArray(fb.remaining()).also { fb.get(it) }
-                Ctc.decode(arr, shape[1].toInt(), shape[2].toInt(), dict).first
+                val steps = shape[1].toInt()
+                val classes = shape[2].toInt()
+                val text = Ctc.decode(arr, steps, classes, dict).first
+                OcrLocatedLine(text, if (layout) OcrCharCoordinates.cuts(arr, steps, classes, dict, text)
+                    .map { (r.left + it * r.width()) / bitmap.width } else emptyList())
             }
         }
     }

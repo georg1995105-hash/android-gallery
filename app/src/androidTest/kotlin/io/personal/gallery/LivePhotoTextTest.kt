@@ -1,26 +1,21 @@
 package io.personal.gallery
 
 import android.Manifest
-import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.Matrix
 import android.os.Build
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import androidx.exifinterface.media.ExifInterface
 import io.personal.gallery.data.media.MediaStoreSource
-import io.personal.gallery.ui.viewer.LiveDocument
-import io.personal.gallery.ui.viewer.fittedPhotoBounds
-import io.personal.gallery.ui.viewer.photoFraction
-import io.personal.gallery.ui.viewer.recognizePhoto
+import io.personal.gallery.data.smart.OcrCharCoordinates
+import io.personal.gallery.ui.viewer.*
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -28,87 +23,86 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
-import android.os.ParcelFileDescriptor
-import kotlin.math.roundToInt
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LivePhotoTextTest {
-    @get:Rule(order=0) val permissions: GrantPermissionRule = if (Build.VERSION.SDK_INT>=33)
+    @get:Rule val permissions: GrantPermissionRule = if(Build.VERSION.SDK_INT>=33)
         GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO)
-    else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
-    @get:Rule(order=1) val compose=createAndroidComposeRule<MainActivity>()
+        else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
     private val folder="Pictures/GalleryLiveTextTest/"
-    @After fun cleanup() { compose.activityRule.scenario.close(); deleteFolder(folder) }
-    private fun image() = run {
+    @After fun cleanup(){deleteFolder(folder)}
+    private fun image(rotated:Boolean=false) = run {
         val b=Bitmap.createBitmap(1000,700,Bitmap.Config.ARGB_8888)
         val c=Canvas(b);c.drawColor(Color.WHITE)
-        val p=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=Color.BLACK;textSize=56f;typeface=Typeface.DEFAULT;textAlign=Paint.Align.CENTER}
-        c.drawText("Паспорт",500f,369f,p);c.drawText("Hello world",500f,523f,p)
-        val bytes=ByteArrayOutputStream().also{b.compress(Bitmap.CompressFormat.PNG,100,it)}.toByteArray();b.recycle()
-        publishFixture(bytes,"livetext_${System.nanoTime()}.png","image/png",folder,1000,700).first
+        val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.BLACK;textSize=54f;typeface=Typeface.DEFAULT;textAlign=Paint.Align.CENTER}
+        c.drawText("Паспорт гражданина",500f,369f,p);c.drawText("Hello world",500f,523f,p)
+        val bytes:ByteArray
+        if(rotated){
+            val file=File.createTempFile("photo_text_exif_",".jpg",testContext.cacheDir)
+            try {
+                val rotatedBitmap=Bitmap.createBitmap(b,0,0,b.width,b.height,Matrix().apply{postRotate(-90f)},true)
+                file.outputStream().use{rotatedBitmap.compress(Bitmap.CompressFormat.JPEG,97,it)};rotatedBitmap.recycle()
+                ExifInterface(file.absolutePath).apply{setAttribute(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_ROTATE_90.toString());saveAttributes()}
+                bytes=file.readBytes()
+            }finally{file.delete()}
+        }else bytes=ByteArrayOutputStream().also{b.compress(Bitmap.CompressFormat.PNG,100,it)}.toByteArray()
+        b.recycle()
+        val ext=if(rotated)"jpg"else"png"
+        publishFixture(bytes,"livetext_${System.nanoTime()}.$ext",if(rotated)"image/jpeg"else"image/png",folder,
+            if(rotated)700 else 1000,if(rotated)1000 else 700).first
     }
 
-    @Test fun pointInLetterboxIsNotTextAndZoomUsesCompleteBounds() {
-        assertNull(photoFraction(Offset(20f,20f), Rect(0f,100f,200f,300f)))
-        assertNull(photoFraction(Offset.Zero,Rect.Zero))
+    @Test fun ctcRunsAndBlankStepsPreserveNonUniformPositions(){
+        val seq=intArrayOf(0,1,1,0,2,0,0,0,3,3,3,0,3,0)
+        val dict=listOf("Ш","i","т")
+        val out=FloatArray(seq.size*4){i->if(seq[i/4]==i%4).9f else .03f}
+        val cuts=OcrCharCoordinates.cuts(out,seq.size,4,dict,"Шiтт")
+        assertEquals(5,cuts.size)
+        assertTrue(cuts.zipWithNext().all{(a,b)->b>a})
+        assertTrue(kotlin.math.abs((cuts[2]-cuts[1])-(cuts[1]-cuts[0]))>.02f)
+    }
+
+    @Test fun pointInLetterboxAndZoomedCrossLineHandleMoves(){
+        assertNull(photoFraction(Offset(20f,20f),Rect(0f,100f,200f,300f)))
         assertEquals(Rect(0f,150f,200f,250f),fittedPhotoBounds(200,400,200,100))
-        assertEquals(Offset(.5f,.5f),photoFraction(Offset(100f,200f),Rect(-100f,0f,300f,400f)))
-        val doc=LiveDocument(listOf(Rect(.1f,.1f,.9f,.2f),Rect(.1f,.5f,.9f,.6f)),mapOf(0 to "Москва",1 to "Photo"))
-        assertEquals(1,doc.hit(Offset(.3f,.55f)));assertNull(doc.hit(Offset(.3f,.3f)));assertEquals("Москва\nPhoto",doc.allText())
+        val bounds=Rect(-100f,0f,300f,400f)
+        assertEquals(Offset(.5f,.5f),photoFraction(Offset(100f,200f),bounds))
+        val boxes=listOf(Rect(.1f,.1f,.9f,.2f),Rect(.1f,.5f,.9f,.6f))
+        val doc=LiveDocument(boxes,mapOf(0 to "Мир тут",1 to "Photo"),
+            mapOf(0 to listOf(.1f,.2f,.3f,.4f,.45f,.6f,.76f,.9f),1 to listOf(.1f,.25f,.42f,.6f,.75f,.9f)))
+        val selected=doc.wordAt(Offset(.25f,.15f))!!
+        assertEquals("Мир",doc.text(selected));assertEquals(1,doc.highlights(selected).size)
+        val moved=doc.moved(selected,false,Offset(.6f,.55f))
+        assertEquals("Мир тут\nPho",doc.text(moved))
+        assertEquals(2,doc.highlights(moved).size)
+        assertEquals("Мир тут\nPhoto",doc.text(doc.allRange()!!))
+        val point=handlePixel(doc,selected.start,bounds)
+        assertEquals(HANDLE_START,handleChoice(point+Offset(-4f,11f),doc,selected,bounds,24f))
+        assertEquals(selected,doc.moved(selected,true,Offset(.8f,.55f)))
+        val actual=doc.highlights(moved)[1].photoRect(bounds)
+        assertEquals(140f,actual.right,.001f)
     }
 
-    @Test fun localModelReadsActualRussianAndEnglishFixture() {
-        val item=image();val uri=MediaStoreSource.uriOf(item);val mid=Offset(.5f,.5f)
-        val target=runBlocking { recognizePhoto(testContext,uri,null,mid,false) }
-        assertEquals(2,target.boxes.size)
-        assertTrue(target.hit(mid)?.let { target.read[it] }.equals("Паспорт",true))
-        val full=runBlocking { recognizePhoto(testContext,uri,target,mid,true) }
-        assertTrue(full.allText().contains("Hello world",ignoreCase=true))
-        assertTrue(full.complete())
-        assertSame(full,runBlocking {recognizePhoto(testContext,uri,full,mid,true)})
-    }
-
-    private fun shell(command:String):String=InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).let { fd ->
-        ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use {it.readText()}
-    }
-    private fun exists(tag:String)=compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
-    @Test fun actualHoldCopiesHitLineAndSupportsAllSubstringAndBack() {
-        val item=image();(testContext.applicationContext as GalleryApp).container.media.requestRefresh()
-        compose.waitUntil(30_000){exists("media_${item.id}")}
-        compose.onNodeWithTag("media_${item.id}").performClick()
-        compose.waitUntil(15_000){exists("viewer") && exists("photo_${item.id}")}
-        val photo=compose.onNodeWithTag("photo_${item.id}")
-        val clipboard=compose.activity.getSystemService(ClipboardManager::class.java)
-        fun clip()=compose.runOnIdle {clipboard.primaryClip?.getItemAt(0)?.text?.toString()}
-        fun foreground()=shell("dumpsys window").lineSequence().firstOrNull{it.contains("mCurrentFocus=")}.orEmpty()
-        fun hold(x:Float,y:Float) {
-            var f=""
-            for (attempt in 0 until 8) {
-                f=foreground()
-                if(f.contains(testContext.packageName) && f.contains("MainActivity")) break
-                android.os.SystemClock.sleep(120)
+    @Test fun localModelCharacterCutsMatchRussianEnglishAndExifRotation(){
+        for(rotated in listOf(false,true)){
+            val item=image(rotated);val uri=MediaStoreSource.uriOf(item)
+            val doc=runBlocking{recognizePhoto(testContext,uri,null,Offset(.5f,.5f),true)}
+            assertEquals(2,doc.boxes.size)
+            assertEquals("Паспорт гражданина\nHello world",doc.allText())
+            for((id,s)in doc.read){
+                val cuts=doc.geometry[id]!!
+                assertEquals(s.length+1,cuts.size)
+                assertTrue(cuts.zipWithNext().all{(a,b)->a<b})
+                assertTrue(cuts.first()>=doc.boxes[id].left-.002f&&cuts.last()<=doc.boxes[id].right+.002f)
             }
-            assertTrue("Real Gallery is not frontmost: $f",f.contains(testContext.packageName) && f.contains("MainActivity"))
-            val c=photo.fetchSemanticsNode().layoutInfo.coordinates
-            val point=compose.runOnIdle {c.localToScreen(Offset(c.size.width*x,c.size.height*y))}
-            val px=point.x.roundToInt();val py=point.y.roundToInt()
-            require(px>=0 && py>=0)
-            // This is the device input stack, not a Compose semantics long-click.
-            shell("input touchscreen swipe $px $py $px $py 850")
+            val hit=doc.hit(Offset(.5f,.5f))!!
+            val x=(doc.cut(hit,0)+doc.cut(hit,7))/2
+            val word=doc.wordAt(Offset(x,doc.boxes[hit].center.y))!!
+            assertEquals("Паспорт",doc.text(word))
+            val full=doc.moved(word,false,Offset(doc.cut(1,5),doc.boxes[1].center.y))
+            assertEquals("Паспорт гражданина\nHello",doc.text(full))
+            assertSame(doc,runBlocking{recognizePhoto(testContext,uri,doc,Offset(.5f,.5f),true)})
         }
-        hold(.5f,.5f)
-        try {compose.waitUntil(25_000){exists("photo_text_panel")}}
-        catch(e:Throwable){throw AssertionError("Real MainActivity viewer hold: ${foreground()} localFocus=${compose.activity.hasWindowFocus()} viewer=${exists("viewer")} photo=${exists("photo_${item.id}")}",e)}
-        assertTrue("Only the touched line may copy",clip().equals("Паспорт",true))
-        compose.onNodeWithTag("photo_text_all").performClick()
-        compose.waitUntil(30_000){compose.onAllNodes(hasText("Hello world",substring=true,ignoreCase=true)).fetchSemanticsNodes().isNotEmpty()}
-        assertTrue("Select all must not overwrite clipboard",clip().equals("Паспорт",true))
-        val range=compose.onNodeWithTag("photo_text_range")
-        range.performSemanticsAction(SemanticsActions.SetSelection){it(0,3,false)}
-        compose.onNodeWithTag("photo_text_copy").performClick();assertTrue(clip().equals("Пас",true))
-        shell("input keyevent 4");compose.waitUntil(7_000){!exists("photo_text_panel")}
-        photo.assertExists()
-        val previous=clip();hold(.5f,.20f)
-        assertEquals(previous,clip());compose.onNodeWithTag("photo_text_panel").assertDoesNotExist()
     }
 }

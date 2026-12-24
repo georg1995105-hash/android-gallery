@@ -1,5 +1,3 @@
-@file:OptIn(me.saket.telephoto.ExperimentalTelephotoApi::class)
-
 package io.personal.gallery.ui.viewer
 
 import android.content.ClipData
@@ -11,30 +9,32 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import me.saket.telephoto.zoomable.Viewport
+import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.ZoomableState
+import me.saket.telephoto.zoomable.Viewport
 import me.saket.telephoto.zoomable.spatial.CoordinateSpace
 import me.saket.telephoto.zoomable.spatial.isSpecified
 
@@ -46,127 +46,127 @@ private fun ZoomableState.photoBounds(): Rect? = with(coordinateSystem) {
 /** No background indexing: only the current photo can start work, and changing pages cancels it. */
 @Composable
 internal fun LiveTextPhotoFrame(
-    uri: Uri, revision: Long, generation: Long, active: Boolean, zoom: ZoomableState,
+    uri: Uri, date: Long, generation: Long, active: Boolean, zoom: ZoomableState,
     bitmapWidth: Int, bitmapHeight: Int,
-    onMode: (Boolean) -> Unit,
-    render: @Composable (clearSelection: () -> Boolean) -> Unit,
-) = key(uri, revision, generation) {
-    val context = LocalContext.current
-    val view = LocalView.current
+    onMode: (Boolean) -> Unit, render: @Composable (() -> Boolean) -> Unit,
+) {
+    val context=LocalContext.current; val view=LocalView.current; val scope=rememberCoroutineScope()
     val isCurrent by rememberUpdatedState(active)
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val scope = rememberCoroutineScope()
-    var cache by remember { mutableStateOf<LiveDocument?>(null) }
-    var selected by remember { mutableStateOf<Int?>(null) }
-    var field by remember { mutableStateOf<TextFieldValue?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var lastPoint by remember { mutableStateOf(Offset.Zero) }
-    var serial by remember { mutableIntStateOf(0) }
-    var work by remember { mutableStateOf<Job?>(null) }
-    var showingAll by remember { mutableStateOf(false) }
     val latestMode by rememberUpdatedState(onMode)
-    fun toast(message: String) { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
-    fun copy(s: String) {
-        if (s.isBlank() || !view.hasWindowFocus()) return
-        val clip = ClipData.newPlainText("Текст с фото", s)
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-        if (android.os.Build.VERSION.SDK_INT <= 32) toast("Текст скопирован")
-    }
+    var doc by remember(uri,date,generation) {mutableStateOf<LiveDocument?>(null)}
+    var range by remember(uri,date,generation) {mutableStateOf<PhotoTextRange?>(null)}
+    var busy by remember(uri,date,generation) {mutableStateOf(false)}
+    var dragging by remember(uri,date,generation) {mutableStateOf(false)}
+    var reader by remember(uri,date,generation) {mutableStateOf<Job?>(null)}
+    var ticket by remember(uri,date,generation) {mutableIntStateOf(0)}
+    var viewport by remember {mutableStateOf(IntSize.Zero)}
+    var origin by remember {mutableStateOf(Offset.Zero)}
+    val image by rememberUpdatedState(zoom.photoBounds()?.takeIf{it.width>0 && it.height>0}
+        ?: fittedPhotoBounds(viewport.width,viewport.height,bitmapWidth,bitmapHeight))
     fun clear(): Boolean {
-        val had = field != null || busy
-        serial++
-        work?.cancel(); work = null; busy = false; selected = null; field = null; showingAll = false
-        if (had) latestMode(false)
-        return had
+        val was=range!=null || busy
+        if(was) { ticket++;reader?.cancel();reader=null;range=null;busy=false;dragging=false;latestMode(false) }
+        return was
     }
-    DisposableEffect(Unit) { onDispose { work?.cancel(); if (field != null || busy) latestMode(false) } }
-    fun start(point: Offset, all: Boolean) {
-        if (!active || !view.hasWindowFocus()) return
-        val ticket = ++serial
-        work?.cancel()
-        if (!all) { showingAll = false; selected = null; field = null }
-        busy = true; lastPoint = point; latestMode(true)
-        work = scope.launch {
+    DisposableEffect(uri,date,generation) {
+        onDispose {reader?.cancel(); if(range!=null||busy)latestMode(false)}
+    }
+    LaunchedEffect(active) {if(!active){ clear();doc=null }}
+    BackHandler(enabled=active&&(busy||range!=null)){clear()}
+    fun copy(s:String) {
+        if(s.isBlank()||!isCurrent)return
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Текст",s))
+        clear()
+    }
+    fun recognize(p:Offset) {
+        reader?.cancel(); val id=++ticket;busy=true;range=null;latestMode(true)
+        reader=scope.launch {
             try {
-                val doc = recognizePhoto(context.applicationContext, uri, cache, point, all)
-                if (ticket != serial || !isCurrent) return@launch
-                cache = doc
-                if (!view.hasWindowFocus()) { clear(); return@launch }
-                val hit = doc.hit(point)
-                val str = if (all) doc.allText() else hit?.let { doc.read[it] }.orEmpty()
-                if (str.isBlank()) {
-                    field = null; selected = null; latestMode(false); toast("Под пальцем не найден текст")
-                } else {
-                    selected = hit; showingAll = all; field = TextFieldValue(str, TextRange(0, str.length))
-                    if (!all) copy(str) // an explicit hold on this recognized line is the one-step copy gesture
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                if (view.hasWindowFocus()) toast("Не удалось распознать текст")
-                if (field == null) latestMode(false)
-            } finally { if (serial == ticket) busy = false }
+                var found=false
+                val result=recognizePhoto(context,uri,doc,p,onHit={partial->
+                    withContext(Dispatchers.Main.immediate) {
+                        if(ticket!=id||!isCurrent)return@withContext
+                        doc=partial
+                        val word=partial.wordAt(p)
+                        if(word!=null&&view.hasWindowFocus()) {range=word;found=true}
+                        else if(!found) {
+                            Toast.makeText(context,"Под пальцем не найден текст",Toast.LENGTH_SHORT).show()
+                            clear()
+                        }
+                    }
+                })
+                if(ticket==id&&isCurrent) doc=result
+            } catch(e:CancellationException){throw e}
+            catch(_:Exception){if(ticket==id&&isCurrent){
+                if(range==null) {Toast.makeText(context,"Не удалось распознать текст",Toast.LENGTH_SHORT).show();clear()}
+            }} finally {if(ticket==id)busy=false}
         }
     }
-    LaunchedEffect(active) { if (!active) { if (busy || field != null) clear(); cache = null } }
-    BackHandler(enabled = active && (busy || field != null)) { clear() }
-    val holdHere by rememberUpdatedState<(Offset) -> Boolean> { pos ->
-        val image = zoom.photoBounds()?.takeIf { it.width > 0 && it.height > 0 }
-            ?: fittedPhotoBounds(viewport.width, viewport.height, bitmapWidth, bitmapHeight)
-        val fraction = image?.let { photoFraction(pos, it) }
-        val allowed = fraction != null && isCurrent && view.hasWindowFocus()
-        if (allowed) start(requireNotNull(fraction), false)
-        allowed
+    val holdHere by rememberUpdatedState<(Offset)->Boolean>{pos->
+        val p=image?.let{photoFraction(pos,it)}
+        if(p!=null&&isCurrent&&view.hasWindowFocus()){recognize(p);true}else false
     }
-    // One observer for both thumbnail and full-size content; neither an image handoff nor a
-    // change of child recognizer can discard a held pointer. Do not consume downs or moves:
-    // single tap, drag, double tap, pinch and pager gestures remain the viewer's own.
-    val holdGesture = Modifier.pointerInput(uri) {
+    // One stable observer: the existing grid, pan, zoom and tap handlers remain untouched.
+    val holdGesture=Modifier.pointerInput(uri,date,generation) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (!isCurrent) return@awaitEachGesture
-            val threshold = viewConfiguration.longPressTimeoutMillis
-            val slop = viewConfiguration.touchSlop
-            val ended = withTimeoutOrNull(threshold) {
-                while (true) {
-                    val e = awaitPointerEvent(PointerEventPass.Initial)
-                    val c = e.changes.singleOrNull() ?: break
-                    if (c.id != down.id || (c.position - down.position).getDistance() > slop) break
-                    if (!c.pressed) {
-                        // A stalled frame/timer must not lose a real stationary long press.
-                        if (c.uptimeMillis - down.uptimeMillis >= threshold && holdHere(down.position)) c.consume()
+            val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+            if(!isCurrent||down.isConsumed)return@awaitEachGesture
+            val threshold=viewConfiguration.longPressTimeoutMillis
+            val slop=viewConfiguration.touchSlop
+            val ended=withTimeoutOrNull(threshold){
+                while(true){
+                    val c=awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull()?:break
+                    if(c.id!=down.id||(c.position-down.position).getDistance()>slop)break
+                    if(!c.pressed){
+                        if(c.uptimeMillis-down.uptimeMillis>=threshold&&holdHere(down.position))c.consume()
                         break
                     }
-                }
-                true
+                };true
             }
-            if (ended == null && holdHere(down.position)) {
+            if(ended==null&&holdHere(down.position)){
                 do {
-                    val e = awaitPointerEvent(PointerEventPass.Initial)
-                    if (e.changes.size != 1) break
-                    val c = e.changes[0]
-                    if (!c.pressed) c.consume()
-                } while (c.pressed)
+                    val c=awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull()?:break
+                    if(!c.pressed)c.consume()
+                }while(c.pressed)
             }
         }
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }) {
-        Box(Modifier.matchParentSize().then(if (active) holdGesture else Modifier)) { render(::clear) }
-        val doc = cache
-        if (field != null && doc != null) {
-            Canvas(Modifier.fillMaxSize().testTag("photo_text_highlight")) {
-                val image = zoom.photoBounds() ?: return@Canvas
-                val ids = if (showingAll) doc.read.filterValues(String::isNotBlank).keys else setOfNotNull(selected)
-                for (id in ids) {
-                    val b = doc.boxes[id]; val origin = Offset(image.left + b.left * image.width, image.top + b.top * image.height)
-                    val s = androidx.compose.ui.geometry.Size(b.width * image.width, b.height * image.height)
-                    drawRect(Color(0x6666BDFF), origin, s); drawRect(Color(0xff9ED4FF), origin, s, style = Stroke(1.dp.toPx()))
+    val hitGeometry by rememberUpdatedState(Triple(doc,range,image))
+    // Observe at the frame root before its photo child. Only consume a pointer when
+    // it actually starts on a handle. Else the original pager/zoom/tap owns it.
+    val dragHandles=Modifier.pointerInput(uri,date,generation) {
+        awaitEachGesture {
+            val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+            val (document,selection,bounds)=hitGeometry
+            if(!isCurrent||document==null||selection==null||bounds==null)return@awaitEachGesture
+            val chosen=handleChoice(down.position,document,selection,bounds,24.dp.toPx())?:return@awaitEachGesture
+            val isStart=chosen==HANDLE_START
+            val offset=handlePixel(document,if(isStart)selection.start else selection.end,bounds)-down.position
+            down.consume();dragging=true
+            try {
+                while(true){
+                    val c=awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull{it.id==down.id}?:break
+                    c.consume()
+                    val (d,r,b)=hitGeometry
+                    if(d!=null&&r!=null&&b!=null&&b.width>0&&b.height>0) {
+                        val pos=c.position+offset
+                        val f=Offset((pos.x-b.left)/b.width,(pos.y-b.top)/b.height)
+                        range=d.moved(r,isStart,f)
+                    }
+                    if(!c.pressed)break
                 }
-            }
+            }finally{dragging=false}
         }
-        val text = field
-        if (text != null) PhotoTextPanel(text, { field = it }, ::copy, { start(lastPoint, true) }, { clear() }, busy,
-            Modifier.align(Alignment.BottomCenter))
-        else if (busy) Text("Распознаю текст…", color = Color.White,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
+    }
+    Box(Modifier.fillMaxSize().onSizeChanged{viewport=it}.onGloballyPositioned{origin=it.positionInWindow()}.then(if(active)dragHandles else Modifier)){
+        Box(Modifier.matchParentSize().then(if(active)holdGesture else Modifier)){render(::clear)}
+        val d=doc;val r=range;val b=image
+        if(active&&d!=null&&r!=null&&b!=null){
+            PhotoSelectionOverlay(d,r,b,viewport,origin,busy,dragging,onRange={range=it},
+                onCopy=::copy,onClose={clear()})
+        }else if(active&&busy){
+            // Compact progress indicator over the actual photo, not a blocking bottom sheet.
+            CircularProgressIndicator(modifier=Modifier.align(Alignment.TopCenter).padding(top=40.dp).size(24.dp),strokeWidth=2.dp)
+        }
     }
 }
