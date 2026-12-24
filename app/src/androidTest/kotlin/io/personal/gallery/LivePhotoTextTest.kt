@@ -1,0 +1,82 @@
+package io.personal.gallery
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.rule.GrantPermissionRule
+import io.personal.gallery.ui.viewer.LiveDocument
+import io.personal.gallery.ui.viewer.PhotoPage
+import io.personal.gallery.ui.viewer.photoFraction
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+
+@RunWith(AndroidJUnit4::class)
+class LivePhotoTextTest {
+    @get:Rule(order = 0)
+    val permissions: GrantPermissionRule = if (Build.VERSION.SDK_INT >= 33)
+        GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+    else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+    private val folder = "Pictures/GalleryLiveTextTest/"
+    @After fun cleanup() { compose.activityRule.scenario.close(); deleteFolder(folder) }
+
+    @Test fun pointInLetterboxIsNotTextAndZoomUsesCompleteBounds() {
+        assertNull(photoFraction(Offset(20f,20f), Rect(0f,100f,200f,300f)))
+        assertNull(photoFraction(Offset.Zero, Rect.Zero))
+        assertEquals(Offset(.5f,.5f), photoFraction(Offset(100f,200f), Rect(-100f,0f,300f,400f)))
+        val doc = LiveDocument(listOf(Rect(.1f,.1f,.9f,.2f),Rect(.1f,.5f,.9f,.6f)),mapOf(0 to "Москва",1 to "Photo"))
+        assertEquals(1, doc.hit(Offset(.3f,.55f))); assertNull(doc.hit(Offset(.3f,.3f)))
+        assertEquals("Москва\nPhoto",doc.allText())
+    }
+
+    @Test fun actualHoldCopiesHitLineAndSupportsAllSubstringAndBack() {
+        val bitmap = Bitmap.createBitmap(1000,700,Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap); canvas.drawColor(Color.WHITE)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color=Color.BLACK; textSize=56f; typeface=Typeface.DEFAULT; textAlign=Paint.Align.CENTER
+        }
+        canvas.drawText("Паспорт",500f,369f,paint)
+        canvas.drawText("Hello world",500f,523f,paint)
+        val bytes=ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }.toByteArray()
+        bitmap.recycle()
+        val item=publishFixture(bytes, "livetext_${System.nanoTime()}.png","image/png",folder,1000,700).first
+        compose.setContent { EditorHost { PhotoPage(item, {}, liveTextEnabled = true) } }
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        fun clip() = compose.runOnIdle { clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
+        val node=compose.onNodeWithTag("photo_${item.id}")
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("photo_${item.id}").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { clipboard.setPrimaryClip(ClipData.newPlainText("fixture","before")) }
+        node.performTouchInput { longClick(Offset(center.x, center.y * .05f)) }
+        assertEquals("before",clip())
+        node.performTouchInput { longClick(center) }
+        compose.waitUntil(60_000) { compose.onAllNodesWithTag("photo_text_panel").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("Wrong line copied",clip()?.equals("Паспорт",ignoreCase=true)==true)
+        compose.onNodeWithTag("photo_text_all").performClick()
+        compose.waitUntil(60_000) { compose.onAllNodes(hasText("Hello world",substring=true,ignoreCase=true)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("Select all must not overwrite clipboard",clip()?.equals("Паспорт",ignoreCase=true)==true)
+        val range=compose.onNodeWithTag("photo_text_range")
+        range.performSemanticsAction(SemanticsActions.SetSelection) { it(0,3,false) }
+        compose.onNodeWithTag("photo_text_copy").performClick()
+        assertTrue("Expected precisely three selected characters",clip()?.equals("Пас",ignoreCase=true)==true)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("photo_text_panel").assertDoesNotExist()
+        node.assertExists()
+    }
+}

@@ -66,6 +66,8 @@ fun PhotoPage(
     onDismissProgress: (Float) -> Unit = {},
     onDismiss: () -> Unit = {},
     dismissEnabled: Boolean = false,
+    liveTextEnabled: Boolean = false,
+    onTextModeChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val uri = remember(item.id) { MediaStoreSource.uriOf(item) }
@@ -75,9 +77,10 @@ fun PhotoPage(
     }
     val zoomState = rememberZoomableImageState(rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 12f)))
 
+    var selectingText by remember(item.id) { mutableStateOf(false) }
     ViewerDismissFrame(
         itemId = item.id,
-        enabled = dismissEnabled,
+        enabled = dismissEnabled && !selectingText,
         canStart = { (zoomState.zoomableState.zoomFraction ?: 0f) <= 0.01f },
         onProgress = onDismissProgress,
         onDismiss = onDismiss,
@@ -110,18 +113,22 @@ fun PhotoPage(
                 )
             }
         } else if (decodable == true) {
-            ZoomableAsyncImage(
-                model = remember(item.id, item.dateModifiedSec) {
-                    ImageRequest.Builder(context)
-                        .data(uri)
-                        .memoryCacheKey("full:${item.id}:${item.dateModifiedSec}")
-                        .build()
-                },
-                contentDescription = item.displayName,
-                state = zoomState,
-                modifier = Modifier.fillMaxSize().testTag("photo_${item.id}"),
-                onClick = { onTap() },
-            )
+            LiveTextPhotoFrame(uri, item.dateModifiedSec, item.generationModified, liveTextEnabled, zoomState.zoomableState,
+                onMode = { selectingText = it; onTextModeChange(it) }) { hold, clearSelection ->
+                ZoomableAsyncImage(
+                    model = remember(item.id, item.dateModifiedSec) {
+                        ImageRequest.Builder(context)
+                            .data(uri)
+                            .memoryCacheKey("full:${item.id}:${item.dateModifiedSec}")
+                            .build()
+                    },
+                    contentDescription = item.displayName,
+                    state = zoomState,
+                    modifier = Modifier.fillMaxSize().testTag("photo_${item.id}"),
+                    onClick = { if (!clearSelection()) onTap() },
+                    onLongClick = if (liveTextEnabled) hold else null,
+                )
+            }
         }
     }
 }

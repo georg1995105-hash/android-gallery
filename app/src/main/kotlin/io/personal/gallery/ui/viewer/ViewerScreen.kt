@@ -124,6 +124,7 @@ fun ViewerScreen(
         }
     }
     val isTrash = source == MediaSource.Trash
+    var textOwner by remember { mutableStateOf<Long?>(null) }
 
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     var interactions by remember { mutableIntStateOf(0) }
@@ -136,7 +137,7 @@ fun ViewerScreen(
     var dismissProgress by remember { mutableFloatStateOf(0f) }
     val videoPositions = remember { HashMap<Long, Long>() }
     LaunchedEffect(pagerState.settledPage) { dismissProgress = 0f }
-    val hold = trashPending || holdChrome || infoFor != null || confirmDelete != null || showTracks
+    val hold = textOwner != null || trashPending || holdChrome || infoFor != null || confirmDelete != null || showTracks
 
     LaunchedEffect(chromeVisible, interactions, hold) {
         if (chromeVisible && !hold) {
@@ -160,6 +161,7 @@ fun ViewerScreen(
     ) {
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = textOwner == null,
             key = { items[it].id },
             beyondViewportPageCount = 1,
             pageSpacing = 12.dp,
@@ -187,6 +189,10 @@ fun ViewerScreen(
             } else {
                 PhotoPage(
                     item = item,
+                    liveTextEnabled = !isTrash && page == pagerState.settledPage && !pagerState.isScrollInProgress,
+                    onTextModeChange = { open ->
+                        if (open) textOwner = item.id else if (textOwner == item.id) textOwner = null
+                    },
                     onTap = {
                         chromeVisible = !chromeVisible
                         touch()
@@ -199,7 +205,7 @@ fun ViewerScreen(
         }
 
         AnimatedVisibility(
-            visible = chromeVisible && dismissProgress == 0f,
+            visible = chromeVisible && textOwner == null && dismissProgress == 0f,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -255,7 +261,7 @@ fun ViewerScreen(
         }
 
         AnimatedVisibility(
-            visible = chromeVisible && dismissProgress == 0f,
+            visible = chromeVisible && textOwner == null && dismissProgress == 0f,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
