@@ -86,8 +86,8 @@ fun PhotoPage(
         onDismiss = onDismiss,
     ) {
         LiveTextPhotoFrame(uri, item.dateModifiedSec, item.generationModified, liveTextEnabled,
-            zoomState.zoomableState, zoomState.isImageDisplayed, item.displayWidth, item.displayHeight,
-            onMode = { selectingText = it; onTextModeChange(it) }) { hold, clearSelection ->
+            zoomState.zoomableState, item.displayWidth, item.displayHeight,
+            onMode = { selectingText = it; onTextModeChange(it) }) { clearSelection ->
             // Миниатюра из системного кэша, пока декодируется полное изображение.
             if (!zoomState.isImageDisplayed) {
                 AsyncImage(
@@ -127,7 +127,6 @@ fun PhotoPage(
                     state = zoomState,
                     modifier = Modifier.fillMaxSize().testTag("photo_${item.id}"),
                     onClick = { if (!clearSelection()) onTap() },
-                    onLongClick = if (liveTextEnabled) hold else null,
                 )
             }
         }

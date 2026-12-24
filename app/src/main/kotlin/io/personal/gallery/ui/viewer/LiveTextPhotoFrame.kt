@@ -47,15 +47,13 @@ private fun ZoomableState.photoBounds(): Rect? = with(coordinateSystem) {
 @Composable
 internal fun LiveTextPhotoFrame(
     uri: Uri, revision: Long, generation: Long, active: Boolean, zoom: ZoomableState,
-    displayed: Boolean, bitmapWidth: Int, bitmapHeight: Int,
+    bitmapWidth: Int, bitmapHeight: Int,
     onMode: (Boolean) -> Unit,
-    render: @Composable (hold: (Offset) -> Unit, clearSelection: () -> Boolean) -> Unit,
+    render: @Composable (clearSelection: () -> Boolean) -> Unit,
 ) = key(uri, revision, generation) {
     val context = LocalContext.current
     val view = LocalView.current
     val isCurrent by rememberUpdatedState(active)
-    val isDisplayed by rememberUpdatedState(displayed)
-    var trackingInitial by remember { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val scope = rememberCoroutineScope()
     var cache by remember { mutableStateOf<LiveDocument?>(null) }
@@ -111,45 +109,48 @@ internal fun LiveTextPhotoFrame(
     }
     LaunchedEffect(active) { if (!active) { if (busy || field != null) clear(); cache = null } }
     BackHandler(enabled = active && (busy || field != null)) { clear() }
-    val holdHere by rememberUpdatedState<(Offset) -> Unit> { pos ->
+    val holdHere by rememberUpdatedState<(Offset) -> Boolean> { pos ->
         val image = zoom.photoBounds()?.takeIf { it.width > 0 && it.height > 0 }
             ?: fittedPhotoBounds(viewport.width, viewport.height, bitmapWidth, bitmapHeight)
         val fraction = image?.let { photoFraction(pos, it) }
-        if (fraction != null) start(fraction, false)
+        val allowed = fraction != null && isCurrent && view.hasWindowFocus()
+        if (allowed) start(requireNotNull(fraction), false)
+        allowed
     }
-    // Before the full image resolves, Telephoto draws a Box without a gesture handler; the
-    // transient system thumbnail can disappear mid-hold. Observe that pointer in a stable parent.
-    // Once loaded, native Telephoto exclusively handles hold, pan, pinch and double-tap.
-    val early = Modifier.pointerInput(uri) {
+    // One observer for both thumbnail and full-size content; neither an image handoff nor a
+    // change of child recognizer can discard a held pointer. Do not consume downs or moves:
+    // single tap, drag, double tap, pinch and pager gestures remain the viewer's own.
+    val holdGesture = Modifier.pointerInput(uri) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (!isCurrent || isDisplayed) return@awaitEachGesture
-            trackingInitial = true
-            try {
-                val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    var ended = false
-                    while (!ended) {
-                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull()
-                        ended = change == null || !change.pressed || change.id != down.id ||
-                            (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+            if (!isCurrent) return@awaitEachGesture
+            val threshold = viewConfiguration.longPressTimeoutMillis
+            val slop = viewConfiguration.touchSlop
+            val ended = withTimeoutOrNull(threshold) {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val c = e.changes.singleOrNull() ?: break
+                    if (c.id != down.id || (c.position - down.position).getDistance() > slop) break
+                    if (!c.pressed) {
+                        // A stalled frame/timer must not lose a real stationary long press.
+                        if (c.uptimeMillis - down.uptimeMillis >= threshold && holdHere(down.position)) c.consume()
+                        break
                     }
-                    true
                 }
-                if (cancelled == null && isCurrent) {
-                    holdHere(down.position)
-                    // Prevent only the tap following this completed long press.
-                    do {
-                        val e = awaitPointerEvent(PointerEventPass.Initial)
-                        if (e.changes.size != 1) break
-                        val change = e.changes[0]
-                        if (!change.pressed) change.consume()
-                    } while (change.pressed)
-                }
-            } finally { trackingInitial = false }
+                true
+            }
+            if (ended == null && holdHere(down.position)) {
+                do {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    if (e.changes.size != 1) break
+                    val c = e.changes[0]
+                    if (!c.pressed) c.consume()
+                } while (c.pressed)
+            }
         }
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }.then(early)) {
-        render({ pos -> if (!trackingInitial) holdHere(pos) }, ::clear)
+    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }) {
+        Box(Modifier.matchParentSize().then(if (active) holdGesture else Modifier)) { render(::clear) }
         val doc = cache
         if (field != null && doc != null) {
             Canvas(Modifier.fillMaxSize().testTag("photo_text_highlight")) {

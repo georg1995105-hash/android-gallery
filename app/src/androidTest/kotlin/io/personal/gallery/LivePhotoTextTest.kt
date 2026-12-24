@@ -1,6 +1,11 @@
 package io.personal.gallery
 
 import android.Manifest
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
@@ -68,7 +73,18 @@ class LivePhotoTextTest {
         bitmap.recycle()
         val item=publishFixture(bytes, "livetext_${System.nanoTime()}.png","image/png",folder,1000,700).first
         val states=java.util.concurrent.CopyOnWriteArrayList<Boolean>()
-        compose.setContent { EditorHost { PhotoPage(item, {}, liveTextEnabled = true, onTextModeChange = { states.add(it) }) } }
+        val input = java.util.concurrent.CopyOnWriteArrayList<String>()
+        compose.setContent { EditorHost {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val change=awaitPointerEvent(PointerEventPass.Initial).changes.first()
+                        if (change.pressed != change.previousPressed)
+                            input.add("${change.pressed}:${change.position.x.toInt()},${change.position.y.toInt()}:${change.uptimeMillis}")
+                    }
+                }
+            }) { PhotoPage(item, {}, liveTextEnabled = true, onTextModeChange = { states.add(it) }) }
+        } }
 
         val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
         fun clip() = compose.runOnIdle { clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
@@ -95,7 +111,12 @@ class LivePhotoTextTest {
                 try { e.source=InputDevice.SOURCE_TOUCHSCREEN; assertTrue(ui.injectInputEvent(e,true)) } finally { e.recycle() }
             }
             event(MotionEvent.ACTION_DOWN)
-            try { SystemClock.sleep(ViewConfiguration.getLongPressTimeout()+180L) } finally { event(MotionEvent.ACTION_UP) }
+            try {
+                // Both clocks matter: real input timestamps AND Compose time during instrumentation.
+                compose.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout()+160L)
+                val left=down+ViewConfiguration.getLongPressTimeout()+180L-SystemClock.uptimeMillis()
+                if (left>0) SystemClock.sleep(left)
+            } finally { event(MotionEvent.ACTION_UP) }
         }
         holdScreen(.5f,.05f)
         assertEquals("before",clip())
@@ -105,7 +126,7 @@ class LivePhotoTextTest {
         } catch (e: Throwable) {
             // Diagnostics do not replace the UI assertion and never touch a real user's photo.
             val fixture=runBlocking { recognizePhoto(testContext,MediaStoreSource.uriOf(item),null,Offset(.5f,.5f),false) }
-            throw AssertionError("Real hold failed: mode=$states, fixtureBoxes=${fixture.boxes.size}, centerHit=${fixture.hit(Offset(.5f,.5f))}, recognized=${fixture.read.values.map { it.length }}, focus=${compose.activity.hasWindowFocus()}",e)
+            throw AssertionError("Real hold failed: mode=$states, input=$input, fixtureBoxes=${fixture.boxes.size}, centerHit=${fixture.hit(Offset(.5f,.5f))}, recognized=${fixture.read.values.map { it.length }}, focus=${compose.activity.hasWindowFocus()}",e)
         }
         assertTrue("Wrong line copied",clip()?.equals("Паспорт",ignoreCase=true)==true)
         compose.onNodeWithTag("photo_text_all").performClick()
