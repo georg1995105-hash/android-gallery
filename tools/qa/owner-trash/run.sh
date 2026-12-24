@@ -124,7 +124,7 @@ if [[ "$1" != --baseline-only ]]; then
   for i in 1 2 3; do
     mkdir -p "$dst/attempt-$i"
     adb logcat -c
-    remote="/sdcard/gallery-qa-synthetic-$i.mp4"
+    remote="/data/local/tmp/gallery-qa-synthetic-$i.mp4"
     adb shell screenrecord --time-limit 35 --size 720x1600 --bit-rate 600000 "$remote" > "$dst/attempt-$i/recorder.log" 2>&1 &
     recorder=$!
     sleep 0.5

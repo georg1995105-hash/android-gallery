@@ -721,6 +721,7 @@ public final class Proof extends Instrumentation {
                 if(m.matches()){count++;if(m.group(1).equals(id))match=true;}
             }
         }
+        if(video)traceFeedback("sole public video count="+count+" matching fixture="+match);
         return count==1&&match;
     }
     String photoDigest() throws Exception {
