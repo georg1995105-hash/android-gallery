@@ -73,8 +73,21 @@ oldver="$(android_version)"; echo "Installed baseline package=$app versionCode=$
 phase() {
   local p="$1"
   adb shell am instrument -w -e phase "$p" -e gallery "$app" io.personal.gallery.fixture/.Proof | tr -d '\r' | tee "$work/$p.log"
-  grep -q '^INSTRUMENTATION_RESULT: proof_ok=true' "$work/$p.log"
   grep -q '^INSTRUMENTATION_CODE: -1' "$work/$p.log"
+  if grep -q '^INSTRUMENTATION_RESULT: proof_ok=true' "$work/$p.log"; then return 0; fi
+  # Only the actual API35 native trash routes may offer a pending positive-pixel proof.
+  # An instrumentation error, row mismatch, denial, readback error or missing OCR remains fatal.
+  test "$expected_api" = 35
+  [[ "$p" == candidate-selection || "$p" == candidate-viewer ]]
+  if grep -q '^INSTRUMENTATION_RESULT: fixture_error=' "$work/$p.log"; then return 1; fi
+  grep -qx 'INSTRUMENTATION_RESULT: proof_nonvisual_ok=true' "$work/$p.log"
+  grep -qx 'INSTRUMENTATION_RESULT: proof_pending=visual-feedback' "$work/$p.log"
+  grep -qx "INSTRUMENTATION_RESULT: visual_feedback_phase=$p" "$work/$p.log"
+  grep -Eq "^INSTRUMENTATION_RESULT: ${p#candidate-}=system_consent=true; is_trashed=true; visible_in_normal=false; native_recovery=(true|false); old_zero=false; success_feedback=false; readback_error=false;" "$work/$p.log"
+  local checkdir="$work/actual-visual-$p"; mkdir "$checkdir"
+  adb pull "/sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/visual-$p/." "$checkdir/"
+  local proofdir="${GITHUB_WORKSPACE:-$work}/gallery-qa-visible-feedback/$p"
+  python3 -I -S -B "$root/verify_visible_feedback.py" --frames "$checkdir" --evidence "$proofdir" --phase "$p"
 }
 identity() {
   local listed dump uid first

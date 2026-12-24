@@ -71,7 +71,7 @@ public final class Proof extends Instrumentation {
                     boolean actual=false, nativeRecovery=false;
                     long until=SystemClock.uptimeMillis()+14000;
                     while (SystemClock.uptimeMillis()<until) {
-                        scanGalleryMessages();
+                        scanGalleryMessages();captureVisibleFeedback();
                         scan(activeRoot(),0);
                         actual=state(true)==1;
                         if(strict && !actual && !nativeRecovery)nativeRecovery=allowVisibleRecoveryForFixtureVideo();
@@ -80,8 +80,16 @@ public final class Proof extends Instrumentation {
                     }
                     armed=false;
                     boolean normal=normalVisible(true);
-                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; native_recovery="+nativeRecovery+"; old_zero="+seenZero+"; success_feedback="+seenSuccess+"; gallery_feedback_ms_since_arming="+observedFeedback());
-                    if (strict) check(actual && !normal && seenSuccess && !seenZero && !seenReadbackError,"candidate did not report and perform trash: "+out.getString(entry));
+                    out.putString(entry,"system_consent="+consent+"; is_trashed="+actual+"; visible_in_normal="+normal+"; native_recovery="+nativeRecovery+"; old_zero="+seenZero+"; success_feedback="+seenSuccess+"; readback_error="+seenReadbackError+"; gallery_feedback_ms_since_arming="+observedFeedback());
+                    if (strict) {
+                        check(consent && actual && !normal && !seenZero && !seenReadbackError,
+                            "candidate did not perform exact native trash: "+out.getString(entry));
+                        if(!seenSuccess) {
+                            // Do not set proof_ok from state alone. Host must independently OCR exact
+                            // positive text from time-bracketed actual pixels or the mandatory gate fails.
+                            requireActualVisualProof(phase+"-"+scenario);
+                        }
+                    }
                     // Restore solely this fixture-owned row via its own UID for the next identical entry point.
                     untrash(true);
                 }
@@ -96,7 +104,12 @@ public final class Proof extends Instrumentation {
                 }
             }
             if("candidate".equals(phase)&&scenario.equals("feed"))checkOfficialFeed();
-            out.putString("proof_ok","true"); finish(Activity.RESULT_OK,out);
+            if(visualFeedbackPending){
+                out.putString("proof_nonvisual_ok","true");
+                out.putString("proof_pending","visual-feedback");
+                out.putString("visual_feedback_phase",arg.getString("phase"));
+            }else out.putString("proof_ok","true");
+            finish(Activity.RESULT_OK,out);
         } catch(Throwable e) {
             armed=false; evidence("failure-ui");out.putString("fixture_error",e.getClass().getSimpleName()+": "+e.getMessage()); finish(Activity.RESULT_CANCELED,out);
         }
@@ -806,6 +819,89 @@ public final class Proof extends Instrumentation {
         if(t.contains("перемещено в корзину")||t.contains("перемещён в корзину")||t.contains("перемещен в корзину"))return "success";
         return "";
     }
+    // Real-pixel fallback only for Android15's intermittent missing accessibility Snackbar events.
+    // Product state is never changed by this observer. It records only our synthetic fixture's
+    // focused Gallery after the one exact native Allow click, with monotonic time and window identity.
+    long nativeClickAt=-1L, nextVisualCaptureAt=0L;
+    java.io.File visualDirectory;
+    org.json.JSONArray visualFrames = new org.json.JSONArray();
+    boolean visualFeedbackPending=false;
+    boolean visualFallbackEnabled() {
+        String phase=arg.getString("phase","");
+        return android.os.Build.VERSION.SDK_INT==35 &&
+            ("candidate-selection".equals(phase)||"candidate-viewer".equals(phase));
+    }
+    void resetVisualCapture() {
+        if(!visualFallbackEnabled())return;
+        nativeClickAt=-1L;nextVisualCaptureAt=0L;visualFeedbackPending=false;
+        visualFrames=new org.json.JSONArray();
+        java.io.File evidenceRoot=new java.io.File(ctx.getExternalFilesDir(null),"gallery-proof");
+        visualDirectory=new java.io.File(evidenceRoot,"visual-"+arg.getString("phase"));
+        if(!visualDirectory.isDirectory())check(visualDirectory.mkdirs(),"cannot create synthetic visual proof directory");
+        java.io.File[] existing=visualDirectory.listFiles();
+        if(existing!=null)for(java.io.File old:existing){
+            check(old.isFile()&&(old.getName().matches("frame-[0-9]+\\.png")||old.getName().equals("manifest.json")),
+                "unexpected file in synthetic visual proof directory");
+            check(old.delete(),"cannot remove stale synthetic visual proof");
+        }
+    }
+    int focusedGalleryWindow() {
+        for(android.view.accessibility.AccessibilityWindowInfo win:ui.getWindows()){
+            if(!win.isActive()||!win.isFocused())continue;
+            AccessibilityNodeInfo root=win.getRoot();
+            if(root!=null&&gallery(root)&&root.isVisibleToUser())return win.getId();
+        }
+        return -1;
+    }
+    void captureVisibleFeedback() {
+        if(!visualFallbackEnabled()||!armed||seenSuccess||nativeClickAt<=0||visualDirectory==null||
+            now()<nextVisualCaptureAt||visualFrames.length()>=46||now()-nativeClickAt>19000)return;
+        int window=focusedGalleryWindow();
+        if(window<0)return;
+        nextVisualCaptureAt=now()+260;
+        android.graphics.Bitmap screenshot=null,crop=null;
+        try{
+            screenshot=ui.takeScreenshot();
+            if(screenshot==null||focusedGalleryWindow()!=window)return;
+            long time=now()-nativeClickAt;
+            if(time<=0||time>20000)return;
+            int width=screenshot.getWidth(),height=screenshot.getHeight();
+            int top=height*77/100,bottom=height*96/100;
+            if(width<=0||bottom<=top)return;
+            crop=android.graphics.Bitmap.createBitmap(screenshot,0,top,width,bottom-top);
+            String filename="frame-"+time+".png";
+            java.io.File file=new java.io.File(visualDirectory,filename);
+            if(file.exists())return;
+            try(java.io.FileOutputStream stream=new java.io.FileOutputStream(file)){
+                check(crop.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"cannot encode actual UI crop");
+            }
+            org.json.JSONObject entry=new org.json.JSONObject();
+            entry.put("elapsed_ms",time);entry.put("window_id",window);entry.put("file",filename);
+            entry.put("package",gallery);entry.put("active_focused_before",true);entry.put("active_focused_after",true);
+            visualFrames.put(entry);
+        }catch(Exception failure){
+            // A capture failure is never an inferred success; an absent/invalid manifest fails closed.
+            out.putString("visual_capture_error",failure.getClass().getSimpleName());
+        }finally{
+            if(crop!=null&&crop!=screenshot)crop.recycle();
+            if(screenshot!=null)screenshot.recycle();
+        }
+    }
+    void requireActualVisualProof(String phase) throws Exception {
+        check(visualFallbackEnabled()&&nativeClickAt>0&&visualFrames.length()>=2&&visualDirectory!=null,
+            "no synchronized actual Gallery screenshots for missing accessibility feedback");
+        org.json.JSONObject manifest=new org.json.JSONObject();
+        manifest.put("phase",phase);manifest.put("package",gallery);
+        manifest.put("native_click_uptime_ms",nativeClickAt);manifest.put("frames",visualFrames);
+        manifest.put("media_id",uri(true).getLastPathSegment());manifest.put("is_trashed",true);
+        manifest.put("normal_visible",false);manifest.put("native_consent",true);
+        manifest.put("readback_error",false);
+        try(java.io.OutputStreamWriter stream=new java.io.OutputStreamWriter(
+            new java.io.FileOutputStream(new java.io.File(visualDirectory,"manifest.json")),"UTF-8")){
+            stream.write(manifest.toString());
+        }
+        visualFeedbackPending=true;
+    }
     synchronized void observe(String s){
         if(!armed)return;
         String k=feedbackKind(s);if(k.isEmpty())return;
@@ -846,7 +942,7 @@ public final class Proof extends Instrumentation {
         // Do not attribute a snackbar still visible from the preceding action to this action.
         for(long stop=now()+6000;now()<stop;){
             AccessibilityNodeInfo old=get(x->gallery(x)&&(!feedbackKind(str(x.getText())).isEmpty()||!feedbackKind(str(x.getContentDescription())).isEmpty()));
-            if(old==null&&!scanGalleryMessages()){armFeedback();return;} SystemClock.sleep(120);
+            if(old==null&&!scanGalleryMessages()){resetVisualCapture();armFeedback();return;} SystemClock.sleep(120);
         }
         throw new AssertionError("previous feedback did not clear");
     }
@@ -887,9 +983,10 @@ public final class Proof extends Instrumentation {
                     (allow?has(n,"button1","positive","Move to trash","Trash","В корзину","Allow","Разрешить","Переместить в корзину"):has(n,"button2","negative","Cancel","Отмена","Deny","Не разрешать")),0);
                 check(thumb!=null&&action!=null&&action.getWindowId()==live.getWindowId()&&action.refresh()&&action.isVisibleToUser()&&
                     action.performAction(AccessibilityNodeInfo.ACTION_CLICK),"exact OS consent action did not dispatch for original synthetic media");
+                if(allow&&visualFallbackEnabled())nativeClickAt=now();
                 // Decline or accept must actually close this exact request, not just queue a tap.
                 for(long until=now()+5500;now()<until;){
-                    scanGalleryMessages();
+                    scanGalleryMessages();captureVisibleFeedback();
                     AccessibilityNodeInfo cur=activeRoot();
                     if(cur!=null&&(!mediaDialog(cur)||cur.getWindowId()!=live.getWindowId()||
                         find(cur,n->mediaDialog(n)&&filename.equals(str(n.getContentDescription())),0)==null))return true;

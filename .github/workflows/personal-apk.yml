@@ -167,7 +167,10 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          if ! command -v ffmpeg >/dev/null; then sudo apt-get -qy update && sudo apt-get -qy install --no-install-recommends ffmpeg; fi
+          if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx rus; then
+            sudo apt-get -qy update
+            sudo apt-get -qy install --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-rus
+          fi
       - name: Real owner-signed install-over, favorites, cancel and large-file trash in both entrypoints
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -188,6 +191,15 @@ jobs:
           digest=$(sha256sum "gallery-personal-$GITHUB_RUN_NUMBER.apk" | cut -d' ' -f1)
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Save actual synthetic UI OCR evidence if needed
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gallery-actual-visible-feedback-${{ github.run_number }}
+          path: gallery-qa-visible-feedback/
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Save synthetic-only fixture diagnostics if this gate fails
         if: failure()
