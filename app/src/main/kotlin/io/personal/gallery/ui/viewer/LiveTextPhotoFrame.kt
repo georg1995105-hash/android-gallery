@@ -9,6 +9,10 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -16,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -41,11 +47,16 @@ private fun ZoomableState.photoBounds(): Rect? = with(coordinateSystem) {
 @Composable
 internal fun LiveTextPhotoFrame(
     uri: Uri, revision: Long, generation: Long, active: Boolean, zoom: ZoomableState,
+    displayed: Boolean, bitmapWidth: Int, bitmapHeight: Int,
     onMode: (Boolean) -> Unit,
     render: @Composable (hold: (Offset) -> Unit, clearSelection: () -> Boolean) -> Unit,
 ) = key(uri, revision, generation) {
     val context = LocalContext.current
     val view = LocalView.current
+    val isCurrent by rememberUpdatedState(active)
+    val isDisplayed by rememberUpdatedState(displayed)
+    var trackingInitial by remember { mutableStateOf(false) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
     val scope = rememberCoroutineScope()
     var cache by remember { mutableStateOf<LiveDocument?>(null) }
     var selected by remember { mutableStateOf<Int?>(null) }
@@ -80,6 +91,7 @@ internal fun LiveTextPhotoFrame(
         work = scope.launch {
             try {
                 val doc = recognizePhoto(context.applicationContext, uri, cache, point, all)
+                if (ticket != serial || !isCurrent) return@launch
                 cache = doc
                 if (!view.hasWindowFocus()) { clear(); return@launch }
                 val hit = doc.hit(point)
@@ -99,11 +111,45 @@ internal fun LiveTextPhotoFrame(
     }
     LaunchedEffect(active) { if (!active) { if (busy || field != null) clear(); cache = null } }
     BackHandler(enabled = active && (busy || field != null)) { clear() }
-    Box(Modifier.fillMaxSize()) {
-        render({ pos ->
-            val at = zoom.photoBounds()?.let { photoFraction(pos, it) }
-            if (at != null) start(at, false)
-        }, ::clear)
+    val holdHere by rememberUpdatedState<(Offset) -> Unit> { pos ->
+        val image = zoom.photoBounds()?.takeIf { it.width > 0 && it.height > 0 }
+            ?: fittedPhotoBounds(viewport.width, viewport.height, bitmapWidth, bitmapHeight)
+        val fraction = image?.let { photoFraction(pos, it) }
+        if (fraction != null) start(fraction, false)
+    }
+    // Before the full image resolves, Telephoto draws a Box without a gesture handler; the
+    // transient system thumbnail can disappear mid-hold. Observe that pointer in a stable parent.
+    // Once loaded, native Telephoto exclusively handles hold, pan, pinch and double-tap.
+    val early = Modifier.pointerInput(uri) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!isCurrent || isDisplayed) return@awaitEachGesture
+            trackingInitial = true
+            try {
+                val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    var ended = false
+                    while (!ended) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull()
+                        ended = change == null || !change.pressed || change.id != down.id ||
+                            (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    }
+                    true
+                }
+                if (cancelled == null && isCurrent) {
+                    holdHere(down.position)
+                    // Prevent only the tap following this completed long press.
+                    do {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        if (e.changes.size != 1) break
+                        val change = e.changes[0]
+                        if (!change.pressed) change.consume()
+                    } while (change.pressed)
+                }
+            } finally { trackingInitial = false }
+        }
+    }
+    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }.then(early)) {
+        render({ pos -> if (!trackingInitial) holdHere(pos) }, ::clear)
         val doc = cache
         if (field != null && doc != null) {
             Canvas(Modifier.fillMaxSize().testTag("photo_text_highlight")) {

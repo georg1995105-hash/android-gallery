@@ -24,6 +24,14 @@ internal fun photoFraction(p: Offset, bounds: Rect): Offset? {
     return Offset((p.x - bounds.left) / bounds.width, (p.y - bounds.top) / bounds.height)
 }
 
+internal fun fittedPhotoBounds(vw: Int, vh: Int, width: Int, height: Int): Rect? {
+    if (vw <= 0 || vh <= 0 || width <= 0 || height <= 0) return null
+    val scale = minOf(vw.toFloat() / width, vh.toFloat() / height)
+    val iw = width * scale; val ih = height * scale
+    val x = (vw - iw) / 2f; val y = (vh - ih) / 2f
+    return Rect(x, y, x + iw, y + ih)
+}
+
 internal data class LiveDocument(val boxes: List<Rect>, val read: Map<Int, String> = emptyMap()) {
     fun hit(p: Offset): Int? = boxes.indices.filter { boxes[it].contains(p) }.minByOrNull { boxes[it].width * boxes[it].height }
     fun complete() = boxes.indices.all { it in read }

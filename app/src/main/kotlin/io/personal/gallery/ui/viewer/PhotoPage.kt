@@ -85,36 +85,37 @@ fun PhotoPage(
         onProgress = onDismissProgress,
         onDismiss = onDismiss,
     ) {
-        // Миниатюра из системного кэша, пока декодируется полное изображение.
-        if (!zoomState.isImageDisplayed) {
-            AsyncImage(
-                model = remember(item.id) { ThumbRequest(uri, item.dateModifiedSec, 640) },
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        if (decodable == false) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-            ) {
-                Text("Не удалось открыть изображение", color = GalleryColors.PrimaryText, fontSize = 17.sp)
-                Text(
-                    "Формат не поддерживается этим устройством или файл повреждён. Исходный файл не изменён.",
-                    color = GalleryColors.SecondaryText,
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 8.dp),
+        LiveTextPhotoFrame(uri, item.dateModifiedSec, item.generationModified, liveTextEnabled,
+            zoomState.zoomableState, zoomState.isImageDisplayed, item.displayWidth, item.displayHeight,
+            onMode = { selectingText = it; onTextModeChange(it) }) { hold, clearSelection ->
+            // Миниатюра из системного кэша, пока декодируется полное изображение.
+            if (!zoomState.isImageDisplayed) {
+                AsyncImage(
+                    model = remember(item.id) { ThumbRequest(uri, item.dateModifiedSec, 640) },
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
-        } else if (decodable == true) {
-            LiveTextPhotoFrame(uri, item.dateModifiedSec, item.generationModified, liveTextEnabled, zoomState.zoomableState,
-                onMode = { selectingText = it; onTextModeChange(it) }) { hold, clearSelection ->
+            if (decodable == false) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                ) {
+                    Text("Не удалось открыть изображение", color = GalleryColors.PrimaryText, fontSize = 17.sp)
+                    Text(
+                        "Формат не поддерживается этим устройством или файл повреждён. Исходный файл не изменён.",
+                        color = GalleryColors.SecondaryText,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            } else if (decodable == true) {
                 ZoomableAsyncImage(
                     model = remember(item.id, item.dateModifiedSec) {
                         ImageRequest.Builder(context)
