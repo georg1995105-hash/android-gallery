@@ -52,7 +52,10 @@ public final class Proof extends Instrumentation {
                 check(!scenario.equals("mark") || !strict,"cannot reset candidate marker");
                 check(!(scenario.equals("cancel")||scenario.equals("feed")||scenario.equals("held")) || strict,"candidate-only check");
                 if(scenario.equals("consent")){check(!strict,"unexpected candidate consent phase");enterLarge();out.putString("consent_stage","real large screen after confirmed grants; no media changed");}
-                if(scenario.equals("verify"))verifyFavoriteMarker();
+                if(scenario.equals("verify")){
+                    verifyFavoriteMarker();
+                    if(strict && "75".equals(arg.getString("baseline",""))) ThemeUpgradeProof.verifyViewerBack(this);
+                }
                 if(scenario.equals("theme-prefs")||scenario.equals("theme-reopen")) ThemeUpgradeProof.run(this,strict,scenario);
                 if(scenario.equals("held"))HeldProof.run(this);
                 if(scenario.equals("currentlayout")) {

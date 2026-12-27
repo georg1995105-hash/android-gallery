@@ -2,6 +2,7 @@ package io.personal.gallery.fixture;
 
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.KeyEvent;
 
 /** Current owner APK upgrade probe through the real Settings UI of the signed app.
  * No reading Gallery private prefs, no debug hooks, no writes to the original files. */
@@ -90,5 +91,31 @@ final class ThemeUpgradeProof {
             choose(p,"titan","Графит Титан");
         }
         p.out.putString("current_theme_upgrade","baseline="+baseline+"; readback="+("75".equals(baseline)?"iris migrated to titan":"absent theme defaults to taiga, titan chosen")+"; home preview OFF");
+    }
+    /** Actual signed updated viewer: settle the modal, press the real system Back once,
+     * require the details window disappears while the same photo remains visible. */
+    static void verifyViewerBack(Proof p){
+        p.requireStar(true,true);
+        p.waitTap(p.gallery,new String[]{"viewer_menu_info","Сведения"},false);
+        long end=p.now()+5000;
+        boolean details=false;
+        while(p.now()<end){
+            details=p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null;
+            if(details)break;
+            SystemClock.sleep(120);
+        }
+        p.check(details,"real details window did not open");
+        SystemClock.sleep(500); // Back must target the settled dialog, never its pre-animation activity.
+        p.check(p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null,
+            "details window vanished before Back");
+        p.check(p.ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),true),"system Back down");
+        p.check(p.ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK),true),"system Back up");
+        end=p.now()+6000;
+        while(p.now()<end && p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null)
+            SystemClock.sleep(120);
+        p.check(p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))==null,
+            "real system Back failed to close actual signed details window");
+        p.requireStar(true,true);
+        p.out.putString("current_viewer_back","one physical Back closed actual details window; same original photo viewer/favorite still accessible");
     }
 }
