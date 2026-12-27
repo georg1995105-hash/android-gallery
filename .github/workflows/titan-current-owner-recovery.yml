@@ -119,7 +119,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           if ! command -v ffmpeg >/dev/null; then sudo apt-get -qy update && sudo apt-get -qy install --no-install-recommends ffmpeg; fi
-      - name: Independently prove both exact owner updates and real system Back on the signed candidate
+      - name: Prove only outstanding signed .75 update and real OS Back on exact .76
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
@@ -128,18 +128,17 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tools/qa/owner-trash/run-missing-current-proof.sh "$RUNNER_TEMP/current-baseline-proof/signed76.apk" 1000076 "$RUNNER_TEMP/current-baseline-proof/stable69.apk" "$RUNNER_TEMP/current-baseline-proof/manual75.apk"
-      - name: Required actual receipt check; fails if either scenario was skipped
+          script: bash tools/qa/owner-trash/run-missing-current-proof.sh "$RUNNER_TEMP/current-baseline-proof/signed76.apk" 1000076 "$RUNNER_TEMP/current-baseline-proof/stable69.apk" "$RUNNER_TEMP/current-baseline-proof/manual75.apk" 75-only
+      - name: Require actual .75 update plus Back receipts; earlier .69 receipt retained
         shell: bash
         run: |
           set -euo pipefail
           p="$RUNNER_TEMP/gallery-current-signed-proof.log"
           test -s "$p"
-          grep -F 'VERIFIED_CURRENT_OWNER_UPGRADE_69_TO_1000076:' "$p"
           grep -F 'VERIFIED_CURRENT_OWNER_UPGRADE_75_TO_1000076:' "$p"
           grep -F 'INSTRUMENTATION_RESULT: current_viewer_back=one physical Back closed actual details window' "$p"
           echo "27f1835dec10aa32bf2ac0d67e3c9b6a94248c734bb5f32281507c5dc49af30e  $RUNNER_TEMP/current-baseline-proof/signed76.apk" | sha256sum -c -
-          echo EXACT_SIGNED_76_CURRENT_OWNER_GATE_PASSED
+          echo EXACT_SIGNED_76_OWNER_75_BACK_GATE_PASSED
       - name: Remove all private/materialized APKs and disposable proof keys
         if: always()
         shell: bash

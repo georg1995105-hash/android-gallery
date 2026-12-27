@@ -3,7 +3,9 @@
 # fixture remains installed after the legacy gate. Two separate upgrade trials:
 # .69 public stable → exact signed candidate; .75 owner manual → same candidate.
 set -Eeuo pipefail
-test "$#" -eq 3
+[[ "$#" -eq 3 || "$#" -eq 4 ]]
+mode="${4:-both}"
+[[ "$mode" = both || "$mode" = 75-only ]]
 candidate="$(realpath "$1")"
 base69="$(realpath "$2")"
 base75="$(realpath "$3")"
@@ -50,7 +52,9 @@ phase(){
   grep -qx 'INSTRUMENTATION_CODE: -1' "$work/$baseline-$phase.log"
   grep -qx 'INSTRUMENTATION_RESULT: proof_ok=true' "$work/$baseline-$phase.log"
 }
-for n in 69 75; do
+numbers=(69 75)
+if [[ "$mode" = 75-only ]]; then numbers=(75); fi
+for n in "${numbers[@]}"; do
   [[ "$n" = 69 ]] && base="$base69" || base="$base75"
   # This is between separate trials on our isolated AVD, never within an upgrade
   # and never on the owner's physical device. The separate producer's media stays.

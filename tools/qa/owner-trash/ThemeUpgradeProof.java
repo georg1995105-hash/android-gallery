@@ -2,7 +2,6 @@ package io.personal.gallery.fixture;
 
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.KeyEvent;
 
 /** Current owner APK upgrade probe through the real Settings UI of the signed app.
  * No reading Gallery private prefs, no debug hooks, no writes to the original files. */
@@ -108,8 +107,16 @@ final class ThemeUpgradeProof {
         SystemClock.sleep(500); // Back must target the settled dialog, never its pre-animation activity.
         p.check(p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null,
             "details window vanished before Back");
-        p.check(p.ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),true),"system Back down");
-        p.check(p.ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK),true),"system Back up");
+        // The prior instrumentation sendKeyDownUpSync/low-level injection may
+        // reject a key while the modal owns a separate Android window. Execute
+        // the actual OS hardware-key path once, then require window close.
+        boolean sent=false;
+        try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
+                new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                    p.ui.executeShellCommand("input keyevent 4; echo BACK_EXIT=$?"))))){
+            for(String line;(line=reader.readLine())!=null;)if("BACK_EXIT=0".equals(line.trim()))sent=true;
+        }catch(java.io.IOException e){throw new AssertionError("OS Back command failed",e);}
+        p.check(sent,"actual OS Back command was not dispatched");
         end=p.now()+6000;
         while(p.now()<end && p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null)
             SystemClock.sleep(120);
