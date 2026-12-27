@@ -85,12 +85,34 @@ class GalleryUiTest {
         compose.onNodeWithTag("tab_photos").performClick()
         waitForGrid()
         val starting = io.personal.gallery.ui.theme.GalleryColors.theme
-        val expected = listOf("taiga" to 0x0F3029, "tide" to 0x122749, "iris" to 0x3C2923, "stone" to 0x27323F)
+        val expected = listOf("taiga" to 0x0F3029, "tide" to 0x122749, "titan" to 0x303840, "stone" to 0x27323F)
         val seen = mutableSetOf<Int>()
         val density = compose.activity.resources.displayMetrics.density
         fun distance(color: Int, ref: Int) = kotlin.math.abs(Color.red(color)-Color.red(ref)) +
             kotlin.math.abs(Color.green(color)-Color.green(ref)) + kotlin.math.abs(Color.blue(color)-Color.blue(ref))
         try {
+            // Real former .75 preference, loaded through the production SettingsStore.
+            compose.activityRule.scenario.onActivity { activity ->
+                val prefs=activity.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                assertTrue(prefs.edit().putString("theme","iris").commit())
+                io.personal.gallery.data.SettingsStore(activity)
+                assertEquals("titan",prefs.getString("theme",null))
+                assertEquals("titan",io.personal.gallery.ui.theme.GalleryColors.theme.key)
+            }
+            compose.onNodeWithTag("open_settings").performClick()
+            val grid = compose.onNodeWithTag("theme_grid").fetchSemanticsNode().boundsInRoot
+            val a = compose.onNodeWithTag("theme_taiga").fetchSemanticsNode().boundsInRoot
+            val b = compose.onNodeWithTag("theme_tide").fetchSemanticsNode().boundsInRoot
+            val c = compose.onNodeWithTag("theme_titan").fetchSemanticsNode().boundsInRoot
+            val d = compose.onNodeWithTag("theme_stone").fetchSemanticsNode().boundsInRoot
+            assertEquals(true,compose.onNodeWithTag("theme_titan").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+            if(compose.activity.resources.configuration.fontScale <= 1.1f &&
+                compose.activity.resources.configuration.screenWidthDp >= 340) {
+                assertTrue("Compact 2x2 chooser must fit two balanced rows: $grid", grid.height <= 132*density &&
+                    kotlin.math.abs(a.top-b.top)<=1f && kotlin.math.abs(c.top-d.top)<=1f && a.bottom<c.top)
+            }
+            assertTrue(a.height>=48*density-1)
+            back()
             for ((key, panel) in expected) {
                 compose.onNodeWithTag("open_settings").performClick()
                 compose.onNodeWithTag("theme_$key").performClick()
@@ -147,7 +169,7 @@ class GalleryUiTest {
             compose.waitUntil(3_000) { compose.onAllNodesWithTag("info_sheet").fetchSemanticsNodes().isEmpty() }
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             compose.waitUntil(3_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
-            android.util.Log.i("GalleryThemeQA","four distinct actual painted nav colors; no visible labels; 48dp touch targets; persisted; matte viewer and details checked")
+            android.util.Log.i("GalleryThemeQA","retired amber migrated to Titanium; compact 2x2; four distinct actual painted nav colors; prefs persisted; matte viewer and details checked")
         } finally {
             compose.activityRule.scenario.onActivity { (it.application as GalleryApp).container.settings.setTheme(starting) }
         }

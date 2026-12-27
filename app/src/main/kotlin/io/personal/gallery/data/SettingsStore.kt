@@ -28,7 +28,16 @@ class SettingsStore(context: Context) {
 
     // The earlier app had a fixed graphite theme, without a saved selection.
     // Accept named legacy selections if present; never modify unrelated settings.
-    init { GalleryColors.select(ManagementTheme.decode(prefs.getString("theme", null))) }
+    init {
+        val raw = prefs.getString("theme", null)
+        val chosen = ManagementTheme.decode(raw)
+        // Persist exactly the retired amber aliases once; all other existing
+        // choices and an absent (default) theme key remain unchanged.
+        if (raw?.lowercase(java.util.Locale.ROOT) in setOf("iris", "amber", "янтарь")) {
+            prefs.edit { putString("theme", chosen.key) }
+        }
+        GalleryColors.select(chosen)
+    }
 
     fun setTheme(value: ManagementTheme) {
         prefs.edit { putString("theme", value.key) }

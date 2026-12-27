@@ -10,9 +10,9 @@
     "taiga": {
       "name": "Хвоя",
       "background": [
-        "#08462e",
-        "#092f27",
-        "#0e1e25"
+        "#12392D",
+        "#102C27",
+        "#0E1E25"
       ],
       "surface": "#0f3029",
       "glass": "#08211c",
@@ -21,35 +21,46 @@
     "tide": {
       "name": "Прилив",
       "background": [
-        "#0f4388",
-        "#0e2a57",
-        "#0f1a33"
+        "#19365F",
+        "#142947",
+        "#0F1A33"
       ],
       "surface": "#122749",
       "glass": "#091b3c",
       "accent": "#5edaff"
     },
-    "iris": {
-      "name": "Янтарь",
-      "background": [
-        "#603215",
-        "#3a231b",
-        "#211921"
-      ],
-      "surface": "#3c2923",
-      "glass": "#2c1c16",
-      "accent": "#ffc15c"
-    },
     "stone": {
       "name": "Графит",
       "background": [
-        "#273546",
-        "#19202a",
-        "#15181f"
+        "#26313F",
+        "#1B222C",
+        "#15181F"
       ],
       "surface": "#202832",
       "glass": "#202832",
-      "accent": "#a9c4fa"
+      "accent": "#a9c4fa",
+      "radial_opacity": 0.1137
+    },
+    "titan": {
+      "name": "Графит Титан",
+      "background": [
+        "#292F35",
+        "#1E252C",
+        "#151A20"
+      ],
+      "surface": "#232B33",
+      "glass": "#22292F",
+      "accent": "#BECCD7",
+      "origin": "Gallery original",
+      "migrates_from": [
+        "iris",
+        "amber"
+      ],
+      "card_gradient": [
+        "#303840",
+        "#23292F",
+        "#1C2228"
+      ]
     }
   },
   "spacing_dp": {
@@ -60,5 +71,6 @@
     "viewer_bottom_gap_above_safe_inset": 9
   },
   "viewer": "Neutral media background; themed, dense 96% matte tools and safe drawing insets; 2s video and 3s photo chrome timeout.",
-  "typography": "Android system typography and font scaling retained"
+  "typography": "Android system typography and font scaling retained",
+  "note": "Three adjusted Upravlenie palettes plus Titanium Graphite. Softer lighting; legacy amber preference migrates without changing other settings."
 }

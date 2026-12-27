@@ -7,6 +7,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
@@ -116,10 +117,10 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 }
 
-/** Live miniatures of the actual four palettes, not a second independent colour list. */
+/** Compact, balanced theme choices that use the same live palette tokens. */
 @Composable
 private fun ThemeOptions(selected: ManagementTheme, onSelect: (ManagementTheme) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.testTag("theme_grid"), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         ManagementTheme.entries.chunked(2).forEach { pair ->
             BentoPair(145.dp, first = { modifier -> ThemeTile(modifier, pair[0], selected == pair[0], onSelect) },
                 second = { modifier -> ThemeTile(modifier, pair[1], selected == pair[1], onSelect) })
@@ -130,22 +131,21 @@ private fun ThemeOptions(selected: ManagementTheme, onSelect: (ManagementTheme) 
 @Composable
 private fun ThemeTile(modifier: Modifier, theme: ManagementTheme, active: Boolean, onSelect: (ManagementTheme) -> Unit) {
     val p = palette(theme)
-    val shape = RoundedCornerShape(18.dp)
-    Column(modifier.clip(shape).background(p.backdrop)
-        .border(if(active) 2.dp else 1.dp, if(active) p.accent else Color(0x28FFFFFF), shape)
+    val shape = RoundedCornerShape(15.dp)
+    Row(modifier.heightIn(min=54.dp).clip(shape).background(p.cardBase).background(p.cardFill)
+        .border(if(active) 1.5.dp else 1.dp, if(active) p.selectedInk.copy(alpha=.76f) else Color(0x28FFFFFF), shape)
         .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(theme) })
-        .testTag("theme_${theme.key}").padding(9.dp)) {
-        Box(Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(11.dp))
-            .background(p.cardBase).background(p.cardFill).border(1.dp, p.cardEdge, RoundedCornerShape(11.dp))
-            .padding(9.dp), contentAlignment=Alignment.CenterStart) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.height(20.dp).widthIn(min = 31.dp).background(p.accentBrush,RoundedCornerShape(8.dp)))
-                Box(Modifier.height(20.dp).widthIn(min = 16.dp).background(p.selected,RoundedCornerShape(8.dp)))
-            }
-            if(active) Text("✓", modifier = Modifier.align(Alignment.TopEnd), color = p.accent, fontWeight=FontWeight.Bold)
+        .testTag("theme_${theme.key}").padding(horizontal=9.dp,vertical=8.dp),
+        horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+        // A pocket-sized sample of the palette itself, not another full-size card.
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(p.backdrop)
+            .border(.75.dp,p.cardEdge,RoundedCornerShape(9.dp)), contentAlignment=Alignment.Center) {
+            Box(Modifier.size(14.dp).background(p.accentBrush,RoundedCornerShape(5.dp)))
         }
-        Text(theme.title, color=p.foreground,fontSize=15.sp,fontWeight=FontWeight.Medium,modifier=Modifier.padding(top=6.dp))
-        Text(theme.detail,color=p.secondary,fontSize=11.sp)
+        Text(theme.title, color=p.foreground,fontSize=14.sp,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
+        Box(Modifier.size(15.dp),contentAlignment=Alignment.Center) {
+            if(active) Text("✓",color=p.selectedInk,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
+        }
     }
 }
 

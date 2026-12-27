@@ -28,12 +28,12 @@ internal object MatteBento {
     val navigationRadius = RoundedCornerShape(25.dp)
     val mediaRadius = RoundedCornerShape(4.dp)
 
-    private fun card(p: ManagementPalette) = BentoInk(p.cardBase,p.cardFill,p.cardEdge,p.accent,if(p.graphite) Color(0x2086BAFA) else null)
+    private fun card(p: ManagementPalette) = BentoInk(p.cardBase,p.cardFill,p.cardEdge,p.accent,if(p.graphite) Color(0x1486BAFA) else null)
     val graphite get() = card(GalleryColors.current)
     val frost get() = graphite
     val dusk get() = graphite
     val paper get() = graphite
-    val floating get() = GalleryColors.current.let { BentoInk(it.bottom,it.nav,it.navEdge,it.accent,if(it.graphite) Color(0x2086BAFA) else null) }
+    val floating get() = GalleryColors.current.let { BentoInk(it.bottom,it.nav,it.navEdge,it.accent,if(it.graphite) Color(0x1486BAFA) else null) }
     val modal get() = GalleryColors.current.let { BentoInk(it.bottom,it.dialog,it.navEdge,it.accent) }
     val recessed get() = GalleryColors.current.let { BentoInk(it.input,
         Brush.verticalGradient(listOf(Color.Transparent,Color.Transparent)),
@@ -58,7 +58,7 @@ internal fun Modifier.managementBackdrop(): Modifier {
     val base = background(p.backdrop)
     if (!p.graphite) return base
     return base.drawWithCache {
-        val light = Brush.radialGradient(listOf(Color(0x40789ABE),Color.Transparent),
+        val light = Brush.radialGradient(listOf(Color(0x1D789ABE),Color.Transparent),
             center=Offset(size.width * .02f, -size.height * .15f),radius=maxOf(size.width,size.height) * .59f)
         onDrawBehind { drawRect(light) }
     }
