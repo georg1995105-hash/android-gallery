@@ -20,8 +20,16 @@ echo "c5fc422a7b3ffdc0377d78072be373f6eca4f420cb4cfbb92b144de09088f335  $base69"
 echo "7d69ed2b801807fcf854ae50260302b65793b42df1c2c7ece2c159f4185a815f  $base75" | sha256sum -c -
 for spec in "$base69:1000069" "$base75:1000075" "$candidate:$expected"; do
   apk="${spec%:*}"; ver="${spec##*:}"
-  "$bt/apksigner" verify --verbose --print-certs "$apk" | grep -Fx 'Signer #1 certificate SHA-256 digest: 16c5bf1e6e070eee472e3963239552c23079efe46b7b87d5ea6bd16859f53bcc'
-  "$bt/aapt2" dump badging "$apk" | sed -n '1p' | grep -F "package: name='$app' versionCode='$ver'"
+  # Use the same exact digest parser as verify_personal_apk.py. A different
+  # apksigner presentation/spacing must not hide an error or relax the pin.
+  if ! certs=$("$bt/apksigner" verify --verbose --print-certs "$apk" 2>&1); then printf '%s\n' "$certs" >&2; exit 1; fi
+  pins=$(printf '%s\n' "$certs" | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64})[[:space:]]*$/\1/p' | tr '[:upper:]' '[:lower:]' | sort -u)
+  if [[ "$pins" != 16c5bf1e6e070eee472e3963239552c23079efe46b7b87d5ea6bd16859f53bcc ]]; then
+    printf 'Owner signer verification failed for expected version %s. Parsed pins: %s\n%s\n' "$ver" "$pins" "$certs" >&2; exit 1
+  fi
+  echo "EXACT_OWNER_CERTIFICATE versionCode=$ver SHA256=$pins"
+  badging=$("$bt/aapt2" dump badging "$apk")
+  printf '%s\n' "$badging" | sed -n '1p' | grep -F "package: name='$app' versionCode='$ver'" || { printf 'APK identity mismatch %s\n' "$badging" >&2; exit 1; }
 done
 identity(){
   local listed dump uid first
