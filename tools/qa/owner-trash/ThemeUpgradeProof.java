@@ -2,7 +2,6 @@ package io.personal.gallery.fixture;
 
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.KeyEvent;
 
 /** Current owner APK upgrade probe through the real Settings UI of the signed app.
  * No reading Gallery private prefs, no debug hooks, no writes to the original files. */
@@ -108,8 +107,11 @@ final class ThemeUpgradeProof {
         SystemClock.sleep(500); // Back must target the settled dialog, never its pre-animation activity.
         p.check(p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null,
             "details window vanished before Back");
-        p.check(p.ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK),true),"system Back down");
-        p.check(p.ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK),true),"system Back up");
+        // Official Android system BACK action, available since API18. Invoke it
+        // exactly once against the foreground dialog; never use a simulated
+        // internal close callback or a second tap. Require actual window state.
+        p.check(p.ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK),
+            "Android refused the global system Back action");
         end=p.now()+6000;
         while(p.now()<end && p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null)
             SystemClock.sleep(120);
