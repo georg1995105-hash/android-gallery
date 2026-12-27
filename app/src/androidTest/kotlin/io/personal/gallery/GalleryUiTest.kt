@@ -307,7 +307,15 @@ class GalleryUiTest {
             compose.waitUntil(12_000) { revealIfHidden(); playing() }
             compose.onNodeWithTag("video_seek").performSemanticsAction(SemanticsActions.SetProgress) { it(0.73f) }
             compose.waitUntil(2_000) { fraction() in 0.60f..1f }
-            compose.waitUntil(5_000) { compose.onAllNodesWithTag("viewer_tools").fetchSemanticsNodes().isEmpty() }
+            // The test rule virtualizes LaunchedEffect.delay. Drive that clock explicitly;
+            // wall-clock sleeps below are only for the native Media3 timeline.
+            val timerStart = compose.mainClock.currentTime
+            compose.mainClock.advanceTimeBy(2_100)
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(400)
+            compose.waitForIdle()
+            android.util.Log.i("ViewerLoopQA", "UI auto-hide clock delta=" + (compose.mainClock.currentTime - timerStart))
+            compose.onNodeWithTag("viewer_tools").assertDoesNotExist()
             val quietUntil = android.os.SystemClock.elapsedRealtime() + 6_700
             while (android.os.SystemClock.elapsedRealtime() < quietUntil) {
                 compose.onNodeWithTag("viewer_tools").assertDoesNotExist()
@@ -321,8 +329,11 @@ class GalleryUiTest {
             compose.onNodeWithTag("viewer_menu_info").performClick()
             compose.onNodeWithTag("info_sheet").assertExists()
             compose.onNodeWithTag("viewer_menu_tracks").assertExists()
-            back()
-            back()
+            // Physical Back reaches a modal window before the activity's Back dispatcher.
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(3_000) { compose.onAllNodesWithTag("info_sheet").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("viewer").assertExists()
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             compose.waitUntil(3_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
         } finally {
             ownedUri?.let { resolver.delete(it, null, null) }
