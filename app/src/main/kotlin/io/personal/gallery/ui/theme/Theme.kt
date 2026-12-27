@@ -52,7 +52,10 @@ private class AngledGradient(private val angle: Double, private val colors: List
         return LinearGradientShader(center - delta, center + delta, colors, stops)
     }
 }
-private fun gradient(angle: Double, vararg colors: Color) = AngledGradient(angle, colors.toList())
+private fun gradient(angle: Double, first: Color, second: Color): Brush =
+    AngledGradient(angle, listOf(first, second))
+private fun gradient(angle: Double, first: Color, second: Color, third: Color): Brush =
+    AngledGradient(angle, listOf(first, second, third))
 
 @Immutable
 internal data class ManagementPalette(
