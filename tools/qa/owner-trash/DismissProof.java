@@ -188,6 +188,9 @@ final class DismissProof {
                     p.check(!p.heldHomeRoute(),"viewer already closed before ACTION_UP");
                     if(strict){
                         p.check(fraction>0.12&&matching>.45,"actual live grid concealed during "+name+" fraction="+fraction+" matching="+matching);
+                        int shifted=mid.getPixel(w/2,(int)end);
+                        boolean movingMedia=video?(Color.red(shifted)>105&&Color.red(shifted)-Color.green(shifted)>65||Color.blue(shifted)>105&&Color.blue(shifted)-Color.green(shifted)>65):magenta(shifted);
+                        p.check(movingMedia,"the moving photo/video itself disappeared from "+name+" at shifted center "+Integer.toHexString(shifted));
                         p.check(p.get(n->p.gallery(n)&&p.has(n,"viewer_tools","viewer_menu_info","Сведения","Поделиться"))==null,"floating toolbar during drag");
                     }else p.check(matching<.15,"baseline opaque-background bug not reproduced "+name+" matching="+matching);
                     p.out.putString("dismiss_"+name,"pointer DOWN through actual frame; gridGreen="+greenFraction(base,from,to)+" heldGreen="+fraction+" matching="+matching);
