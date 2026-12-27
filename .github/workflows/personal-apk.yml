@@ -278,10 +278,9 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            export GALLERY_EXPECTED_VERSION_CODE=$((1000000+GITHUB_RUN_NUMBER))
-            bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk"
-            if [[ "${{ inputs.verify_current_baselines }}" == true ]]; then bash tools/qa/owner-trash/current-theme-upgrade.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk" "$RUNNER_TEMP/current-baseline-proof/stable69.apk" "$RUNNER_TEMP/current-baseline-proof/manual75.apk"; fi
+          # The action executes each input line in its own POSIX sh. A single
+          # explicit Bash driver preserves the environment and fails closed.
+          script: bash tools/qa/owner-trash/run-signed-gate.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk" "$((1000000+GITHUB_RUN_NUMBER))" "${{ inputs.verify_current_baselines }}" "$RUNNER_TEMP/current-baseline-proof/stable69.apk" "$RUNNER_TEMP/current-baseline-proof/manual75.apk"
       - name: Remove older current APKs and all proof-only transfer material
         if: always() && inputs.verify_current_baselines
         shell: bash
@@ -291,6 +290,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Do not let a successful emulator wrapper stand in for executed checks.
+          test -s "$RUNNER_TEMP/gallery-legacy-signed-proof.log"
+          grep -F "VERIFIED signed install-over 1000031 -> $((1000000+GITHUB_RUN_NUMBER)) " "$RUNNER_TEMP/gallery-legacy-signed-proof.log"
+          if [[ "${{ inputs.verify_current_baselines }}" == true ]]; then
+            test -s "$RUNNER_TEMP/gallery-current-signed-proof.log"
+            grep -F "VERIFIED_CURRENT_OWNER_UPGRADE_69_TO_$((1000000+GITHUB_RUN_NUMBER)):" "$RUNNER_TEMP/gallery-current-signed-proof.log"
+            grep -F "VERIFIED_CURRENT_OWNER_UPGRADE_75_TO_$((1000000+GITHUB_RUN_NUMBER)):" "$RUNNER_TEMP/gallery-current-signed-proof.log"
+            grep -F 'INSTRUMENTATION_RESULT: current_viewer_back=one physical Back closed actual details window' "$RUNNER_TEMP/gallery-current-signed-proof.log"
+          fi
           cd "$RUNNER_TEMP/gallery-under-test"
           sha256sum -c apk-sha256.txt
           digest=$(sha256sum "gallery-personal-$GITHUB_RUN_NUMBER.apk" | cut -d' ' -f1)

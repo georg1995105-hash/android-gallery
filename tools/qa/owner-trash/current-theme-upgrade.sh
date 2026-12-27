@@ -47,7 +47,7 @@ for n in 69 75; do
   # This is between separate trials on our isolated AVD, never within an upgrade
   # and never on the owner's physical device. The separate producer's media stays.
   test "$(adb get-serialno | tr -d '\r')" = "$serial"
-  adb uninstall "$app" | grep -q 'Success'
+  if adb shell pm path "$app" | grep -q 'package:'; then adb uninstall "$app" | grep -q 'Success'; fi
   adb install -r "$base" | grep -q 'Success'
   test "$(version)" = "$((1000000+n))"
   phase "$n" old-mark
