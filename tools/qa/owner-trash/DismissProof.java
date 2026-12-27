@@ -167,6 +167,13 @@ final class DismissProof {
         Bitmap base=grid(p,video,sign);
         try{
             save(p,name+"-grid",base);p.touch(tile(p,video,base),false);waitViewer(p,video);
+            if(!video&&sign>0){
+                // A real application-state marker on this exact .76 installation;
+                // after upgrade read it without pressing the favorite action.
+                if(!strict){p.touch(p.requireStar(false,true),false);p.requireStar(true,false);}
+                else p.requireStar(true,true);
+                p.out.putString("dismiss_favorite",strict?"retained ON after signed in-place upgrade":"OFF to ON on exact baseline photo");
+            }
             if(video&&sign<0){SystemClock.sleep(2400);waitViewer(p,true); // also exercise the hidden-controls entry point
                 if(strict)p.check(p.get(n->p.gallery(n)&&p.has(n,"viewer_tools","viewer_menu_info","Сведения"))==null,"viewer controls did not auto-hide");
             }
