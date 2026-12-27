@@ -144,10 +144,10 @@ private fun ViewerOrderSetting() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(tool.label, modifier = Modifier.weight(1f))
                         IconButton({ move(index, -1) }, enabled = index > 0) {
-                            Icon(Icons.Filled.KeyboardArrowUp, "Переместить левее: \${tool.label}")
+                            Icon(Icons.Filled.KeyboardArrowUp, "Переместить левее: ${tool.label}")
                         }
                         IconButton({ move(index, 1) }, enabled = index < draft.lastIndex) {
-                            Icon(Icons.Filled.KeyboardArrowDown, "Переместить правее: \${tool.label}")
+                            Icon(Icons.Filled.KeyboardArrowDown, "Переместить правее: ${tool.label}")
                         }
                     }
                 }

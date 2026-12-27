@@ -105,7 +105,7 @@ fun VideoPage(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
-            PlayCircle(playing = false, onClick = {})
+
         }
         return
     }
@@ -278,10 +278,7 @@ fun VideoPage(
 
         } // Seek and playback controls are siblings, outside the dismiss input frame.
         if (controlsVisible && error == null) {
-            if (seekFlash == null) PlayCircle(playing = isPlaying, onClick = {
-                togglePlay()
-                onInteraction()
-            })
+
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -291,6 +288,8 @@ fun VideoPage(
             ) {
                 PlaybackSeekBar(
                     player = player,
+                    playing = isPlaying,
+                    onTogglePlayback = { togglePlay(); onInteraction() },
                     durationMs = durationMs,
                     onSeek = { target, exact ->
                         player.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
@@ -313,6 +312,8 @@ fun VideoPage(
 @Composable
 private fun PlaybackSeekBar(
     player: Player,
+    playing: Boolean,
+    onTogglePlayback: () -> Unit,
     durationMs: Long,
     onSeek: (Long, Boolean) -> Unit,
     onHold: (Boolean) -> Unit,
@@ -369,6 +370,11 @@ private fun PlaybackSeekBar(
     val dragging = scrubFraction != null
 
     Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onTogglePlayback, modifier = Modifier.size(48.dp).testTag("video_play_pause")) {
+            Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (playing) "Пауза" else "Воспроизвести",
+                tint = Color.White, modifier = Modifier.size(22.dp))
+        }
         Text(shownText, color = Color.White, fontSize = 13.sp)
         Canvas(
             Modifier
@@ -432,20 +438,3 @@ private fun PlaybackSeekBar(
     }
 }
 
-@Composable
-private fun PlayCircle(playing: Boolean, onClick: () -> Unit) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .size(64.dp)
-            .background(Color(0x99000000), CircleShape)
-            .testTag("video_play_pause"),
-    ) {
-        Icon(
-            if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-            contentDescription = if (playing) "Пауза" else "Воспроизвести",
-            tint = Color.White,
-            modifier = Modifier.size(36.dp),
-        )
-    }
-}
