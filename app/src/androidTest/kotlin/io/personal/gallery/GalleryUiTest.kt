@@ -102,14 +102,14 @@ class GalleryUiTest {
             compose.onNodeWithTag("open_settings").performClick()
             val grid = compose.onNodeWithTag("theme_grid").fetchSemanticsNode().boundsInRoot
             val a = compose.onNodeWithTag("theme_taiga").fetchSemanticsNode().boundsInRoot
-            val b = compose.onNodeWithTag("theme_tide").fetchSemanticsNode().boundsInRoot
-            val c = compose.onNodeWithTag("theme_titan").fetchSemanticsNode().boundsInRoot
-            val d = compose.onNodeWithTag("theme_stone").fetchSemanticsNode().boundsInRoot
+            val tideBounds = compose.onNodeWithTag("theme_tide").fetchSemanticsNode().boundsInRoot
+            val titanBounds = compose.onNodeWithTag("theme_titan").fetchSemanticsNode().boundsInRoot
+            val stoneBounds = compose.onNodeWithTag("theme_stone").fetchSemanticsNode().boundsInRoot
             assertEquals(true,compose.onNodeWithTag("theme_titan").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
             if(compose.activity.resources.configuration.fontScale <= 1.1f &&
                 compose.activity.resources.configuration.screenWidthDp >= 340) {
                 assertTrue("Compact 2x2 chooser must fit two balanced rows: $grid", grid.height <= 132*density &&
-                    kotlin.math.abs(a.top-b.top)<=1f && kotlin.math.abs(c.top-d.top)<=1f && a.bottom<c.top)
+                    kotlin.math.abs(a.top-tideBounds.top)<=1f && kotlin.math.abs(titanBounds.top-stoneBounds.top)<=1f && a.bottom<titanBounds.top)
             }
             assertTrue(a.height>=48*density-1)
             back()
