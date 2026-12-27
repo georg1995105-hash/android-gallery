@@ -8,6 +8,10 @@ on:
         description: 'Publish the verified personal APK as a public stable GitHub Release'
         type: boolean
         default: false
+      verify_current_baselines:
+        description: 'Also prove the current 0.1.69 stable and 0.1.75 private owner APK update-over; never exposes the private old APK'
+        type: boolean
+        default: false
       private_recipient_certificate:
         description: 'Optional: base64 DER public certificate for encrypted APK delivery only'
         type: string
@@ -135,6 +139,56 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  prepare-current-owner-baseline:
+    # Private draft visibility needs the ephemeral existing release-role token.
+    # This bounded job never checks out app code, reads signing secrets or writes releases.
+    if: inputs.private_recipient_certificate == '' && inputs.publish_stable && inputs.verify_current_baselines && github.ref == 'refs/heads/main' && github.repository == 'georg1995105-hash/android-gallery'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Seal the exact private owner .75 APK to the unprivileged verifier's disposable cert
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/current-baseline-writer"
+          mkdir "$dir"
+          trap 'rm -f -- "$dir"/owner.apk "$dir"/recipient.pem "$dir"/recipient.der "$dir"/certificate.zip' EXIT
+          # Never produce plaintext artifacts. The verifier's public certificate is the only handoff.
+          for attempt in $(seq 1 36); do
+            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="gallery-current-recipient-'$GITHUB_RUN_ID'" and .expired==false) | [.id,.digest] | @tsv')
+            if [[ -n "$info" ]]; then break; fi
+            sleep 10
+          done
+          read -r id digest <<< "$info"
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$dir/certificate.zip"
+          echo "${digest#sha256:}  $dir/certificate.zip" | sha256sum -c -
+          test "$(unzip -Z1 "$dir/certificate.zip")" = recipient.der
+          unzip -p "$dir/certificate.zip" recipient.der > "$dir/recipient.der"
+          test "$(wc -c < "$dir/recipient.der")" -lt 4096
+          openssl x509 -inform DER -in "$dir/recipient.der" -out "$dir/recipient.pem"
+          openssl x509 -in "$dir/recipient.pem" -noout -checkend 1800 -subject | grep -F 'Gallery current upgrade proof'
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/953349171" -H 'Accept: application/octet-stream' > "$dir/owner.apk"
+          echo "7d69ed2b801807fcf854ae50260302b65793b42df1c2c7ece2c159f4185a815f  $dir/owner.apk" | sha256sum -c -
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$dir/owner.apk" -out "$dir/owner.apk.cms" "$dir/recipient.pem"
+      - name: Deliver only the sealed old APK to the verifier
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gallery-current-sealed-${{ github.run_id }}
+          path: ${{ runner.temp }}/current-baseline-writer/owner.apk.cms
+          retention-days: 1
+          if-no-files-found: error
+      - name: Remove disposable encrypted transfer file
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/current-baseline-writer/owner.apk.cms"
+
   verify-signed-upgrade:
     # Separate unprivileged runner. No signing environment, release token or checkout credentials.
     if: inputs.private_recipient_certificate == '' && inputs.publish_stable && github.ref == 'refs/heads/main'
@@ -143,6 +197,7 @@ jobs:
     timeout-minutes: 35
     permissions:
       contents: read
+      actions: read
     outputs:
       verified_sha256: ${{ steps.verified.outputs.sha256 }}
     steps:
@@ -159,6 +214,49 @@ jobs:
         with:
           name: gallery-personal-${{ github.run_number }}
           path: ${{ runner.temp }}/gallery-under-test
+      - name: Create ephemeral recipient for the current private APK upgrade
+        if: inputs.verify_current_baselines
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/current-baseline-proof"
+          mkdir "$dir"
+          openssl req -x509 -newkey rsa:3072 -nodes -days 1 -subj '/CN=Gallery current upgrade proof' -keyout "$dir/recipient.key" -out "$dir/recipient.pem" >/dev/null 2>&1
+          openssl x509 -in "$dir/recipient.pem" -outform DER -out "$dir/recipient.der"
+      - name: Expose only the public verification certificate
+        if: inputs.verify_current_baselines
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gallery-current-recipient-${{ github.run_id }}
+          path: ${{ runner.temp }}/current-baseline-proof/recipient.der
+          retention-days: 1
+          if-no-files-found: error
+      - name: Obtain exact signed older current APKs without exposing the private draft
+        if: inputs.verify_current_baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/current-baseline-proof"
+          trap 'rm -f -- "$dir"/recipient.key "$dir"/recipient.pem "$dir"/recipient.der "$dir"/sealed.zip "$dir"/owner.apk.cms' EXIT
+          curl -fsSL --retry 2 'https://github.com/georg1995105-hash/android-gallery/releases/download/personal-v0.1.69/gallery-stable.apk' -o "$dir/stable69.apk"
+          echo "c5fc422a7b3ffdc0377d78072be373f6eca4f420cb4cfbb92b144de09088f335  $dir/stable69.apk" | sha256sum -c -
+          for attempt in $(seq 1 42); do
+            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="gallery-current-sealed-'$GITHUB_RUN_ID'" and .expired==false) | [.id,.digest] | @tsv')
+            if [[ -n "$info" ]]; then break; fi
+            sleep 10
+          done
+          read -r id digest <<< "$info"
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$dir/sealed.zip"
+          echo "${digest#sha256:}  $dir/sealed.zip" | sha256sum -c -
+          test "$(unzip -Z1 "$dir/sealed.zip")" = owner.apk.cms
+          unzip -p "$dir/sealed.zip" owner.apk.cms > "$dir/owner.apk.cms"
+          openssl cms -decrypt -binary -inform DER -in "$dir/owner.apk.cms" -recip "$dir/recipient.pem" -inkey "$dir/recipient.key" -out "$dir/manual75.apk"
+          echo "7d69ed2b801807fcf854ae50260302b65793b42df1c2c7ece2c159f4185a815f  $dir/manual75.apk" | sha256sum -c -
+
       - name: Confirm candidate digest and enable the isolated test device
         shell: bash
         run: |
@@ -180,7 +278,14 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: GALLERY_EXPECTED_VERSION_CODE=$((1000000+GITHUB_RUN_NUMBER)) bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk"
+          script: |
+            export GALLERY_EXPECTED_VERSION_CODE=$((1000000+GITHUB_RUN_NUMBER))
+            bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk"
+            if [[ "${{ inputs.verify_current_baselines }}" == true ]]; then bash tools/qa/owner-trash/current-theme-upgrade.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk" "$RUNNER_TEMP/current-baseline-proof/stable69.apk" "$RUNNER_TEMP/current-baseline-proof/manual75.apk"; fi
+      - name: Remove older current APKs and all proof-only transfer material
+        if: always() && inputs.verify_current_baselines
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/current-baseline-proof/"{recipient.key,recipient.pem,recipient.der,sealed.zip,owner.apk.cms,stable69.apk,manual75.apk}
       - name: Bind publish to exactly these checked bytes
         id: verified
         shell: bash
