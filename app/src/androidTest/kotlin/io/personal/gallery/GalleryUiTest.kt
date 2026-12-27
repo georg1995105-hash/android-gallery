@@ -296,17 +296,28 @@ class GalleryUiTest {
             assertOrdinaryViewerControls()
             fun fraction() = compose.onAllNodesWithTag("video_seek").fetchSemanticsNodes().firstOrNull()
                 ?.config?.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current ?: -1f
+            fun revealIfHidden() {
+                if (compose.onAllNodesWithTag("video_play_pause").fetchSemanticsNodes().isEmpty()) {
+                    compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .32f, height * .48f)) }
+                }
+            }
+            fun playing() = compose.onAllNodesWithTag("video_play_pause").fetchSemanticsNodes().firstOrNull()
+                ?.config?.getOrNull(SemanticsProperties.ContentDescription)?.contains("Пауза") == true
+            // Wait for the native decoder/audio clock, independent of the Compose animation clock.
+            compose.waitUntil(12_000) { revealIfHidden(); playing() }
             compose.onNodeWithTag("video_seek").performSemanticsAction(SemanticsActions.SetProgress) { it(0.73f) }
             compose.waitUntil(2_000) { fraction() in 0.60f..1f }
-            compose.waitUntil(2_000) { fraction() in 0f..0.40f }
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("viewer_tools").fetchSemanticsNodes().isEmpty() }
-            val quietUntil = android.os.SystemClock.elapsedRealtime() + 3_600
+            val quietUntil = android.os.SystemClock.elapsedRealtime() + 6_700
             while (android.os.SystemClock.elapsedRealtime() < quietUntil) {
                 compose.onNodeWithTag("viewer_tools").assertDoesNotExist()
                 compose.onNodeWithTag("video_play_pause").assertDoesNotExist()
                 android.os.SystemClock.sleep(120)
             }
-            compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .32f, height * .48f)) }
+            // The seek bar is intentionally absent during repeat. Reveal it only after the clean interval.
+            // A stopped-at-end player cannot pass: it must still be playing below the pre-loop position.
+            compose.waitUntil(10_000) { revealIfHidden(); playing() && fraction() in 0f..0.59f }
+            android.util.Log.i("ViewerLoopQA", "repeated after quiet interval; playing=true fraction=" + fraction())
             compose.onNodeWithTag("viewer_menu_info").performClick()
             compose.onNodeWithTag("info_sheet").assertExists()
             compose.onNodeWithTag("viewer_menu_tracks").assertExists()
