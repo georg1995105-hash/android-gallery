@@ -90,7 +90,7 @@ import io.personal.gallery.ui.theme.GalleryColors
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) {
+fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit, active: Boolean = true) {
     val container = LocalAppContainer.current
     val ops = LocalMediaOps.current
     val previewEnabled by container.settings.holdPreviewHome.collectAsStateWithLifecycle()
@@ -98,7 +98,7 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) 
     val analyzer = container.analyzer
     val state by analyzer.state.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
-    BackHandler { if (selected.isNotEmpty()) selected = emptyList() else onBack() }
+    BackHandler(enabled = active) { if (selected.isNotEmpty()) selected = emptyList() else onBack() }
 
     // Только существующие файлы: удалённые в корзину сразу пропадают из групп.
     val groups = remember(state.groups, library) {

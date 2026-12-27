@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -50,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
@@ -124,9 +126,10 @@ fun ViewerScreen(
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
     var player by remember { mutableStateOf<Player?>(null) }
     var showTracks by remember { mutableStateOf(false) }
-    var dismissProgress by remember { mutableFloatStateOf(0f) }
+    val dismissProgress = remember { mutableFloatStateOf(0f) }
+    val dismissing by remember { derivedStateOf { dismissProgress.floatValue > 0f } }
     val videoPositions = remember { HashMap<Long, Long>() }
-    LaunchedEffect(pagerState.settledPage) { dismissProgress = 0f }
+    LaunchedEffect(pagerState.settledPage) { dismissProgress.floatValue = 0f }
     val hold = textOwner != null || trashPending || holdChrome || infoFor != null || confirmDelete != null || showTracks
 
     val toolbarOrder by container.settings.viewerTools.collectAsStateWithLifecycle()
@@ -136,18 +139,23 @@ fun ViewerScreen(
             chromeVisible = false
         }
     }
-    SystemBarsEffect(visible = chromeVisible)
+    SystemBarsEffect(visible = chromeVisible || dismissing)
     BackHandler { onClose(current.id) }
 
     fun touch() {
         interactions++
     }
 
-    // Во время свайпа-закрытия фон растворяется, и под фото видна сетка, куда оно вернётся.
+    // Draw only the viewer backdrop, without recomposing the pager for every drag frame.
+    // The existing collection underneath is never replaced with a screenshot or a gradient.
+    val backdrop = GalleryColors.ViewerBackground
     Box(
         Modifier
             .fillMaxSize()
-            .background(GalleryColors.ViewerBackground.copy(alpha = 1f - 0.85f * dismissProgress))
+            .drawBehind {
+                val alpha = (1f - 2.5f * dismissProgress.floatValue).coerceIn(0f, 1f)
+                if (alpha > 0f) drawRect(backdrop.copy(alpha = alpha))
+            }
             .testTag("viewer"),
     ) {
         HorizontalPager(
@@ -163,7 +171,7 @@ fun ViewerScreen(
                 VideoPage(
                     item = item,
                     isCurrent = page == pagerState.settledPage,
-                    controlsVisible = chromeVisible && dismissProgress == 0f,
+                    controlsVisible = chromeVisible && !dismissing,
                     onToggleControls = {
                         chromeVisible = !chromeVisible
                         touch()
@@ -174,7 +182,7 @@ fun ViewerScreen(
                     startPositionMs = videoPositions[item.id] ?: 0L,
                     onSavePosition = { videoPositions[item.id] = it },
                     dismissEnabled = true,
-                    onDismissProgress = { if (page == pagerState.settledPage) dismissProgress = it },
+                    onDismissProgress = { if (page == pagerState.settledPage) dismissProgress.floatValue = it },
                     onDismiss = { if (page == pagerState.settledPage) onClose(item.id) },
                 )
             } else {
@@ -189,14 +197,16 @@ fun ViewerScreen(
                         touch()
                     },
                     dismissEnabled = page == pagerState.settledPage,
-                    onDismissProgress = { if (page == pagerState.settledPage) dismissProgress = it },
+                    onDismissProgress = { if (page == pagerState.settledPage) dismissProgress.floatValue = it },
                     onDismiss = { if (page == pagerState.settledPage) onClose(item.id) },
                 )
             }
         }
 
-        AnimatedVisibility(
-            visible = chromeVisible && textOwner == null && dismissProgress == 0f,
+        // Do not float the previous toolbar over the grid while media is moving.
+        // Ordinary tap/timeout transitions still use the existing fade.
+        if (!dismissing) AnimatedVisibility(
+            visible = chromeVisible && textOwner == null,
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {

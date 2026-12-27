@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -50,11 +49,17 @@ internal fun ViewerDismissFrame(
     val currentOnCommit by rememberUpdatedState(onCommit)
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val motion = remember(itemId) { arrayOfNulls<Job>(1) }
+    // Update translation and backdrop together. A drag passing through its origin
+    // remains a gesture until released; do not briefly restore the toolbar there.
+    fun move(value: Float, active: Boolean) {
+        offsetY = value
+        currentOnProgress(if (active) DismissGesture.progress(value, heightPx).coerceAtLeast(.0001f) else 0f)
+    }
     LaunchedEffect(itemId, enabled) {
         if (!enabled) {
             motion[0]?.cancel()
-            offsetY = 0f
-        } else snapshotFlow { DismissGesture.progress(offsetY, heightPx) }.collect { currentOnProgress(it) }
+            move(0f, false)
+        }
     }
     DisposableEffect(itemId, enabled) {
         onDispose {
@@ -106,7 +111,7 @@ internal fun ViewerDismissFrame(
                         }
                         if (dragging) {
                             change.consume()
-                            offsetY = dy
+                            move(dy, true)
                         }
                     }
                     if (dragging) {
@@ -115,8 +120,8 @@ internal fun ViewerDismissFrame(
                         val target = if (dismiss) (if (offsetY >= 0f) heightPx else -heightPx) else 0f
                         motion[0] = scope.launch {
                             animate(offsetY, target, initialVelocity = if (released) releaseVelocity else 0f,
-                                animationSpec = if (dismiss) tween(180) else spring()) { value, _ -> offsetY = value }
-                            if (dismiss) currentOnDismiss()
+                                animationSpec = if (dismiss) tween(180) else spring()) { value, _ -> move(value, true) }
+                            if (dismiss) currentOnDismiss() else move(0f, false)
                         }
                     }
                 }

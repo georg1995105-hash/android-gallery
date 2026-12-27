@@ -47,6 +47,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -132,8 +133,11 @@ fun GalleryRoot(
         val overlays = rememberSaveable(saver = overlaySaver) { mutableStateListOf<Overlay>() }
         val reveal = remember { RevealState() }
         val tabStates = rememberSaveableStateHolder()
+        val focusManager = LocalFocusManager.current
 
         fun openViewer(source: MediaSource, item: MediaItem) {
+            // A retained search field must not leave the keyboard visible over the viewer.
+            focusManager.clearFocus(force = true)
             overlays.add(Overlay.Viewer(source, item.id))
         }
 
@@ -240,57 +244,77 @@ fun GalleryRoot(
             BackHandler(enabled = covered) { closeTop() }
 
             val top = overlays.lastOrNull()
-            // Слой целиком принимает касания: поля, подписи и промежутки панелей без своих обработчиков
-            // не пропускают их к сетке, меню и вкладкам под ним (Compose отдаёт касание соседу снизу,
-            // если в точке нет обработчика). Касания не потребляются, жесты содержимого не меняются.
-            if (top != null) Box(
-                Modifier
-                    .fillMaxSize()
-                    // Слой непрозрачен: экраны без своего фона («Поиск», «Крупные файлы») не просвечивают вкладку под ними.
-                    .managementBackdrop()
-                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
-            ) {
-                when (top) {
-                    is Overlay.Viewer -> key(top.source, top.startId) {
-                        ViewerScreen(
-                            source = top.source,
-                            startId = top.startId,
-                            focusId = top.focusId,
-                            onEdit = { item ->
-                                overlays.add(if (item.isVideo) Overlay.VideoEditor(item.id) else Overlay.PhotoEditor(item.id))
-                            },
-                            onClose = { lastId ->
+            // The tab itself is already kept alive. A viewer opened from Search,
+            // Large files or Cleanup must likewise reveal that actual collection,
+            // not a different tab, and keep its query/scroll position. The editor
+            // remains opaque and the hidden viewer/player is still disposed.
+            val precedingIndex = when (top) {
+                is Overlay.Viewer -> overlays.lastIndex - 1
+                is Overlay.PhotoEditor, is Overlay.VideoEditor ->
+                    if (overlays.getOrNull(overlays.lastIndex - 1) is Overlay.Viewer) overlays.lastIndex - 2 else -1
+                else -> -1
+            }
+            val preceding = overlays.getOrNull(precedingIndex)
+            val retainCollection = preceding == Overlay.Search || preceding == Overlay.LargeFiles || preceding == Overlay.Cleanup
+            val layers = when {
+                top == null -> emptyList()
+                retainCollection -> listOf(precedingIndex, overlays.lastIndex)
+                else -> listOf(overlays.lastIndex)
+            }
+            for (index in layers) key(index) {
+                val layer = overlays[index]
+                val isTop = index == overlays.lastIndex
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        // The ViewerScreen alone owns its dissolving backdrop. An opaque
+                        // managementBackdrop here would hide the live gallery during the drag.
+                        .then(if (layer is Overlay.Viewer) Modifier else Modifier.managementBackdrop())
+                        .then(if (isTop) Modifier else Modifier.clearAndSetSemantics { })
+                        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+                ) {
+                    when (layer) {
+                        is Overlay.Viewer -> key(layer.source, layer.startId) {
+                            ViewerScreen(
+                                source = layer.source,
+                                startId = layer.startId,
+                                focusId = layer.focusId,
+                                onEdit = { item ->
+                                    overlays.add(if (item.isVideo) Overlay.VideoEditor(item.id) else Overlay.PhotoEditor(item.id))
+                                },
+                                onClose = { lastId ->
+                                    closeTop()
+                                    reveal.id = lastId
+                                },
+                            )
+                        }
+                        is Overlay.PhotoEditor, is Overlay.VideoEditor -> {
+                            val library by container.media.library.collectAsStateWithLifecycle()
+                            val itemId = if (layer is Overlay.PhotoEditor) layer.itemId else (layer as Overlay.VideoEditor).itemId
+                            val item = library.byId[itemId]
+                            val onSaved: (Long?) -> Unit = { savedId ->
                                 closeTop()
-                                reveal.id = lastId
-                            },
-                        )
-                    }
-                    is Overlay.PhotoEditor, is Overlay.VideoEditor -> {
-                        val library by container.media.library.collectAsStateWithLifecycle()
-                        val itemId = if (top is Overlay.PhotoEditor) top.itemId else (top as Overlay.VideoEditor).itemId
-                        val item = library.byId[itemId]
-                        val onSaved: (Long?) -> Unit = { savedId ->
-                            closeTop()
-                            // Просмотр под редактором переходит к сохранённой копии, когда она появится в медиатеке.
-                            val viewerIndex = overlays.lastIndex
-                            val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
-                            if (savedId != null && viewer != null) {
-                                overlays[viewerIndex] = viewer.copy(focusId = savedId)
-                                container.media.requestRefresh()
+                                // Просмотр под редактором переходит к сохранённой копии, когда она появится в медиатеке.
+                                val viewerIndex = overlays.lastIndex
+                                val viewer = overlays.getOrNull(viewerIndex) as? Overlay.Viewer
+                                if (savedId != null && viewer != null) {
+                                    overlays[viewerIndex] = viewer.copy(focusId = savedId)
+                                    container.media.requestRefresh()
+                                }
+                            }
+                            when {
+                                item == null -> LaunchedEffect(layer) { closeTop() }
+                                layer is Overlay.VideoEditor -> VideoEditorScreen(item, onSaved)
+                                else -> PhotoEditorScreen(item, onSaved)
                             }
                         }
-                        when {
-                            item == null -> LaunchedEffect(top) { closeTop() }
-                            top is Overlay.VideoEditor -> VideoEditorScreen(item, onSaved)
-                            else -> PhotoEditorScreen(item, onSaved)
-                        }
+                        // Restore historical navigation state without reopening the retired diagnostics screen.
+                        Overlay.Settings, Overlay.Diagnostics -> SettingsScreen(onBack = ::closeTop)
+
+                        Overlay.LargeFiles -> LargeFilesScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer, active = isTop)
+                        Overlay.Cleanup -> CleanupScreen(onBack = ::closeTop, onOpen = ::openViewer, active = isTop)
+                        Overlay.Search -> io.personal.gallery.ui.tools.SearchScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer, active = isTop)
                     }
-                    // Restore historical navigation state without reopening the retired diagnostics screen.
-                Overlay.Settings, Overlay.Diagnostics -> SettingsScreen(onBack = ::closeTop)
-                    
-                    Overlay.LargeFiles -> LargeFilesScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)
-                    Overlay.Cleanup -> CleanupScreen(onBack = ::closeTop, onOpen = ::openViewer)
-                    Overlay.Search -> io.personal.gallery.ui.tools.SearchScreen(reveal, onBack = ::closeTop, onOpen = ::openViewer)
                 }
             }
 

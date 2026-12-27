@@ -38,6 +38,7 @@ public final class Proof extends Instrumentation {
             String[] split=arg.getString("phase","").split("-",2);
             String phase=split[0], scenario=split.length>1?split[1]:"";
             if ("seed".equals(phase)) { writeMedia(true); writeMedia(false); }
+            else if("dismiss".equals(phase)&&"seed".equals(scenario)){DismissProof.seed(this);}
             else {
                 check("old".equals(phase) || "candidate".equals(phase), "invalid phase");
                 ui.setOnAccessibilityEventListener(e->{
@@ -48,7 +49,7 @@ public final class Proof extends Instrumentation {
                 });
                 boolean strict="candidate".equals(phase);
                 startRealGallery();requireGalleryWindowAndGrants();
-                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed","held","currentlayout","theme-prefs","theme-reopen").contains(scenario),"invalid scenario");
+                check(java.util.Arrays.asList("consent","selection","viewer","mark","verify","cancel","feed","held","currentlayout","theme-prefs","theme-reopen","dismiss").contains(scenario),"invalid scenario");
                 check(!scenario.equals("mark") || !strict,"cannot reset candidate marker");
                 check(!(scenario.equals("cancel")||scenario.equals("feed")||scenario.equals("held")) || strict,"candidate-only check");
                 if(scenario.equals("consent")){check(!strict,"unexpected candidate consent phase");enterLarge();out.putString("consent_stage","real large screen after confirmed grants; no media changed");}
@@ -58,6 +59,7 @@ public final class Proof extends Instrumentation {
                 }
                 if(scenario.equals("theme-prefs")||scenario.equals("theme-reopen")) ThemeUpgradeProof.run(this,strict,scenario);
                 if(scenario.equals("held"))HeldProof.run(this);
+                if(scenario.equals("dismiss"))DismissProof.run(this,strict);
                 if(scenario.equals("currentlayout")) {
                     check(!strict,"old layout proof must run on .38 only");
                     HeldProof.baseline38(this);

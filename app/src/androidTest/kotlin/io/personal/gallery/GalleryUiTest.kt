@@ -652,6 +652,28 @@ class GalleryUiTest {
     }
 
     @Test
+    fun viewerFromLargePhotosRetainsTheActualFilteredCollection() {
+        compose.onNodeWithTag("tab_folders").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("tool_large").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("tool_large").performClick()
+        compose.onNodeWithTag("large_photos").performClick()
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("media_grid").fetchSemanticsNodes().isNotEmpty() }
+        val visible = fixtureIds.firstOrNull { compose.onAllNodesWithTag("media_$it").fetchSemanticsNodes().isNotEmpty() }
+            ?: throw AssertionError("No visible synthetic large-photo tile")
+        compose.onNodeWithTag("media_$visible").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("viewer_pager").performTouchInput {
+            swipe(center, center + Offset(0f, -height * 0.42f), durationMillis = 300)
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("large_photos").assertExists()
+        compose.onNodeWithTag("media_grid").assertExists()
+        // The previous filter still exists; one real Back returns to folders.
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("folders_grid").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
     fun foldersShowsTestFolder() {
         waitForGrid()
         compose.onNodeWithTag("tab_folders").performClick()

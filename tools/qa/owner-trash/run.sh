@@ -60,7 +60,7 @@ mkdir -p "$work/assets" "$work/classes" "$work/dex"
 command -v ffmpeg >/dev/null
 ffmpeg -v error -f lavfi -i color=c=red:s=320x240:r=24 -vf "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='lt(mod(t,1),0.5)'" -t 3 -threads 1 -c:v libx264 -profile:v baseline -level 3.0 -pix_fmt yuv420p -movflags +faststart -y "$work/assets/clip.mp4"
 "$bt/aapt2" link -I "$jarfile" --manifest "$root/AndroidManifest.xml" -A "$work/assets" -o "$work/unpacked.apk"
-javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java" "$root/HeldProof.java" "$root/ThemeUpgradeProof.java"
+javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d "$work/classes" "$root/Proof.java" "$root/HeldProof.java" "$root/ThemeUpgradeProof.java" "$root/DismissProof.java"
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$bt/d8" --min-api 30 --lib "$jarfile" --output "$work/dex" "$work/classes.jar"
 (cd "$work/dex" && zip -q "$work/unpacked.apk" classes.dex)
@@ -138,4 +138,31 @@ if [[ "$1" != --baseline-only ]]; then
   fresh_phase candidate-held
   if [[ "$expected_api" == 35 ]]; then fresh_phase candidate-feed; fi
   echo "VERIFIED signed install-over $oldver -> $newver (no clear/uninstall), external video trash in both entrypoints and photo cancel on API$expected_api AVD."
+  if [[ "${GALLERY_VERIFY_DISMISS76:-false}" == true ]]; then
+    # The legacy fixture has completed unchanged. Reset only this disposable
+    # AVD's Gallery package to install the exact prior public .76. From this
+    # baseline onward upgrade in place, maintaining UID, firstInstallTime and rows.
+    test "$expected_api" = 37
+    prior76="https://github.com/georg1995105-hash/android-gallery/releases/download/personal-v0.1.76/gallery-stable.apk"
+    curl -fsSL --retry 2 "$prior76" -o "$work/prior76.apk"
+    echo "27f1835dec10aa32bf2ac0d67e3c9b6a94248c734bb5f32281507c5dc49af30e  $work/prior76.apk" | sha256sum -c -
+    (cd "$work/verify" && python3 "$verify" "$work/prior76.apk")
+    adb uninstall "$app"; adb install -r "$work/prior76.apk"
+    test "$(android_version)" = 1000076
+    phase dismiss-seed
+    identity76="$(identity)"; test -n "$identity76"
+    fresh_phase old-dismiss
+    grep -qx 'INSTRUMENTATION_RESULT: dismiss_result=OPAQUE_BASELINE_PHOTO_VIDEO_UP_DOWN; ORIGINAL_BYTES' "$work/old-dismiss.log"
+    test "$(identity)" = "$identity76"
+    adb install -r "$candidate"
+    test "$(identity)" = "$identity76"
+    test "$(android_version)" = "$newver"
+    fresh_phase candidate-dismiss
+    grep -qx 'INSTRUMENTATION_RESULT: dismiss_result=LIVE_GRID_PHOTO_VIDEO_UP_DOWN; CANCEL_BACK; ORIGINAL_BYTES' "$work/candidate-dismiss.log"
+    test "$(identity)" = "$identity76"
+    mkdir -p "$GITHUB_WORKSPACE/gallery-dismiss-evidence"
+    adb pull /sdcard/Android/data/io.personal.gallery.fixture/files/gallery-proof/dismiss/. "$GITHUB_WORKSPACE/gallery-dismiss-evidence/"
+    test "$(find "$GITHUB_WORKSPACE/gallery-dismiss-evidence" -name '*-drag-held.png' -type f | wc -l)" = 8
+    echo "VERIFIED .76 -> $newver signed same-install reveal: actual old/new held frames, photo/video up/down, short cancel, Back, original bytes and unchanged UID/firstInstallTime"
+  fi
 fi

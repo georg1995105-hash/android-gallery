@@ -58,7 +58,7 @@ import kotlinx.coroutines.delay
  * новыми и изменёнными снимками; поиск идёт по уже готовой части.
  */
 @Composable
-fun SearchScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) {
+fun SearchScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit, active: Boolean = true) {
     val container = LocalAppContainer.current
     val indexer = container.searchIndex
     val library by container.media.library.collectAsStateWithLifecycle()
@@ -69,8 +69,8 @@ fun SearchScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, 
     val focus = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
 
-    BackHandler(onBack = onBack)
-    LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { focusRequester.requestFocus() } }
+    BackHandler(enabled = active, onBack = onBack)
+    LaunchedEffect(Unit) { if (active && query.isEmpty()) runCatching { focusRequester.requestFocus() } }
     // Поиск по мере ввода (с паузой) и по мере роста индекса.
     LaunchedEffect(query, index.indexed) {
         if (query.isBlank()) { ids = emptyList(); searched = false; return@LaunchedEffect }

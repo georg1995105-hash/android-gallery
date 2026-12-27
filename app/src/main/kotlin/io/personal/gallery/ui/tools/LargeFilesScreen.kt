@@ -28,14 +28,14 @@ import io.personal.gallery.ui.theme.GalleryColors
 
 /** «Крупные файлы»: та же сетка, выделение и удаление, от самых больших; размер под каждой миниатюрой. */
 @Composable
-fun LargeFilesScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit) {
+fun LargeFilesScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit, active: Boolean = true) {
     var kind by rememberSaveable { mutableStateOf(LargeKind.ALL) }
     // Size browsing and its preview do not need recognition. Give them CPU before background analysis.
     androidx.compose.runtime.DisposableEffect(Unit) {
         val resumeAnalysis = io.personal.gallery.data.smart.HeavyWork.begin()
         onDispose { resumeAnalysis() }
     }
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = active, onBack = onBack)
     MediaCollectionScreen(
         source = MediaSource.Large(kind),
         title = "Крупные файлы",

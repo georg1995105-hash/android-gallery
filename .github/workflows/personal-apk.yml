@@ -12,6 +12,10 @@ on:
         description: 'Also prove the current 0.1.69 stable and 0.1.75 private owner APK update-over; never exposes the private old APK'
         type: boolean
         default: false
+      verify_viewer_dismiss:
+        description: 'Prove real .76 to candidate swipe-dismiss frames on the same Android 17 installation before publication'
+        type: boolean
+        default: false
       private_recipient_certificate:
         description: 'Optional: base64 DER public certificate for encrypted APK delivery only'
         type: string
@@ -366,7 +370,16 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: GALLERY_AVD_API=37 GALLERY_EXPECTED_VERSION_CODE=$((1000000+GITHUB_RUN_NUMBER)) bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk"
+          script: GALLERY_VERIFY_DISMISS76=${{ inputs.verify_viewer_dismiss }} GALLERY_AVD_API=37 GALLERY_EXPECTED_VERSION_CODE=$((1000000+GITHUB_RUN_NUMBER)) bash tools/qa/owner-trash/run.sh "$RUNNER_TEMP/gallery-under-test/gallery-personal-$GITHUB_RUN_NUMBER.apk"
+
+      - name: Save synthetic old and new live-grid dismissal frames
+        if: inputs.verify_viewer_dismiss && success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gallery-dismiss-proof-${{ github.run_number }}
+          path: gallery-dismiss-evidence/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Save synthetic-only fixture diagnostics if this gate fails
         if: failure()
