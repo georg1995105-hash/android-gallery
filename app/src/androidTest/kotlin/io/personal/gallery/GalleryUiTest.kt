@@ -1,5 +1,8 @@
 package io.personal.gallery
 
+import androidx.activity.compose.setContent
+import androidx.media3.common.Player
+import io.personal.gallery.ui.viewer.VideoPage
 import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
@@ -272,8 +275,7 @@ class GalleryUiTest {
         org.junit.Assert.assertArrayEquals(before, resolver.openInputStream(uri)!!.use { it.readBytes() })
     }
 
-    @Test
-    fun videoLoopsWithHiddenChromeAndCompactActions() {
+    private fun withSyntheticViewerVideo(block: (Uri) -> Unit) {
         val clip = java.io.File.createTempFile("viewer-loop-", ".mp4", compose.activity.cacheDir)
         var ownedUri: Uri? = null
         try {
@@ -289,56 +291,94 @@ class GalleryUiTest {
             ownedUri = uri
             requireNotNull(resolver.openOutputStream(uri)).use { output -> clip.inputStream().use { it.copyTo(output) } }
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            val tile = "media_" + ContentUris.parseId(uri)
-            compose.waitUntil(20_000) { compose.onAllNodesWithTag(tile).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag(tile).performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithTag("video_seek").fetchSemanticsNodes().isNotEmpty() }
-            assertOrdinaryViewerControls()
-            fun fraction() = compose.onAllNodesWithTag("video_seek").fetchSemanticsNodes().firstOrNull()
-                ?.config?.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current ?: -1f
-            fun revealIfHidden() {
-                if (compose.onAllNodesWithTag("video_play_pause").fetchSemanticsNodes().isEmpty()) {
-                    compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .32f, height * .48f)) }
-                }
-            }
-            fun playing() = compose.onAllNodesWithTag("video_play_pause").fetchSemanticsNodes().firstOrNull()
-                ?.config?.getOrNull(SemanticsProperties.ContentDescription)?.contains("Пауза") == true
-            // Wait for the native decoder/audio clock, independent of the Compose animation clock.
-            compose.waitUntil(12_000) { revealIfHidden(); playing() }
-            compose.onNodeWithTag("video_seek").performSemanticsAction(SemanticsActions.SetProgress) { it(0.73f) }
-            compose.waitUntil(2_000) { fraction() in 0.60f..1f }
-            // The test rule virtualizes LaunchedEffect.delay. Drive that clock explicitly;
-            // wall-clock sleeps below are only for the native Media3 timeline.
-            val timerStart = compose.mainClock.currentTime
-            compose.mainClock.advanceTimeBy(2_100)
-            compose.waitForIdle()
-            compose.mainClock.advanceTimeBy(400)
-            compose.waitForIdle()
-            android.util.Log.i("ViewerLoopQA", "UI auto-hide clock delta=" + (compose.mainClock.currentTime - timerStart))
-            compose.onNodeWithTag("viewer_tools").assertDoesNotExist()
-            val quietUntil = android.os.SystemClock.elapsedRealtime() + 6_700
-            while (android.os.SystemClock.elapsedRealtime() < quietUntil) {
-                compose.onNodeWithTag("viewer_tools").assertDoesNotExist()
-                compose.onNodeWithTag("video_play_pause").assertDoesNotExist()
-                android.os.SystemClock.sleep(120)
-            }
-            // The seek bar is intentionally absent during repeat. Reveal it only after the clean interval.
-            // A stopped-at-end player cannot pass: it must still be playing below the pre-loop position.
-            compose.waitUntil(10_000) { revealIfHidden(); playing() && fraction() in 0f..0.59f }
-            android.util.Log.i("ViewerLoopQA", "repeated after quiet interval; playing=true fraction=" + fraction())
-            compose.onNodeWithTag("viewer_menu_info").performClick()
-            compose.onNodeWithTag("info_sheet").assertExists()
-            compose.onNodeWithTag("viewer_menu_tracks").assertExists()
-            // Physical Back reaches a modal window before the activity's Back dispatcher.
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            compose.waitUntil(3_000) { compose.onAllNodesWithTag("info_sheet").fetchSemanticsNodes().isEmpty() }
-            compose.onNodeWithTag("viewer").assertExists()
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            compose.waitUntil(3_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+            block(uri)
         } finally {
             ownedUri?.let { resolver.delete(it, null, null) }
             clip.delete()
         }
+    }
+
+    @Test
+    fun videoLoopsWithHiddenChromeAndCompactActions() = withSyntheticViewerVideo { uri ->
+        val tile = "media_" + ContentUris.parseId(uri)
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag(tile).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(tile).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("video_seek").fetchSemanticsNodes().isNotEmpty() }
+        assertOrdinaryViewerControls()
+        compose.onNodeWithTag("video_seek").performSemanticsAction(SemanticsActions.SetProgress) { it(0.73f) }
+        compose.waitUntil(2_000) {
+            val f = compose.onAllNodesWithTag("video_seek").fetchSemanticsNodes().firstOrNull()
+                ?.config?.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current ?: -1f
+            f in 0.6f..1f
+        }
+        compose.mainClock.advanceTimeBy(2_100)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithTag("viewer_tools").assertDoesNotExist()
+        val until = android.os.SystemClock.elapsedRealtime() + 6_700
+        while (android.os.SystemClock.elapsedRealtime() < until) {
+            compose.onNodeWithTag("viewer_tools").assertDoesNotExist()
+            compose.onNodeWithTag("video_play_pause").assertDoesNotExist()
+            android.os.SystemClock.sleep(120)
+        }
+        // Exactly one tap, never generate input inside a polling predicate: the production
+        // gesture detector intentionally interprets rapid pairs as seek or playback controls.
+        compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .32f, height * .48f)) }
+        compose.mainClock.advanceTimeBy(450)
+        compose.waitUntil(2_000) { compose.onAllNodesWithTag("viewer_menu_info").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("viewer_menu_info").performClick()
+        compose.onNodeWithTag("info_sheet").assertExists()
+        compose.onNodeWithTag("viewer_menu_tracks").assertExists()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("info_sheet").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("viewer").assertExists()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun sameViewerPlayerEmitsTwoNativeRepeatTransitions() = withSyntheticViewerVideo { uri ->
+        val item = io.personal.gallery.core.MediaItem(
+            id = ContentUris.parseId(uri), volume = MediaStore.getVolumeName(uri),
+            isVideo = true, mimeType = "video/mp4", displayName = "gallery-qa-loop.mp4",
+            sortTimeMs = 0, dateSource = io.personal.gallery.core.DateSource.ADDED, dateModifiedSec = 0,
+            durationMs = TestVideo.DURATION_US / 1000, width = TestVideo.WIDTH, height = TestVideo.HEIGHT,
+            orientation = 0, sizeBytes = 0, bucketId = 0, bucketName = null, relativePath = null,
+        )
+        val repeats = java.util.concurrent.CountDownLatch(2)
+        val instances = java.util.concurrent.atomic.AtomicInteger()
+        val earlyRelease = java.util.concurrent.atomic.AtomicBoolean()
+        val unsolicitedControls = java.util.concurrent.atomic.AtomicInteger()
+        val wraps = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val observer = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) repeats.countDown()
+            }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && newPosition.positionMs + 200 < oldPosition.positionMs)
+                    wraps += "${oldPosition.positionMs}->${newPosition.positionMs}"
+            }
+        }
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                VideoPage(item = item, isCurrent = true, controlsVisible = false,
+                    onToggleControls = { unsolicitedControls.incrementAndGet() }, onInteraction = {},
+                    onHoldControls = {}, onPlayer = { player ->
+                        if (player != null) {
+                            instances.incrementAndGet()
+                            player.addListener(observer)
+                        } else if (repeats.count > 0) earlyRelease.set(true)
+                    })
+            }
+        }
+        // Passive observer of the actual VideoPage-created ExoPlayer/native media clock.
+        // No seek/play calls or fake transitions; no dependency on overlay visibility.
+        assertTrue("Two native REPEAT transitions; observed wraps: " + wraps, repeats.await(25, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(1, instances.get())
+        assertTrue("No release at a loop", !earlyRelease.get())
+        assertTrue("Native position wrapped", wraps.isNotEmpty())
+        assertEquals(0, unsolicitedControls.get())
+        android.util.Log.i("ViewerLoopQA", "samePlayer=1 nativeRepeats=2 positions=" + wraps + " unsolicitedControls=0")
     }
 
     @Test
