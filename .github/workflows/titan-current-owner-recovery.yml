@@ -1,0 +1,154 @@
+name: Gallery 0.1.76 exact signed current upgrade recovery
+on:
+  push:
+    branches: ['owner-delivery/titan-76-recovery']
+permissions:
+  contents: read
+jobs:
+  prepare-current-owner-baseline:
+    # Private draft visibility needs the ephemeral existing release-role token.
+    # This bounded job never checks out app code, reads signing secrets or writes releases.
+    if: github.repository == 'georg1995105-hash/android-gallery' && github.ref == 'refs/heads/owner-delivery/titan-76-recovery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Seal the exact private owner .75 APK to the unprivileged verifier's disposable cert
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/current-baseline-writer"
+          mkdir "$dir"
+          trap 'rm -f -- "$dir"/owner.apk "$dir"/recipient.pem "$dir"/recipient.der "$dir"/certificate.zip' EXIT
+          # Never produce plaintext artifacts. The verifier's public certificate is the only handoff.
+          for attempt in $(seq 1 36); do
+            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="gallery-current-recipient-'$GITHUB_RUN_ID'" and .expired==false) | [.id,.digest] | @tsv')
+            if [[ -n "$info" ]]; then break; fi
+            sleep 10
+          done
+          read -r id digest <<< "$info"
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$dir/certificate.zip"
+          echo "${digest#sha256:}  $dir/certificate.zip" | sha256sum -c -
+          test "$(unzip -Z1 "$dir/certificate.zip")" = recipient.der
+          unzip -p "$dir/certificate.zip" recipient.der > "$dir/recipient.der"
+          test "$(wc -c < "$dir/recipient.der")" -lt 4096
+          openssl x509 -inform DER -in "$dir/recipient.der" -out "$dir/recipient.pem"
+          openssl x509 -in "$dir/recipient.pem" -noout -checkend 1800 -subject | grep -F 'Gallery current upgrade proof'
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/953349171" -H 'Accept: application/octet-stream' > "$dir/owner.apk"
+          echo "7d69ed2b801807fcf854ae50260302b65793b42df1c2c7ece2c159f4185a815f  $dir/owner.apk" | sha256sum -c -
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$dir/owner.apk" -out "$dir/owner.apk.cms" "$dir/recipient.pem"
+      - name: Deliver only the sealed old APK to the verifier
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gallery-current-sealed-${{ github.run_id }}
+          path: ${{ runner.temp }}/current-baseline-writer/owner.apk.cms
+          retention-days: 1
+          if-no-files-found: error
+      - name: Remove disposable encrypted transfer file
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/current-baseline-writer/owner.apk.cms"
+
+  current-signed-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Create ephemeral recipient for the current private APK upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/current-baseline-proof"
+          mkdir "$dir"
+          openssl req -x509 -newkey rsa:3072 -nodes -days 1 -subj '/CN=Gallery current upgrade proof' -keyout "$dir/recipient.key" -out "$dir/recipient.pem" >/dev/null 2>&1
+          openssl x509 -in "$dir/recipient.pem" -outform DER -out "$dir/recipient.der"
+      - name: Expose only the public verification certificate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gallery-current-recipient-${{ github.run_id }}
+          path: ${{ runner.temp }}/current-baseline-proof/recipient.der
+          retention-days: 1
+          if-no-files-found: error
+      - name: Obtain exact signed older current APKs without exposing the private draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/current-baseline-proof"
+          trap 'rm -f -- "$dir"/recipient.key "$dir"/recipient.pem "$dir"/recipient.der "$dir"/sealed.zip "$dir"/owner.apk.cms' EXIT
+          curl -fsSL --retry 2 'https://github.com/georg1995105-hash/android-gallery/releases/download/personal-v0.1.69/gallery-stable.apk' -o "$dir/stable69.apk"
+          echo "c5fc422a7b3ffdc0377d78072be373f6eca4f420cb4cfbb92b144de09088f335  $dir/stable69.apk" | sha256sum -c -
+          for attempt in $(seq 1 42); do
+            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="gallery-current-sealed-'$GITHUB_RUN_ID'" and .expired==false) | [.id,.digest] | @tsv')
+            if [[ -n "$info" ]]; then break; fi
+            sleep 10
+          done
+          read -r id digest <<< "$info"
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$dir/sealed.zip"
+          echo "${digest#sha256:}  $dir/sealed.zip" | sha256sum -c -
+          test "$(unzip -Z1 "$dir/sealed.zip")" = owner.apk.cms
+          unzip -p "$dir/sealed.zip" owner.apk.cms > "$dir/owner.apk.cms"
+          openssl cms -decrypt -binary -inform DER -in "$dir/owner.apk.cms" -recip "$dir/recipient.pem" -inkey "$dir/recipient.key" -out "$dir/manual75.apk"
+          echo "7d69ed2b801807fcf854ae50260302b65793b42df1c2c7ece2c159f4185a815f  $dir/manual75.apk" | sha256sum -c -
+
+      - name: Download only the already-signed candidate held out of stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 'https://github.com/georg1995105-hash/android-gallery/releases/download/personal-v0.1.76/gallery-stable.apk' -o "$RUNNER_TEMP/current-baseline-proof/signed76.apk"
+          echo "27f1835dec10aa32bf2ac0d67e3c9b6a94248c734bb5f32281507c5dc49af30e  $RUNNER_TEMP/current-baseline-proof/signed76.apk" | sha256sum -c -
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get -qy update && sudo apt-get -qy install --no-install-recommends ffmpeg; fi
+      - name: Independently prove both exact owner updates and real system Back on the signed candidate
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/qa/owner-trash/run-missing-current-proof.sh "$RUNNER_TEMP/current-baseline-proof/signed76.apk" 1000076 "$RUNNER_TEMP/current-baseline-proof/stable69.apk" "$RUNNER_TEMP/current-baseline-proof/manual75.apk"
+      - name: Required actual receipt check; fails if either scenario was skipped
+        shell: bash
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/gallery-current-signed-proof.log"
+          test -s "$p"
+          grep -F 'VERIFIED_CURRENT_OWNER_UPGRADE_69_TO_1000076:' "$p"
+          grep -F 'VERIFIED_CURRENT_OWNER_UPGRADE_75_TO_1000076:' "$p"
+          grep -F 'INSTRUMENTATION_RESULT: current_viewer_back=one physical Back closed actual details window' "$p"
+          echo "27f1835dec10aa32bf2ac0d67e3c9b6a94248c734bb5f32281507c5dc49af30e  $RUNNER_TEMP/current-baseline-proof/signed76.apk" | sha256sum -c -
+          echo EXACT_SIGNED_76_CURRENT_OWNER_GATE_PASSED
+      - name: Remove all private/materialized APKs and disposable proof keys
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/current-baseline-proof/"{recipient.key,recipient.pem,recipient.der,sealed.zip,owner.apk.cms,stable69.apk,manual75.apk,signed76.apk}
+      - name: Save synthetic-only failure evidence
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gallery-current-recovery-synthetic-failure
+          path: gallery-qa-failure/
+          if-no-files-found: ignore
+          retention-days: 3
