@@ -74,6 +74,7 @@ import io.personal.gallery.ui.nav.Overlay
 import io.personal.gallery.ui.nav.Tab
 import io.personal.gallery.ui.settings.SettingsScreen
 import io.personal.gallery.ui.theme.GalleryColors
+import io.personal.gallery.ui.theme.managementBackdrop
 import io.personal.gallery.ui.viewer.ViewerScreen
 
 private val overlaySaver = listSaver<SnapshotStateList<Overlay>, Overlay>(
@@ -196,7 +197,7 @@ fun GalleryRoot(
             }
         }
 
-        Box(Modifier.fillMaxSize().background(GalleryColors.Background)) {
+        Box(Modifier.fillMaxSize().managementBackdrop()) {
             val covered = overlays.isNotEmpty()
             // Register the tab fallback before composing tab contents, so inner album, folder
             // and selection callbacks always take priority, also after state restoration.
@@ -246,7 +247,7 @@ fun GalleryRoot(
                 Modifier
                     .fillMaxSize()
                     // Слой непрозрачен: экраны без своего фона («Поиск», «Крупные файлы») не просвечивают вкладку под ними.
-                    .background(GalleryColors.Background)
+                    .managementBackdrop()
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
             ) {
                 when (top) {

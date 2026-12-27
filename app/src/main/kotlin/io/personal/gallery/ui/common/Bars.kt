@@ -88,7 +88,6 @@ fun TitleBar(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(GalleryColors.Background)
             .statusBarsPadding()
             .heightIn(min = 52.dp)
             .padding(horizontal = 6.dp),
@@ -175,7 +174,6 @@ fun SelectionBar(count: Int, onClose: () -> Unit, secondaryActions: List<Selecti
     Row(
         Modifier
             .fillMaxWidth()
-            .background(GalleryColors.Background)
             .statusBarsPadding()
             .heightIn(min = 52.dp)
             .padding(horizontal = 6.dp),
@@ -217,39 +215,26 @@ private fun Tab.icon(selected: Boolean): ImageVector = when (this) {
 fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center) {
-        // Preserve the approved floating geometry and ink, but draw one
-        // static plate like the pre-redesign bar. No separate blurred/shadow
-        // graphics layer is allocated during the first visible frame.
-        // Paint shape/ink/edge directly: no clipping graphics layer either.
+        val palette = GalleryColors.current
         Box(Modifier.widthIn(max = 620.dp).fillMaxWidth()
-            .background(MatteBento.floating.base, MatteBento.navigationRadius)
-            .background(MatteBento.floating.fill, MatteBento.navigationRadius)
-            .border(.75.dp, MatteBento.floating.edge, MatteBento.navigationRadius)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal=5.dp,vertical=3.dp).testTag("bottom_bar"),
+            .matteBento(MatteBento.floating, MatteBento.navigationRadius)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 3.dp).testTag("bottom_bar"),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {
                 Tab.entries.forEach { tab ->
                     val selected = tab == current
+                    val shape = RoundedCornerShape(20.dp)
                     val color by androidx.compose.animation.animateColorAsState(
-                        if (selected) GalleryColors.Accent else GalleryColors.SecondaryText,
-                        animationSpec=androidx.compose.animation.core.tween(120),label="navigationColor")
-                    val emphasis by androidx.compose.animation.core.animateFloatAsState(
-                        if(selected) 1f else 0f, animationSpec=androidx.compose.animation.core.tween(135), label="navigationSelection")
-                    Column(
-                        Modifier.weight(1f).heightIn(min=53.dp).clip(RoundedCornerShape(20.dp))
-                            .background(GalleryColors.Accent.copy(alpha=.09f*emphasis))
-                            .selectable(selected=selected, role=Role.Tab,onClick={ onSelect(tab) })
-                            .semantics { contentDescription=tab.title }.testTag("tab_${tab.name.lowercase()}")
-                            .padding(vertical=4.dp),
-                        horizontalAlignment=Alignment.CenterHorizontally,
-                        verticalArrangement=Arrangement.Center,
+                        if (selected) palette.selectedInk else GalleryColors.SecondaryText,
+                        animationSpec = androidx.compose.animation.core.tween(120), label = "navigationColor")
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
+                            .then(if (selected) Modifier.background(palette.selected).border(1.dp, palette.selectedEdge, shape) else Modifier)
+                            .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab) })
+                            .semantics { contentDescription = tab.title }.testTag("tab_${tab.name.lowercase()}"),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(tab.icon(selected), contentDescription=null,tint=color, modifier=Modifier.size(22.dp))
-                        Spacer(Modifier.height(3.dp))
-                        Text(tab.title,color=color,fontSize=11.sp,fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Box(Modifier.padding(top=3.dp).size(12.dp,2.dp)
-                            .background(GalleryColors.Accent.copy(alpha=emphasis),RoundedCornerShape(1.dp)))
+                        Icon(tab.icon(selected), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
                     }
                 }
             }

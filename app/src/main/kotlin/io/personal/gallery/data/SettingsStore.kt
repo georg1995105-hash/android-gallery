@@ -1,6 +1,8 @@
 package io.personal.gallery.data
 
 import android.content.Context
+import io.personal.gallery.ui.theme.GalleryColors
+import io.personal.gallery.ui.theme.ManagementTheme
 import androidx.core.content.edit
 import io.personal.gallery.core.GridProfile
 import io.personal.gallery.core.FolderVisit
@@ -23,6 +25,15 @@ enum class ViewerTool(val label: String) {
 /** Небольшие настройки интерфейса. Хранятся только локально. */
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    // The earlier app had a fixed graphite theme, without a saved selection.
+    // Accept named legacy selections if present; never modify unrelated settings.
+    init { GalleryColors.select(ManagementTheme.decode(prefs.getString("theme", null))) }
+
+    fun setTheme(value: ManagementTheme) {
+        prefs.edit { putString("theme", value.key) }
+        GalleryColors.select(value)
+    }
 
     private val _viewerTools = MutableStateFlow(ViewerTool.decode(prefs.getString("viewer_tools_order", null)))
     val viewerTools: StateFlow<List<ViewerTool>> = _viewerTools

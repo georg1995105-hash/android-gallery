@@ -1,22 +1,64 @@
 {
-  "design_name": "Gallery graphite, inspired by user's Google Gallery reference",
-  "reference_is_visual_only": true,
-  "theme": "dark",
-  "colors": {
-    "background": "#202124",
-    "surface": "#26272B",
-    "surfaceElevated": "#303134",
-    "navigation": "#303134",
-    "primaryText": "#E8EAED",
-    "secondaryText": "#BDC1C6",
-    "mutedText": "#9AA0A6",
-    "accent": "#8AB4F8",
-    "accentStrong": "#5F9EFF",
-    "selectionOverlay": "#2B66B580",
-    "divider": "#3C4043",
-    "danger": "#F28B82"
+  "source": {
+    "repo": "georg1995105-hash/Upravlenie",
+    "ref": "7d9eb161d37a7c434bfa5389825cef8fdc883fab",
+    "tokens": "android/src/skin.css",
+    "names": "android/src/Art.tsx"
   },
-  "spacing_dp": {"thumbnail_gap": 2, "screen_horizontal": 12, "header_vertical": 10, "bottom_nav_height_min": 64, "touch_target_min": 48},
-  "typography": "Android system/Roboto with system font-scale support",
-  "note": "Tokens are design targets, visually verify in device dark mode; never turn overall UI pure black or white"
+  "default": "taiga",
+  "themes": {
+    "taiga": {
+      "name": "Хвоя",
+      "background": [
+        "#08462e",
+        "#092f27",
+        "#0e1e25"
+      ],
+      "surface": "#0f3029",
+      "glass": "#08211c",
+      "accent": "#58f09a"
+    },
+    "tide": {
+      "name": "Прилив",
+      "background": [
+        "#0f4388",
+        "#0e2a57",
+        "#0f1a33"
+      ],
+      "surface": "#122749",
+      "glass": "#091b3c",
+      "accent": "#5edaff"
+    },
+    "iris": {
+      "name": "Янтарь",
+      "background": [
+        "#603215",
+        "#3a231b",
+        "#211921"
+      ],
+      "surface": "#3c2923",
+      "glass": "#2c1c16",
+      "accent": "#ffc15c"
+    },
+    "stone": {
+      "name": "Графит",
+      "background": [
+        "#273546",
+        "#19202a",
+        "#15181f"
+      ],
+      "surface": "#202832",
+      "glass": "#202832",
+      "accent": "#a9c4fa"
+    }
+  },
+  "spacing_dp": {
+    "thumbnail_gap": 2,
+    "screen_horizontal": 12,
+    "header_vertical": 10,
+    "bottom_nav_touch_target_min": 48,
+    "viewer_bottom_gap_above_safe_inset": 9
+  },
+  "viewer": "Neutral media background; themed, dense 96% matte tools and safe drawing insets; 2s video and 3s photo chrome timeout.",
+  "typography": "Android system typography and font scaling retained"
 }

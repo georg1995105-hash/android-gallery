@@ -284,7 +284,7 @@ fun VideoPage(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(bottom = 58.dp, start = 16.dp, end = 16.dp),
+                    .padding(bottom = 63.dp, start = 16.dp, end = 16.dp),
             ) {
                 PlaybackSeekBar(
                     player = player,

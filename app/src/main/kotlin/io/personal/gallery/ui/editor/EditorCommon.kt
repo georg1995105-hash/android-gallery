@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.personal.gallery.ui.theme.GalleryColors
+import io.personal.gallery.ui.theme.managementBackdrop
 
 /** Палитра для набросков и текста. */
 val EditorPalette: List<Int> = listOf(
@@ -88,7 +89,7 @@ fun EditorTopBar(onCancel: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean,
         Button(
             onClick = onSave,
             enabled = saveEnabled,
-            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.AccentStrong, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(containerColor = GalleryColors.AccentStrong, contentColor = GalleryColors.OnAccent),
             shape = RoundedCornerShape(20.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             modifier = Modifier.padding(end = 4.dp).testTag("editor_save"),
@@ -158,7 +159,7 @@ fun EditorScaffold(
     tools: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxSize().background(GalleryColors.Background)) {
+    BoxWithConstraints(modifier.fillMaxSize().managementBackdrop()) {
         val side = maxWidth > maxHeight && maxHeight < 520.dp
         val sideWidth = minOf(360.dp, maxWidth * 0.42f)
         if (side) {

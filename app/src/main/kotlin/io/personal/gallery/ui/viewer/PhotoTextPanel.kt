@@ -179,7 +179,7 @@ internal fun PhotoSelectionOverlay(
             .coerceIn(0,(viewport.height-heightPx).coerceAtLeast(0))
         androidx.compose.material3.Surface(
             modifier=Modifier.offset{IntOffset(x,y)}.widthIn(max=272.dp).height(46.dp),
-            color=Color(0xFF2A2A2A),shape=androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+            color=io.personal.gallery.ui.theme.GalleryColors.Surface,shape=androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
             shadowElevation=6.dp
         ){
             Row(horizontalArrangement=Arrangement.Center,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){

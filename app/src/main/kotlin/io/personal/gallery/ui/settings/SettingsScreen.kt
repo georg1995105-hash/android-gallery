@@ -1,5 +1,11 @@
 package io.personal.gallery.ui.settings
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +55,9 @@ import io.personal.gallery.BuildConfig
 import io.personal.gallery.ui.common.LocalAppContainer
 import io.personal.gallery.ui.common.TitleBar
 import io.personal.gallery.ui.theme.GalleryColors
+import io.personal.gallery.ui.theme.ManagementTheme
+import io.personal.gallery.ui.theme.palette
+import io.personal.gallery.ui.theme.managementBackdrop
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
@@ -56,7 +65,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val homeHold by container.settings.holdPreviewHome.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
 
-    Column(Modifier.fillMaxSize().background(GalleryColors.Background).testTag("settings")) {
+    Column(Modifier.fillMaxSize().managementBackdrop().testTag("settings")) {
         TitleBar(title = "Настройки", onBack = onBack)
         Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
         Column(
@@ -65,6 +74,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(horizontal = 11.dp, vertical = 3.dp),
         ) {
+            SectionTitle("Оформление")
+            ThemeOptions(selected = GalleryColors.theme, onSelect = container.settings::setTheme)
             SectionTitle("Удобство")
             BentoPair(280.dp, first = { tile ->
                 SettingsTile(tile, MatteBento.frost) {
@@ -102,6 +113,39 @@ fun SettingsScreen(onBack: () -> Unit) {
 
         }
         }
+    }
+}
+
+/** Live miniatures of the actual four palettes, not a second independent colour list. */
+@Composable
+private fun ThemeOptions(selected: ManagementTheme, onSelect: (ManagementTheme) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ManagementTheme.entries.chunked(2).forEach { pair ->
+            BentoPair(145.dp, first = { modifier -> ThemeTile(modifier, pair[0], selected == pair[0], onSelect) },
+                second = { modifier -> ThemeTile(modifier, pair[1], selected == pair[1], onSelect) })
+        }
+    }
+}
+
+@Composable
+private fun ThemeTile(modifier: Modifier, theme: ManagementTheme, active: Boolean, onSelect: (ManagementTheme) -> Unit) {
+    val p = palette(theme)
+    val shape = RoundedCornerShape(18.dp)
+    Column(modifier.clip(shape).background(p.backdrop)
+        .border(if(active) 2.dp else 1.dp, if(active) p.accent else Color(0x28FFFFFF), shape)
+        .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(theme) })
+        .testTag("theme_${theme.key}").padding(9.dp)) {
+        Box(Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(11.dp))
+            .background(p.cardBase).background(p.cardFill).border(1.dp, p.cardEdge, RoundedCornerShape(11.dp))
+            .padding(9.dp), contentAlignment=Alignment.CenterStart) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.height(20.dp).widthIn(min = 31.dp).background(p.accentBrush,RoundedCornerShape(8.dp)))
+                Box(Modifier.height(20.dp).widthIn(min = 16.dp).background(p.selected,RoundedCornerShape(8.dp)))
+            }
+            if(active) Text("✓", modifier = Modifier.align(Alignment.TopEnd), color = p.accent, fontWeight=FontWeight.Bold)
+        }
+        Text(theme.title, color=p.foreground,fontSize=15.sp,fontWeight=FontWeight.Medium,modifier=Modifier.padding(top=6.dp))
+        Text(theme.detail,color=p.secondary,fontSize=11.sp)
     }
 }
 

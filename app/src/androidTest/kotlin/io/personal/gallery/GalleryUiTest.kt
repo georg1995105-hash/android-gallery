@@ -81,6 +81,92 @@ class GalleryUiTest {
     }
 
     @Test
+    fun managementThemesActuallyRenderWithCompactBars() {
+        compose.onNodeWithTag("tab_photos").performClick()
+        waitForGrid()
+        val starting = io.personal.gallery.ui.theme.GalleryColors.theme
+        val expected = listOf("taiga" to 0x0F3029, "tide" to 0x122749, "iris" to 0x3C2923, "stone" to 0x27323F)
+        val seen = mutableSetOf<Int>()
+        val density = compose.activity.resources.displayMetrics.density
+        fun distance(color: Int, ref: Int) = kotlin.math.abs(Color.red(color)-Color.red(ref)) +
+            kotlin.math.abs(Color.green(color)-Color.green(ref)) + kotlin.math.abs(Color.blue(color)-Color.blue(ref))
+        try {
+            for ((key, panel) in expected) {
+                compose.onNodeWithTag("open_settings").performClick()
+                compose.onNodeWithTag("theme_$key").performClick()
+                compose.waitForIdle()
+                assertEquals(true, compose.onNodeWithTag("theme_$key").fetchSemanticsNode().config
+                    .getOrNull(SemanticsProperties.Selected))
+                assertEquals(key, compose.activity.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                    .getString("theme",null))
+                captureSyntheticLayout("theme-$key-settings.png")
+                back()
+                val nav = compose.onNodeWithTag("bottom_bar")
+                val bounds = nav.fetchSemanticsNode().boundsInRoot
+                val tabs = listOf("photos", "folders", "favorites", "trash").map { name ->
+                    val n = compose.onNodeWithTag("tab_$name").fetchSemanticsNode()
+                    assertEquals(null, n.config.getOrNull(SemanticsProperties.Text))
+                    assertTrue(!n.config.getOrNull(SemanticsProperties.ContentDescription).isNullOrEmpty())
+                    assertTrue("Minimum accessible tap height/width", n.boundsInRoot.height >= 48*density-1 &&
+                        n.boundsInRoot.width >= 48*density-1)
+                    n.boundsInRoot
+                }
+                assertTrue("Icon-only navigation compact: $bounds", bounds.height <= 56*density)
+                assertTrue(tabs.all { kotlin.math.abs(it.center.y - bounds.center.y) <= 1f })
+                val b = nav.captureToImage().asAndroidBitmap()
+                val c = b.getPixel((b.width*.375f).toInt(), (b.height*.18f).toInt())
+                assertTrue("Wrong rendered palette $key: #${Integer.toHexString(c)}", distance(c,panel)<65)
+                seen += c
+                saveQualityEvidence("theme-$key-nav.png",b)
+                captureSyntheticLayout("theme-$key-home.png")
+            }
+            assertEquals("All four actual rendered themes differ",4,seen.size)
+            // Saved theme survives an Activity restart without modifying media.
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag("tab_photos").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("stone", io.personal.gallery.ui.theme.GalleryColors.theme.key)
+            waitForGrid()
+            val id = if (compose.onAllNodesWithTag("media_${fixtureIds.first()}").fetchSemanticsNodes().isNotEmpty())
+                fixtureIds.first() else fixtureIds.last()
+            compose.onNodeWithTag("media_$id").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_tools").fetchSemanticsNodes().isNotEmpty() }
+            val tools = compose.onNodeWithTag("viewer_tools")
+            val b = tools.captureToImage().asAndroidBitmap()
+            val color = b.getPixel((b.width*.25f).toInt(), (b.height*.22f).toInt())
+            assertTrue("Viewer plate must remain dark over photo: #${Integer.toHexString(color)}",
+                maxOf(Color.red(color),Color.green(color),Color.blue(color)) < 90)
+            assertTrue("Viewer action size must not grow", tools.fetchSemanticsNode().boundsInRoot.height <= 49*density)
+            saveQualityEvidence("theme-viewer-matte.png",b)
+            captureSyntheticLayout("theme-viewer-full.png")
+            compose.onNodeWithTag("viewer_menu_info").performClick()
+            compose.onNodeWithTag("info_sheet").assertExists()
+            captureSyntheticLayout("theme-viewer-info.png")
+            back()
+            back()
+            android.util.Log.i("GalleryThemeQA","four distinct actual painted nav colors; no visible labels; 48dp touch targets; persisted; matte viewer and details checked")
+        } finally {
+            compose.activityRule.scenario.onActivity { (it.application as GalleryApp).container.settings.setTheme(starting) }
+        }
+    }
+
+    @Test
+    fun videoTimelineDoesNotOverlapRaisedMatteBar() = withSyntheticViewerVideo { uri ->
+        val tile = "media_" + ContentUris.parseId(uri)
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag(tile).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(tile).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("video_seek").fetchSemanticsNodes().isNotEmpty() }
+        val controls = compose.onNodeWithTag("viewer_tools").fetchSemanticsNode().boundsInRoot
+        val play = compose.onNodeWithTag("video_play_pause").fetchSemanticsNode().boundsInRoot
+        val seek = compose.onNodeWithTag("video_seek").fetchSemanticsNode().boundsInRoot
+        val density = compose.activity.resources.displayMetrics.density
+        assertTrue("Timeline/Play hit targets overlap the raised actions", maxOf(play.bottom,seek.bottom)<=controls.top+1)
+        assertTrue("Compact controls", controls.height <= 49*density)
+        compose.onNodeWithTag("viewer_back").assertDoesNotExist()
+        back()
+        android.util.Log.i("GalleryThemeQA","Raised dense bar leaves timeline and play/pause hit targets disjoint")
+    }
+
+    @Test
     fun mainScreenHasFourTabsAndNoSearch() {
         waitForGrid()
         compose.onNodeWithText("Галерея").assertExists()

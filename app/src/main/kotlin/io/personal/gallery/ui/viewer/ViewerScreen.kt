@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -202,10 +203,11 @@ fun ViewerScreen(
             Row(
                 Modifier
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 9.dp)
                     .widthIn(max = 400.dp)
                     .fillMaxWidth()
-                    .background(Color(0xB820252B), RoundedCornerShape(22.dp))
+                    .background(GalleryColors.ViewerControls, RoundedCornerShape(22.dp))
+                    .border(1.dp, Color.White.copy(alpha=.28f), RoundedCornerShape(22.dp))
                     .testTag("viewer_tools"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,

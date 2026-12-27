@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import io.personal.gallery.ui.theme.GalleryColors
 
 // Matte plates remain readable without altering the media behind them.
-private val ModalBase = MatteBento.graphite.base
+
 
 /** Shared system-sized Material dialog, retaining native focus/back/semantics and all
  * callers' original confirmation/cancellation handlers. */
@@ -43,7 +43,7 @@ fun GalleryDialog(
         dismissButton = dismissButton,
         title = title,
         text = text,
-        modifier = modifier.matteBento(MatteBento.floating, shape),
+        modifier = modifier.matteBento(MatteBento.modal, shape),
         shape = shape,
         containerColor = Color.Transparent,
         titleContentColor = GalleryColors.PrimaryText,
@@ -65,7 +65,7 @@ fun GallerySheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.
         // Material applies sheet positioning after the caller modifier. Clipping
         // that outer layer would hide the translated rows on short sheets.
         shape = shape,
-        containerColor = ModalBase,
+        containerColor = GalleryColors.current.panel,
         contentColor = GalleryColors.PrimaryText,
         tonalElevation = 0.dp,
         // Keep the sheet's built-in swipe/back/outside dismissal and safe
