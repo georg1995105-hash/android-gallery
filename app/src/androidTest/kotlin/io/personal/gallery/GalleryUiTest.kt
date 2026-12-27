@@ -366,6 +366,7 @@ class GalleryUiTest {
                     onHoldControls = {}, onPlayer = { player ->
                         if (player != null) {
                             instances.incrementAndGet()
+                            android.util.Log.i("ViewerLoopQA", "real VideoPage mounted; native repeatMode=" + player.repeatMode)
                             player.addListener(observer)
                         } else if (repeats.count > 0) earlyRelease.set(true)
                     })
@@ -373,7 +374,12 @@ class GalleryUiTest {
         }
         // Passive observer of the actual VideoPage-created ExoPlayer/native media clock.
         // No seek/play calls or fake transitions; no dependency on overlay visibility.
-        assertTrue("Two native REPEAT transitions; observed wraps: " + wraps, repeats.await(25, java.util.concurrent.TimeUnit.SECONDS))
+        // setContent schedules a Compose frame. Blocking the rule thread on CountDownLatch
+        // before that frame means the real player is never created. Keep rendering while observing.
+        compose.mainClock.advanceTimeBy(250)
+        compose.waitForIdle()
+        compose.waitUntil(7_000) { instances.get() == 1 }
+        compose.waitUntil(25_000) { repeats.count == 0L }
         assertEquals(1, instances.get())
         assertTrue("No release at a loop", !earlyRelease.get())
         assertTrue("Native position wrapped", wraps.isNotEmpty())
