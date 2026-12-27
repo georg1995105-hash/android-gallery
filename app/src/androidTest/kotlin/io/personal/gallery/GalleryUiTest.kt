@@ -140,9 +140,13 @@ class GalleryUiTest {
             captureSyntheticLayout("theme-viewer-full.png")
             compose.onNodeWithTag("viewer_menu_info").performClick()
             compose.onNodeWithTag("info_sheet").assertExists()
-            captureSyntheticLayout("theme-viewer-info.png")
-            back()
-            back()
+            // The sheet has its own Compose root; capture it directly instead of
+            // assuming that the Activity and modal share a single root.
+            saveQualityEvidence("theme-viewer-info.png", compose.onNodeWithTag("info_sheet").captureToImage().asAndroidBitmap())
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(3_000) { compose.onAllNodesWithTag("info_sheet").fetchSemanticsNodes().isEmpty() }
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(3_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
             android.util.Log.i("GalleryThemeQA","four distinct actual painted nav colors; no visible labels; 48dp touch targets; persisted; matte viewer and details checked")
         } finally {
             compose.activityRule.scenario.onActivity { (it.application as GalleryApp).container.settings.setTheme(starting) }
