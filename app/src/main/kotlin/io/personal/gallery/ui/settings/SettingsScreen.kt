@@ -27,6 +27,16 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import io.personal.gallery.ui.common.GalleryDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -72,6 +82,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             }, second = { tile ->
                 SettingsTile(tile, MatteBento.dusk) { FaceGroupingControl() }
             })
+            ViewerOrderSetting()
             SectionTitle("Доступ и данные")
             BentoPair(280.dp, first = { tile ->
                 SettingsTile(tile, MatteBento.paper) { MediaManagementControl() }
@@ -108,4 +119,41 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun SettingsTile(modifier: Modifier, ink: BentoInk = MatteBento.graphite, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.heightIn(min = 76.dp).matteBento(ink).padding(12.dp), content = content)
+}
+
+@Composable
+private fun ViewerOrderSetting() {
+    val settings = LocalAppContainer.current.settings
+    val current by settings.viewerTools.collectAsStateWithLifecycle()
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }, modifier = Modifier.testTag("viewer_order_setting")) {
+        Text("Порядок кнопок просмотра", color = GalleryColors.PrimaryText)
+    }
+    if (!open) return
+    var draft by remember { mutableStateOf(current) }
+    fun move(index: Int, by: Int) {
+        val next = index + by
+        if (next in draft.indices) draft = draft.toMutableList().apply { add(next, removeAt(index)) }
+    }
+    GalleryDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Порядок кнопок") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                draft.forEachIndexed { index, tool ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tool.label, modifier = Modifier.weight(1f))
+                        IconButton({ move(index, -1) }, enabled = index > 0) {
+                            Icon(Icons.Filled.KeyboardArrowUp, "Переместить левее: \${tool.label}")
+                        }
+                        IconButton({ move(index, 1) }, enabled = index < draft.lastIndex) {
+                            Icon(Icons.Filled.KeyboardArrowDown, "Переместить правее: \${tool.label}")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ settings.setViewerTools(draft); open = false }) { Text("Готово") } },
+        dismissButton = { TextButton({ open = false }) { Text("Отмена") } },
+    )
 }

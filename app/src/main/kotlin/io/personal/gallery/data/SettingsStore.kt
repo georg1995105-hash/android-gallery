@@ -9,9 +9,28 @@ import io.personal.gallery.core.SizeOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+enum class ViewerTool(val label: String) {
+    SHARE("Поделиться"), FAVORITE("Избранное"), TRASH("В корзину"), EDIT("Изменить"), INFO("Сведения");
+
+    companion object {
+        fun decode(raw: String?): List<ViewerTool> {
+            val saved = raw.orEmpty().split(',').mapNotNull { key -> entries.find { it.name == key } }
+            return (saved + entries).distinct()
+        }
+    }
+}
+
 /** Небольшие настройки интерфейса. Хранятся только локально. */
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private val _viewerTools = MutableStateFlow(ViewerTool.decode(prefs.getString("viewer_tools_order", null)))
+    val viewerTools: StateFlow<List<ViewerTool>> = _viewerTools
+    fun setViewerTools(value: List<ViewerTool>) {
+        if (value.size != ViewerTool.entries.size || value.toSet().size != value.size) return
+        prefs.edit { putString("viewer_tools_order", value.joinToString(",") { it.name }) }
+        _viewerTools.value = value.toList()
+    }
 
     private val _columns = MutableStateFlow(
         GridProfile.entries.associateWith { p -> p.clamp(prefs.getInt(key(p), p.default)) },

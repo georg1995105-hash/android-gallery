@@ -122,6 +122,7 @@ fun VideoPage(
             .setSeekForwardIncrementMs(10_000)
             .build()
             .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
                 setMediaItem(ExoMediaItem.fromUri(uri), startPositionMs)
                 playWhenReady = true
                 prepare()
@@ -286,7 +287,7 @@ fun VideoPage(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(bottom = 72.dp, start = 16.dp, end = 16.dp),
+                    .padding(bottom = 58.dp, start = 16.dp, end = 16.dp),
             ) {
                 PlaybackSeekBar(
                     player = player,

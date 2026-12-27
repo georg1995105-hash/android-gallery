@@ -61,7 +61,7 @@ private data class ExifSummary(
 /** «Сведения»: имя, точная дата и время ЧЧ:ММ, размеры, формат, вес, путь, камера и координаты (если разрешено). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InfoSheet(item: MediaItem, onDismiss: () -> Unit) {
+fun InfoSheet(item: MediaItem, onTracks: (() -> Unit)? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val ops = LocalMediaOps.current
     val zone = remember { ZoneId.systemDefault() }
@@ -80,6 +80,11 @@ fun InfoSheet(item: MediaItem, onDismiss: () -> Unit) {
                 .testTag("info_sheet"),
         ) {
             Text("Сведения", color = GalleryColors.PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            if (onTracks != null) {
+                TextButton(onClick = onTracks, modifier = Modifier.testTag("viewer_menu_tracks")) {
+                    Text("Звуковые дорожки и субтитры")
+                }
+            }
             InfoRow("Имя", item.displayName)
             InfoRow("Дата", "${RuFormats.longDate(item.sortTimeMs, zone)}, ${RuFormats.time(item.sortTimeMs, zone)}")
             when (item.dateSource) {

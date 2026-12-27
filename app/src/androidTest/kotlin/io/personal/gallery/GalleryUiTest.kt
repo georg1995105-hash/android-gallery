@@ -10,6 +10,9 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -198,12 +201,13 @@ class GalleryUiTest {
     private fun assertOrdinaryViewerControls() {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isNotEmpty() }
         val trash = compose.onNodeWithTag("viewer_trash").fetchSemanticsNode().boundsInRoot
-        val close = compose.onNodeWithTag("viewer_back").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("viewer_back").assertDoesNotExist()
+        val info = compose.onNodeWithTag("viewer_menu_info").fetchSemanticsNode().boundsInRoot
         val viewer = compose.onNodeWithTag("viewer").fetchSemanticsNode().boundsInRoot
         assertTrue("Корзина внизу", trash.center.y > viewer.center.y)
-        assertTrue("Назад сверху", close.center.y < viewer.center.y)
+        assertTrue("Сведения в нижней панели", info.center.y > viewer.center.y)
         assertTrue("Корзина по центру", kotlin.math.abs(trash.center.x - viewer.center.x) <= 2f)
-        assertTrue("Назад слева", close.center.x < viewer.center.x)
+        assertTrue("Сведения справа от корзины", info.center.x > trash.center.x)
         compose.onNodeWithTag("hold_review").assertDoesNotExist()
     }
 
@@ -262,10 +266,57 @@ class GalleryUiTest {
         val before = resolver.openInputStream(uri)!!.use { it.readBytes() }
         compose.onNodeWithTag("media_$id").performClick()
         assertOrdinaryViewerControls()
-        compose.onNodeWithTag("viewer_back").performClick()
+        back()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("media_$id").assertExists()
         org.junit.Assert.assertArrayEquals(before, resolver.openInputStream(uri)!!.use { it.readBytes() })
+    }
+
+    @Test
+    fun videoLoopsWithHiddenChromeAndCompactActions() {
+        val clip = java.io.File.createTempFile("viewer-loop-", ".mp4", compose.activity.cacheDir)
+        var ownedUri: Uri? = null
+        try {
+            TestVideo.write(clip)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "gallery-qa-loop.mp4")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/GalleryViewerQA/")
+                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.DATE_TAKEN, System.currentTimeMillis())
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = requireNotNull(resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
+            ownedUri = uri
+            requireNotNull(resolver.openOutputStream(uri)).use { output -> clip.inputStream().use { it.copyTo(output) } }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            val tile = "media_" + ContentUris.parseId(uri)
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag(tile).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(tile).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("video_seek").fetchSemanticsNodes().isNotEmpty() }
+            assertOrdinaryViewerControls()
+            fun fraction() = compose.onAllNodesWithTag("video_seek").fetchSemanticsNodes().firstOrNull()
+                ?.config?.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current ?: -1f
+            compose.onNodeWithTag("video_seek").performSemanticsAction(SemanticsActions.SetProgress) { it(0.73f) }
+            compose.waitUntil(2_000) { fraction() in 0.60f..1f }
+            compose.waitUntil(2_000) { fraction() in 0f..0.40f }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("viewer_tools").fetchSemanticsNodes().isEmpty() }
+            val quietUntil = android.os.SystemClock.elapsedRealtime() + 3_600
+            while (android.os.SystemClock.elapsedRealtime() < quietUntil) {
+                compose.onNodeWithTag("viewer_tools").assertDoesNotExist()
+                compose.onNodeWithTag("video_play_pause").assertDoesNotExist()
+                android.os.SystemClock.sleep(120)
+            }
+            compose.onNodeWithTag("viewer_pager").performTouchInput { click(Offset(width * .32f, height * .48f)) }
+            compose.onNodeWithTag("viewer_menu_info").performClick()
+            compose.onNodeWithTag("info_sheet").assertExists()
+            compose.onNodeWithTag("viewer_menu_tracks").assertExists()
+            back()
+            back()
+            compose.waitUntil(3_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+        } finally {
+            ownedUri?.let { resolver.delete(it, null, null) }
+            clip.delete()
+        }
     }
 
     @Test
@@ -290,7 +341,7 @@ class GalleryUiTest {
         assertOrdinaryViewerControls()
         compose.onNodeWithTag("viewer_favorite").performClick()
         compose.waitUntil(10_000) { id in favorites.ids.value }
-        compose.onNodeWithTag("viewer_back").performClick()
+        back()
         compose.onNodeWithTag("tab_favorites").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("media_$id").performClick()
