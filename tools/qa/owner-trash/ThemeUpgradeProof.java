@@ -107,16 +107,11 @@ final class ThemeUpgradeProof {
         SystemClock.sleep(500); // Back must target the settled dialog, never its pre-animation activity.
         p.check(p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null,
             "details window vanished before Back");
-        // The prior instrumentation sendKeyDownUpSync/low-level injection may
-        // reject a key while the modal owns a separate Android window. Execute
-        // the actual OS hardware-key path once, then require window close.
-        boolean sent=false;
-        try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
-                new android.os.ParcelFileDescriptor.AutoCloseInputStream(
-                    p.ui.executeShellCommand("input keyevent 4; echo BACK_EXIT=$?"))))){
-            for(String line;(line=reader.readLine())!=null;)if("BACK_EXIT=0".equals(line.trim()))sent=true;
-        }catch(java.io.IOException e){throw new AssertionError("OS Back command failed",e);}
-        p.check(sent,"actual OS Back command was not dispatched");
+        // Official Android system BACK action, available since API18. Invoke it
+        // exactly once against the foreground dialog; never use a simulated
+        // internal close callback or a second tap. Require actual window state.
+        p.check(p.ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK),
+            "Android refused the global system Back action");
         end=p.now()+6000;
         while(p.now()<end && p.get(x->p.gallery(x)&&(p.rid(x).equals("info_sheet")||p.phrase(x,"Имя")||p.phrase(x,"Дата")))!=null)
             SystemClock.sleep(120);
