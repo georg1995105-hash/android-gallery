@@ -126,10 +126,31 @@ final class DismissProof {
         }
         return good/(double)Math.max(total,1);
     }
+    // The .76 failure dump proves the selected Photos accessibility descendant
+    // and real visible grid exist, but the old generic navTab helper misses it.
+    // Use those actual semantic nodes directly, never a guessed coordinate.
+    private static boolean collectionVisible(Proof p){
+        return p.get(n->p.gallery(n)&&n.isSelected()&&p.has(n,"Фото"))!=null &&
+               p.get(n->p.gallery(n)&&p.has(n,"Галерея"))!=null &&
+               p.get(n->p.gallery(n)&&Proof.str(n.getContentDescription()).startsWith("Фото,"))!=null;
+    }
+    private static void reachCollection(Proof p){
+        long lastClick=0;
+        for(long stop=p.now()+20000;p.now()<stop;){
+            if(collectionVisible(p))return;
+            AccessibilityNodeInfo n=p.get(x->p.gallery(x)&&p.has(x,"Фото")&&!x.isSelected());
+            AccessibilityNodeInfo root=p.activeRoot();
+            if(n!=null&&root!=null&&bounds(n).centerY()>bounds(root).height()*.7&&p.now()-lastClick>2000){
+                p.touch(n,false);lastClick=p.now();
+            }
+            SystemClock.sleep(120);
+        }
+        throw new AssertionError("actual selected Photos node, Gallery title and visible media grid absent "+p.routeSnapshot());
+    }
     private static Bitmap grid(Proof p,boolean video,int sign)throws Exception{
         long stop=p.now()+16000;
         while(p.now()<stop){
-            if(!p.heldHomeRoute()){SystemClock.sleep(120);continue;}
+            if(!collectionVisible(p)){SystemClock.sleep(120);continue;}
             Bitmap b=screenshot(p);int h=b.getHeight(),from=sign>0?(int)(h*.16):(int)(h*.59),to=sign>0?(int)(h*.40):(int)(h*.83);
             if(greenFraction(b,from,to)>.16){
                 try{tile(p,video,b);return b;}catch(AssertionError loading){}
@@ -147,7 +168,7 @@ final class DismissProof {
         for(long end=p.now()+14000;p.now()<end;){
             if(p.closeLabImmersiveTip()){SystemClock.sleep(150);continue;}
             AccessibilityNodeInfo root=p.activeRoot();
-            if(root!=null&&p.gallery(root)&&!p.heldHomeRoute()){
+            if(root!=null&&p.gallery(root)&&!collectionVisible(p)){
                 Bitmap b=screenshot(p);
                 int c=b.getPixel(b.getWidth()/2,b.getHeight()/2);b.recycle();
                 if(video?(Color.red(c)>105&&Color.red(c)-Color.green(c)>65||Color.blue(c)>105&&Color.blue(c)-Color.green(c)>65):magenta(c))return;
@@ -158,7 +179,7 @@ final class DismissProof {
     }
     private static void waitGrid(Proof p){
         for(long end=p.now()+8000;p.now()<end;){
-            if(p.heldHomeRoute()&&!p.viewerScreen())return;SystemClock.sleep(120);
+            if(collectionVisible(p)&&!p.viewerScreen())return;SystemClock.sleep(120);
         }
         throw new AssertionError("one release/system Back failed to close viewer "+p.routeSnapshot());
     }
@@ -192,7 +213,7 @@ final class DismissProof {
                     save(p,name+"-drag-held",mid);
                     p.check(mid.getWidth()==w&&mid.getHeight()==h,"screen resized during gesture");
                     double fraction=greenFraction(mid,from,to),matching=match(base,mid,from,to);
-                    p.check(!p.heldHomeRoute(),"viewer already closed before ACTION_UP");
+                    p.check(!collectionVisible(p),"viewer already closed before ACTION_UP");
                     if(strict){
                         p.check(fraction>0.12&&matching>.45,"actual live grid concealed during "+name+" fraction="+fraction+" matching="+matching);
                         int shifted=mid.getPixel(w/2,(int)end);
@@ -227,7 +248,7 @@ final class DismissProof {
         }finally{base.recycle();}
     }
     static void run(Proof p,boolean strict)throws Exception{
-        p.openTab("Фото");
+        reachCollection(p);
         for(boolean video:new boolean[]{false,true})for(int sign:new int[]{1,-1})gesture(p,strict,video,sign);
         if(strict)cancelAndBack(p);
         for(boolean video:new boolean[]{false,true})p.check(digest(p,uri(p,video)).equals(prefs(p).getString(video?"videoSha":"photoSha","")),"original synthetic file bytes changed");
