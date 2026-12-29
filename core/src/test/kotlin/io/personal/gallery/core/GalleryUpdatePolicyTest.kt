@@ -34,7 +34,10 @@ class GalleryUpdatePolicyTest {
         }
         assertThrows(IllegalArgumentException::class.java){P.verifyIdentity(r,next,next)}
         assertThrows(IllegalArgumentException::class.java){P.validate(r.copy(url="https://example.org/gallery.apk"))}
-        assertThrows(IllegalArgumentException::class.java){P.validate(r.copy(size=P.MAX_SIZE+1))}
+        assertTrue(P.validate(r.copy(size=2_000_000_000L)).size==2_000_000_000L)
+        assertThrows(IllegalArgumentException::class.java){P.validate(r.copy(size=2_000_000_001L))}
+        assertTrue(P.canStage(2_000_000_000L+64L*1024*1024,2_000_000_000L))
+        assertFalse(P.canStage(2_000_000_000L+64L*1024*1024-1,2_000_000_000L))
     }
     @Test fun networkEnforcesOfficialRepoAndRejectsCredentialOrCrossRepositoryRedirects() {
         val feed=URI(P.FEED)

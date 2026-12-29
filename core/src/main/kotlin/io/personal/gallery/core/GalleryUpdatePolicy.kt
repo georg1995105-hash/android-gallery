@@ -10,7 +10,8 @@ import java.util.concurrent.CancellationException
 object GalleryUpdatePolicy {
     const val FEED = "https://github.com/georg1995105-hash/android-gallery/releases/latest/download/ota.json"
     private const val PREFIX = "/georg1995105-hash/android-gallery/releases/"
-    const val MAX_SIZE = 1024L * 1024 * 1024
+    const val MAX_SIZE = 2_000_000_000L
+        fun canStage(free: Long, size: Long): Boolean = size in 1..MAX_SIZE && free >= size + 64L * 1024 * 1024
     private val version = Regex("""[0-9]+(?:\.[0-9]+){1,3}""")
     private val digest = Regex("[0-9a-f]{64}")
     data class Release(val code: Long, val name: String, val url: String, val size: Long, val sha: String)

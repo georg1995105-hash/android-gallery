@@ -109,7 +109,7 @@ class GalleryUpdater(context: Context) {
                 }catch(e:java.util.concurrent.CancellationException){throw e}
                 catch(_:Exception){ready.delete()}
             }
-            require(dir.usableSpace>=r.size+16L*1024*1024){"Недостаточно места для загрузки обновления"}
+            require(GalleryUpdatePolicy.canStage(dir.usableSpace,r.size)){"Недостаточно места для загрузки обновления"}
             prune(r.sha)
             val tmp=File.createTempFile("transfer-",".part.apk",dir)
             try {
@@ -163,6 +163,7 @@ class GalleryUpdater(context: Context) {
             // Only a session previously created by this updater may be superseded on an explicit retry.
             val prev=prefs.getInt("id",-1)
             if(prev>=0)runCatching { installer.abandonSession(prev) }
+            require(GalleryUpdatePolicy.canStage(dir.usableSpace,r.size)){"Недостаточно места для установки обновления"}
             val params=PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(app.packageName);setSize(r.size)
                 if(Build.VERSION.SDK_INT>=31)setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
