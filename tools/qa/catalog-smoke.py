@@ -4,6 +4,7 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -44,8 +45,46 @@ def installed(expected):
 
 
 def launch():
-    sh('am', 'start', '-W', '--activity-single-top', '-n', ui.P + '/io.personal.gallery.MainActivity')
+    result = sh('am', 'start', '-W', '--activity-single-top', '-a', 'android.intent.action.MAIN',
+                '-c', 'android.intent.category.LAUNCHER', '-n', ui.P + '/io.personal.gallery.MainActivity')
+    ui.observed('launch', ' '.join(result.splitlines()))
+    assert 'Status: ok' in result and 'Error:' not in result, result
     time.sleep(.8)
+
+
+def gallery_pids():
+    result = subprocess.run(['adb', 'shell', 'pidof', ui.P], capture_output=True, timeout=10)
+    if result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip():
+        return set()
+    result.check_returncode()
+    return {int(pid) for pid in result.stdout.split()}
+
+
+def exits():
+    # API 33/35 ApplicationExitInfo for the target process, excluding the previous install.
+    report = sh('dumpsys', 'activity', 'exit-info', ui.P)
+    pattern = r'\bpid=(\d+)[^\n]*\n\s*process=' + re.escape(ui.P) + r'\s+reason=(\d+)'
+    return {(int(pid), int(reason)) for pid, reason in re.findall(pattern, report)}
+
+
+def permission_exits(before):
+    fresh = exits() - before
+    # ApplicationExitInfo.REASON_PERMISSION_CHANGE = 8. Crashes, ANRs, signals
+    # and unrelated exits cannot count as a successful permission transition.
+    assert all(reason == 8 for _, reason in fresh), ('unexpected Gallery exit', sorted(fresh))
+    return fresh
+
+
+def wait_for_revocation(old_pid, before):
+    # pm revoke can return before Android finishes removing the old task/process.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        fresh = permission_exits(before)
+        if (old_pid, 8) in fresh and old_pid not in gallery_pids():
+            ui.observed('Android revoked media access', sorted(fresh))
+            return before | fresh
+        time.sleep(.25)
+    raise AssertionError(('permission exit not confirmed', old_pid, sorted(exits() - before)))
 
 
 def marker(name):
@@ -85,18 +124,33 @@ def grants(keys):
     return {key for key in keys if 'android.permission.' + key + ': granted=true' in state}
 
 
-def denied_screen():
+def denied_screen(before, keys):
     # A grant made by adb at install may have skipped the first-launch permission dialog.
-    for _ in range(6):
+    relaunched = False
+    for _ in range(10):
         nodes = list(ui.tree().iter('node'))
         deny = next((e for e in nodes if e.get('resource-id', '').endswith((
             '/permission_deny_button', '/permission_deny_and_dont_ask_again_button',
             '/permission_no_upgrade_button'))), None)
         if deny is not None:
             tap(deny)
-        elif any(PROMPT in ui.words(e) for e in nodes):
+        elif any(e.get('package') == ui.P and PROMPT in ui.words(e) for e in nodes):
             assert marker('denied') is None, 'fixture remains visible without permission'
+            assert gallery_pids(), 'permission UI exited'
+            permission_exits(before)
             return
+        elif not gallery_pids():
+            # A second permission change (including decline in the system dialog)
+            # can kill the newly launched process. Never retry a missing UI by itself.
+            fresh = permission_exits(before)
+            if fresh and not relaunched:
+                assert not grants(keys)
+                ui.observed('one relaunch after confirmed additional permission exit', sorted(fresh))
+                relaunched = True
+                before |= fresh
+                launch()
+            else:
+                time.sleep(.5)
         else:
             time.sleep(.5)
     raise AssertionError('Permission screen is missing or covered by stale catalog UI')
@@ -148,16 +202,27 @@ def exercise(signed):
     tool = ui.locate(lambda e: any('Крупные файлы' in s for s in ui.words(e)))
     assert tool is not None
     tap(tool)
-    named('Крупные файлы')
+    # The folder tool also has this title and can display a matching cover.
+    # Require both filter chips on the actual collection in the same frame.
+    for _ in range(4):
+        labels = {word for node in ui.tree().iter('node') if node.get('package') == ui.P
+                  for word in ui.words(node)}
+        if {'Крупные файлы', 'Все', 'Видео'} <= labels:
+            break
+    else:
+        raise AssertionError('Large files collection with All and Video filters did not open')
     assert marker('accessible') is not None
+    previous_exits = exits()
+    old_pid, = gallery_pids()
     sh('input', 'keyevent', 'HOME')
     time.sleep(.6)
     for key in keys:
         if key in grants(keys):
             sh('pm', 'revoke', ui.P, 'android.permission.' + key)
     assert not grants(keys), 'a MediaStore grant is still active'
+    revoked = wait_for_revocation(old_pid, previous_exits)
     launch()
-    denied_screen()
+    denied_screen(revoked, keys)
     assert not grants(keys)
     ui.observed('permission screen visible, media grants revoked by Android')
     sh('input', 'keyevent', 'HOME')
@@ -186,6 +251,10 @@ if __name__ == '__main__':
     try:
         exercise(signed)
     except Exception:
-        ui.screen('error')
-        (ui.out / 'error.xml').write_bytes(ET.tostring(ui.tree()))
+        try:
+            ui.observed('failure pids', sorted(gallery_pids()), 'exit reasons', sorted(exits()))
+            ui.screen('error')
+            (ui.out / 'error.xml').write_bytes(ET.tostring(ui.tree()))
+        except Exception as diagnostic:
+            print('Diagnostic failed', diagnostic, flush=True)
         raise
