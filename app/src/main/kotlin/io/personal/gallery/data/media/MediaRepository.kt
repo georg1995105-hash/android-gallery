@@ -58,6 +58,10 @@ data class Library(
     val largeFiles: LargeMediaViews = LargeMediaViews.build(items),
     val checkingAccess: Boolean = false,
 ) {
+    // Never use ids or the database generation alone. Visibility, metadata and
+    // volume revisions must match in order before reusing the derived indexes.
+    internal fun unchangedCatalog(next: List<MediaItem>): Library? = takeIf { items == next }
+
     companion object {
         val EMPTY = Library(false, emptyList(), emptyMap(), GridModel.EMPTY, emptyList(), emptyList(), null, null, 0)
     }
@@ -195,15 +199,17 @@ class MediaRepository(
         val trashResult = read(trashed = true)
         if (accessEpoch != epoch) return
         val scoped = io.personal.gallery.core.CatalogIdSafety.build(rawItems, trashResult.getOrElse { emptyList() })
-        val items = scoped.live
-        val byId = HashMap<Long, MediaItem>(items.size * 2).also { map ->
+        val unchanged = _library.value.unchangedCatalog(scoped.live)
+        val items = unchanged?.items ?: scoped.live
+        val byId = unchanged?.byId ?: HashMap<Long, MediaItem>(items.size * 2).also { map ->
             items.forEach { if (!it.ambiguousId) map[it.id] = it }
         }
         val zone = ZoneId.systemDefault()
         val model = GridModel.build(items, zone, LocalDate.now(zone).year)
-        val folders = Folders.build(items)
+        val folders = unchanged?.folders ?: Folders.build(items)
         if (accessEpoch != epoch) return
         if (result.isSuccess) favorites.reconcile(byId, fullAccess = access == MediaAccess.FULL, ambiguous = scoped.ambiguous)
+        if (accessEpoch != epoch) return
         val next = Library(
             loaded = true,
             items = items,
@@ -213,9 +219,10 @@ class MediaRepository(
             trash = scoped.trashed,
             trashError = trashResult.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
             error = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
+            photosInfo = unchanged?.photosInfo ?: Folders.totals(items, video = false),
+            videosInfo = unchanged?.videosInfo ?: Folders.totals(items, video = true),
+            largeFiles = unchanged?.largeFiles ?: LargeMediaViews.build(items),
             loadMs = SystemClock.elapsedRealtime() - started,
-            photosInfo = Folders.totals(items, video = false),
-            videosInfo = Folders.totals(items, video = true),
         )
         synchronized(this) {
             // A second selection, including A → B → A, invalidates a delayed provider result.

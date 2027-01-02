@@ -205,7 +205,14 @@ fun GalleryRoot(
         val checking = libraryNow.checkingAccess
         Box(Modifier.fillMaxSize().managementBackdrop()
             .then(if (checking) Modifier.clearAndSetSemantics { } else Modifier)) {
-            val covered = overlays.isNotEmpty()
+            // A saved search or collection must never cover the permission screen.
+            // NONE before the first permission check is provisional on process restore.
+            val covered = access != MediaAccess.NONE && overlays.isNotEmpty()
+            if (access == MediaAccess.NONE && libraryNow.loaded && overlays.isNotEmpty()) {
+                androidx.compose.runtime.SideEffect {
+                    if (container.media.access.value == MediaAccess.NONE) overlays.clear()
+                }
+            }
             // Register the tab fallback before composing tab contents, so inner album, folder
             // and selection callbacks always take priority, also after state restoration.
             BackHandler(enabled = !covered && tab != Tab.PHOTOS) {
@@ -246,7 +253,7 @@ fun GalleryRoot(
             // Свои обработчики экранов (выход из редактора с вопросом, снятие выделения) объявлены позже и важнее.
             BackHandler(enabled = covered) { closeTop() }
 
-            val top = overlays.lastOrNull()
+            val top = if (covered) overlays.lastOrNull() else null
             // The tab itself is already kept alive. A viewer opened from Search,
             // Large files or Cleanup must likewise reveal that actual collection,
             // not a different tab, and keep its query/scroll position. The editor

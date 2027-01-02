@@ -8,6 +8,10 @@ on:
         description: 'Optional: run ID of a signed personal APK at this commit for the focused modal/selection upgrade check.'
         required: false
         default: ''
+      catalog_checks:
+        description: 'Проверить отзыв и возврат прав. С modal_candidate_run проверить обновление с 0.1.77.'
+        type: boolean
+        default: false
       tests:
         description: 'Классы/методы через запятую (io.personal.gallery.Класс#метод). Пусто — все тесты.'
         required: false
@@ -100,8 +104,11 @@ jobs:
           ram-size: 4096M
           disk-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: tools/run_emulator_tests.sh
+          script: |
+            tools/run_emulator_tests.sh
+            if [ "$CATALOG_CHECKS" = true ]; then python3 tools/qa/catalog-smoke.py debug; fi
         env:
+          CATALOG_CHECKS: ${{ inputs.catalog_checks }}
           TESTS_FILTER: ${{ inputs.tests }}
 
       - name: Publish evidence images to branch emulator-evidence-${{ matrix.name }}
@@ -137,20 +144,32 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - name: Fetch two private-check artifacts from the same Gallery workflow
+      - name: Fetch the signed Gallery baseline and candidate
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ inputs.modal_candidate_run }}
+          CATALOG_CHECKS: ${{ inputs.catalog_checks }}
         run: |
           set -euo pipefail
           [[ "$CANDIDATE" =~ ^[0-9]+$ ]]
           for spec in "51394208045 old" "$CANDIDATE new"; do
             read -r id directory <<< "$spec"
+            if [[ "$CATALOG_CHECKS" == true && "$directory" == old ]]; then
+              test "$GITHUB_REF" = refs/heads/main
+              gh release download personal-v0.1.77 --pattern gallery-stable.apk --dir "$RUNNER_TEMP/old"
+              continue
+            fi
             r=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
             test "$(jq -r .path <<< "$r")" = '.github/workflows/personal-apk.yml'
             test "$(jq -r .conclusion <<< "$r")" = success
             if [[ "$directory" = new ]]; then test "$(jq -r .head_sha <<< "$r")" = "$GITHUB_SHA"; fi
             n=$(jq -r .run_number <<< "$r")
+            if [[ "$CATALOG_CHECKS" == true ]]; then
+              test "$(jq -r .event <<< "$r")" = workflow_dispatch
+              test "$(jq -r .head_branch <<< "$r")" = main
+              [[ "$n" =~ ^[0-9]+$ && "$n" -gt 77 ]]
+              echo "CANDIDATE_NUMBER=$n" >> "$GITHUB_ENV"
+            fi
             gh run download "$id" --name "gallery-personal-$n" --dir "$RUNNER_TEMP/$directory"
           done
       - name: Enable the isolated AVD
@@ -158,7 +177,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Compare original .48 and the new signed APK on the same handset emulator
+      - name: Check the signed upgrade on the same handset emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
@@ -167,7 +186,7 @@ jobs:
           profile: pixel_6
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 tools/qa/signed-modal-smoke.py
+          script: ${{ inputs.catalog_checks && 'python3 tools/qa/catalog-smoke.py signed' || 'python3 tools/qa/signed-modal-smoke.py' }}
       - name: Save synthetic before/after screenshots and observations
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

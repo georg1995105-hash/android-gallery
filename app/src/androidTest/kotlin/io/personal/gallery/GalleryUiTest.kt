@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -649,6 +650,30 @@ class GalleryUiTest {
             swipe(center, center + Offset(0f, height * 0.45f), durationMillis = 300)
         }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun lostMediaAccessDismissesCatalogTools() {
+        compose.onNodeWithTag("tab_folders").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("tool_large").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("tool_large").performClick()
+        compose.onNodeWithTag("large_photos").assertExists()
+        val media = (compose.activity.application as GalleryApp).container.media
+        val resumeAccess = io.personal.gallery.data.Permissions.current(compose.activity)
+        try {
+            compose.runOnIdle { media.setAccess(io.personal.gallery.data.MediaAccess.NONE) }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("Нужен доступ к фото и видео").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("large_photos").assertDoesNotExist()
+            compose.onNodeWithTag("media_grid").assertDoesNotExist()
+        } finally {
+            compose.runOnIdle { media.setAccess(resumeAccess) }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("tool_large").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("large_photos").assertDoesNotExist()
+        compose.onNodeWithTag("tab_photos").performClick()
+        waitForGrid()
     }
 
     @Test
