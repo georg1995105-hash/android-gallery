@@ -4,6 +4,9 @@ import androidx.activity.compose.setContent
 import androidx.media3.common.Player
 import io.personal.gallery.ui.viewer.VideoPage
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.content.ContentUris
 import android.content.ContentValues
 import android.graphics.Bitmap
@@ -586,14 +589,37 @@ class GalleryUiTest {
         val original = resolver.openInputStream(uri)!!.use { it.readBytes() }
         fun count(match: io.personal.gallery.data.media.MediaStoreSource.Match) =
             io.personal.gallery.data.media.MediaStoreSource.countMatching(resolver, listOf(id), match)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val service = checkNotNull(automation.serviceInfo)
+        val oldFlags = service.flags
+        val mediaPackages = setOf("com.android.providers.media.module", "com.google.android.providers.media.module")
+        fun focusedRoot() = automation.windows.firstOrNull {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+        }?.root
         fun systemButton(positive: Boolean) {
-            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            val buttonId = if (positive) "android:id/button1" else "android:id/button2"
+            var lastState = ""
             compose.waitUntil(15_000) {
-                val root = automation.rootInActiveWindow
-                val buttonId = if (positive) "android:id/button1" else "android:id/button2"
-                root?.findAccessibilityNodeInfosByViewId(buttonId)?.firstOrNull()
-                    ?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+                val root = focusedRoot()
+                val focused = root?.packageName?.toString()
+                val button = if (focused != null && focused in mediaPackages) {
+                    root?.findAccessibilityNodeInfosByViewId(buttonId)?.singleOrNull()
+                } else null
+                val state = "focus=$focused button=$buttonId visible=${button?.isVisibleToUser} enabled=${button?.isEnabled}"
+                if (state != lastState) {
+                    android.util.Log.i("GalleryTrashTest", state)
+                    lastState = state
+                }
+                button != null && button.isVisibleToUser && button.isEnabled && button.isClickable &&
+                    button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
+            // A successful accessibility action can precede the ActivityResult callback.
+            compose.waitUntil(10_000) {
+                focusedRoot()?.packageName?.toString() == instrumentation.targetContext.packageName &&
+                    compose.activityRule.scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED
+            }
+            compose.waitForIdle()
         }
         fun showTrashButton() {
             if (compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isEmpty()) {
@@ -602,33 +628,43 @@ class GalleryUiTest {
             }
         }
         try {
-        compose.onNodeWithTag("media_$id").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("viewer_trash").performClick()
-        systemButton(positive = false)
-        assertEquals(1, count(io.personal.gallery.data.media.MediaStoreSource.Match.NORMAL))
-        assertEquals(0, count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED))
-        showTrashButton()
-        compose.onNodeWithTag("viewer_trash").performClick()
-        systemButton(positive = true)
-        compose.waitUntil(10_000) { count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED) == 1 }
-        if (compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty()) back()
-        compose.onNodeWithTag("tab_trash").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("media_$id").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_restore").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("viewer_restore").performClick()
-        systemButton(positive = true)
-        compose.waitUntil(10_000) { count(io.personal.gallery.data.media.MediaStoreSource.Match.NORMAL) == 1 }
-        if (compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty()) back()
-        compose.onNodeWithTag("tab_photos").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
-        org.junit.Assert.assertArrayEquals(original, resolver.openInputStream(uri)!!.use { it.readBytes() })
-        assertEquals(FIXTURES, countFixtures())
+            // MediaProvider opens its dialog in a separate window. Track input focus before launching it.
+            service.flags = oldFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            automation.serviceInfo = service
+            compose.onNodeWithTag("media_$id").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_trash").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("viewer_trash").performClick()
+            systemButton(positive = false)
+            assertEquals(1, count(io.personal.gallery.data.media.MediaStoreSource.Match.NORMAL))
+            assertEquals(0, count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED))
+            org.junit.Assert.assertArrayEquals(original, resolver.openInputStream(uri)!!.use { it.readBytes() })
+            showTrashButton()
+            compose.onNodeWithTag("viewer_trash").performClick()
+            systemButton(positive = true)
+            compose.waitUntil(10_000) { count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED) == 1 }
+            if (compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty()) back()
+            compose.onNodeWithTag("tab_trash").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("media_$id").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("viewer_restore").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("viewer_restore").performClick()
+            systemButton(positive = true)
+            compose.waitUntil(10_000) { count(io.personal.gallery.data.media.MediaStoreSource.Match.NORMAL) == 1 }
+            if (compose.onAllNodesWithTag("viewer").fetchSemanticsNodes().isNotEmpty()) back()
+            compose.onNodeWithTag("tab_photos").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("media_$id").fetchSemanticsNodes().isNotEmpty() }
+            org.junit.Assert.assertArrayEquals(original, resolver.openInputStream(uri)!!.use { it.readBytes() })
+            assertEquals(FIXTURES, countFixtures())
         } finally {
-            // A failed UI assertion must not leave the synthetic fixture in the trash for later tests.
-            if (count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED) > 0) {
-                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 0) }, null, null)
+            try {
+                // A failed UI assertion must not leave the synthetic fixture in the trash for later tests.
+                if (count(io.personal.gallery.data.media.MediaStoreSource.Match.TRASHED) > 0) {
+                    resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 0) }, null, null)
+                }
+            } finally {
+                service.flags = oldFlags
+                automation.serviceInfo = service
             }
         }
     }
