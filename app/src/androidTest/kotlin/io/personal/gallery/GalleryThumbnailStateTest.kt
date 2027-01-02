@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import io.personal.gallery.data.media.ThumbRequest
@@ -23,6 +24,22 @@ class GalleryThumbnailStateTest {
         GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
     else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun resumeRechecksAccessWithoutAnotherStart() {
+        val media = (testContext.applicationContext as GalleryApp).container.media
+        compose.waitUntil(20_000) { media.library.value.loaded }
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        // Simulate the repository losing access while paused. The actual AVD grant remains full.
+        media.setAccess(io.personal.gallery.data.MediaAccess.NONE)
+        assertTrue(media.library.value.items.isEmpty())
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.waitUntil(20_000) {
+            media.access.value == io.personal.gallery.data.MediaAccess.FULL &&
+                media.library.value.loaded && !media.library.value.checkingAccess
+        }
+        compose.onNodeWithTag("tab_photos").assertExists()
+    }
 
     @Test fun changingRequestAndSuccessBothClearOldFailure() {
         // Only identity is used: this synthetic URI is never opened.

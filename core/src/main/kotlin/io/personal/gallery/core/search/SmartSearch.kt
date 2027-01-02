@@ -202,6 +202,7 @@ class SearchEntry(
     val concepts: IntArray,
     val probs: FloatArray,
     val text: String,
+    val revision: String = "",
 ) {
     fun vector(): FloatArray = FloatArray(embedding.size) { embedding[it] * scale }
 
@@ -217,7 +218,7 @@ class SearchEntry(
 
 /** Двоичный формат индекса: заголовок (версия, ключ словаря), затем записи. Неизвестная версия — пустой индекс. */
 object SearchIndexFormat {
-    const val VERSION = 1
+    const val VERSION = 2
 
     fun write(out: DataOutputStream, vocabularyKey: String, entries: Collection<SearchEntry>) {
         out.writeInt(VERSION)
@@ -225,6 +226,7 @@ object SearchIndexFormat {
         out.writeInt(entries.size)
         for (e in entries) {
             out.writeLong(e.id); out.writeLong(e.dateModified); out.writeLong(e.size)
+            out.writeUTF(e.revision)
             out.writeShort(e.embedding.size); out.write(e.embedding); out.writeFloat(e.scale)
             out.writeByte(e.concepts.size)
             for (k in e.concepts.indices) { out.writeShort(e.concepts[k]); out.writeFloat(e.probs[k]) }
@@ -242,6 +244,7 @@ object SearchIndexFormat {
         val list = ArrayList<SearchEntry>(n)
         repeat(n) {
             val id = input.readLong(); val dm = input.readLong(); val size = input.readLong()
+            val revision = input.readUTF()
             val emb = ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
             val scale = input.readFloat()
             val k = input.readUnsignedByte()
@@ -250,7 +253,7 @@ object SearchIndexFormat {
             val len = input.readInt()
             require(len in 0..1_000_000)
             val text = ByteArray(len).also { input.readFully(it) }.toString(Charsets.UTF_8)
-            list += SearchEntry(id, dm, size, emb, scale, concepts, probs, text)
+            list += SearchEntry(id, dm, size, emb, scale, concepts, probs, text, revision)
         }
         key to list
     }.getOrNull()

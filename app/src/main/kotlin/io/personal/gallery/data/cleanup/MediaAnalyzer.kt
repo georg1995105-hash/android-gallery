@@ -45,12 +45,14 @@ data class CleanupState(
     /** Почему предложен кадр [CleanupGroup.keep] (резче, лица…), по id. */
     val reasons: Map<Long, List<String>> = emptyMap(),
     val analyzed: Boolean = false,
+    /** Rows used to classify the groups. A reused numeric id must never inherit an old suggestion. */
+    val members: Map<Long, MediaItem> = emptyMap(),
 )
 
 /**
  * Анализ медиатеки для «Разобрать». Запускается централизованно после открытия галереи,
- * на двух потоках низкого приоритета; результаты по каждому файлу кэшируются на диске по (id, дата изменения,
- * размер) — повторный запуск считает только новые и изменённые файлы. Читаются системные миниатюры и
+ * на двух потоках низкого приоритета. Кэш учитывает том, версию базы и ревизию каждого файла.
+ * Повторный запуск считает только новые и изменённые файлы. Читаются системные миниатюры и
  * кадры видео; файлы целиком читаются только для сравнения содержимого файлов одинакового размера.
  */
 class MediaAnalyzer(context: Context) {
@@ -67,8 +69,7 @@ class MediaAnalyzer(context: Context) {
     private var lastItems: List<MediaItem>? = null
 
     private class Record(
-        val modified: Long,
-        val size: Long,
+        val revision: String,
         var photo: Fingerprint? = null,
         var video: List<Fingerprint>? = null,
         var hash: String? = null,
@@ -97,11 +98,12 @@ class MediaAnalyzer(context: Context) {
         val byId = items.associateBy { it.id }
         val photos = items.filter { !it.isVideo }
         val videos = items.filter { it.isVideo }
-        fun record(item: MediaItem): Record {
-            val r = cache[item.id]
-            if (r != null && r.modified == item.dateModifiedSec && r.size == item.sizeBytes) return r
-            return Record(item.dateModifiedSec, item.sizeBytes).also { cache[item.id] = it }
+        cache.keys.retainAll(byId.keys)
+        for (item in items) {
+            val revision = item.cacheRevision
+            if (cache[item.id]?.revision != revision) cache[item.id] = Record(revision)
         }
+        fun record(item: MediaItem): Record = cache.getValue(item.id)
         // 1. Отпечатки фото по системным миниатюрам.
         val needPhoto = photos.filter { record(it).photo == null }
         publish(true, 0, needPhoto.size, "Сравнение фото")
@@ -170,8 +172,11 @@ class MediaAnalyzer(context: Context) {
         coroutineContext.ensureActive()
         val videoGroups = CleanupGroups.similarVideos(cands, exclude = extraCopies)
         if (!coroutineContext.isActive) return
-        runCatching { save(items.map { it.id }.toHashSet()) }
-        _state.value = CleanupState(false, 0, 0, "", duplicates + ranked + videoGroups, reasons, analyzed = true)
+        runCatching { save() }
+        val groups = duplicates + ranked + videoGroups
+        val members = groups.asSequence().flatMap { it.ids }.associateWith { byId.getValue(it) }
+        coroutineContext.ensureActive()
+        _state.value = CleanupState(groups = groups, reasons = reasons, analyzed = true, members = members)
     }
 
     private fun publish(running: Boolean, done: Int, total: Int, stage: String) {
@@ -200,6 +205,7 @@ class MediaAnalyzer(context: Context) {
         val digest = MessageDigest.getInstance("SHA-256")
         resolver.openInputStream(MediaStoreSource.uriOf(item))?.use { input ->
             val buf = ByteArray(1 shl 16)
+            var bytes = 0L
             while (true) {
                 // A warm entrance can happen during a large-file hash, not
                 // just between files. Retain the digest and resume after frame.
@@ -207,8 +213,14 @@ class MediaAnalyzer(context: Context) {
                 coroutineContext.ensureActive()
                 val n = input.read(buf)
                 if (n < 0) break
+                if (n == 0) return null
+                bytes += n
+                if (bytes > item.sizeBytes) return null
                 digest.update(buf, 0, n)
             }
+            // An incomplete provider stream is never evidence that two originals are identical.
+            if (bytes != item.sizeBytes) return null
+            Unit
         } ?: return null
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
@@ -265,7 +277,7 @@ class MediaAnalyzer(context: Context) {
                 val n = input.readInt()
                 repeat(n) {
                     val id = input.readLong()
-                    val r = Record(input.readLong(), input.readLong())
+                    val r = Record(input.readUTF())
                     val flags = input.readInt()
                     if (flags and 1 != 0) r.photo = readFp(input)
                     if (flags and 2 != 0) r.video = List(3) { readFp(input) }
@@ -278,15 +290,13 @@ class MediaAnalyzer(context: Context) {
         }.onFailure { cache.clear() }
     }
 
-    /** Сохраняются только записи существующих файлов [alive]: удалённые из медиатеки забываются. */
-    private fun save(alive: Set<Long>) {
+    private fun save() {
         val tmp = File(file.path + ".tmp")
         DataOutputStream(tmp.outputStream().buffered()).use { out ->
             out.writeInt(VERSION)
-            val entries = cache.filterKeys { it in alive }
-            out.writeInt(entries.size)
-            for ((id, r) in entries) {
-                out.writeLong(id); out.writeLong(r.modified); out.writeLong(r.size)
+            out.writeInt(cache.size)
+            for ((id, r) in cache) {
+                out.writeLong(id); out.writeUTF(r.revision)
                 val q = r.quality
                 out.writeInt((if (r.photo != null) 1 else 0) or (if (r.video != null) 2 else 0) or (if (r.hash != null) 4 else 0) or (if (q != null) 8 else 0))
                 r.photo?.let { writeFp(out, it) }
@@ -299,7 +309,6 @@ class MediaAnalyzer(context: Context) {
             }
         }
         tmp.renameTo(file)
-        cache.keys.retainAll(alive)
     }
 
     private fun readFp(input: DataInputStream): Fingerprint {
@@ -313,5 +322,5 @@ class MediaAnalyzer(context: Context) {
         out.write(fp.gray16)
     }
 
-    private companion object { const val VERSION = 1 }
+    private companion object { const val VERSION = 2 }
 }

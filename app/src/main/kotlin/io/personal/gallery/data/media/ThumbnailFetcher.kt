@@ -15,13 +15,16 @@ import coil3.request.Options
 /**
  * Миниатюра из системного кэша Android (ContentResolver.loadThumbnail).
  * Оригинал не декодируется целиком: 200 МП фото не попадают в память ради плитки.
- * [version] — DATE_MODIFIED: после изменения файла кэш автоматически обновится.
+ * Смена поколения или пересоздание базы обновляет кэш даже при неизменной дате файла.
  */
-data class ThumbRequest(val uri: Uri, val version: Long, val sizePx: Int)
+data class ThumbRequest(val uri: Uri, val version: Long, val sizePx: Int, val revision: String = "") {
+    constructor(item: io.personal.gallery.core.MediaItem, sizePx: Int) :
+        this(MediaStoreSource.uriOf(item), item.dateModifiedSec, sizePx, item.cacheRevision)
+}
 
 class ThumbnailKeyer : Keyer<ThumbRequest> {
     override fun key(data: ThumbRequest, options: Options): String =
-        "thumb:${data.uri}:${data.version}:${data.sizePx}"
+        "thumb:${data.uri}:${data.version}:${data.sizePx}:${data.revision}"
 }
 
 class ThumbnailFetcher(

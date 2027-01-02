@@ -62,7 +62,6 @@ import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.RuFormats
 import io.personal.gallery.core.ThumbnailSize
 import io.personal.gallery.core.TrashInfo
-import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.data.media.ThumbRequest
 import io.personal.gallery.selection.GridGestureCallbacks
 import io.personal.gallery.selection.SelectionState
@@ -236,8 +235,8 @@ private fun MediaCell(
     onA11yLongClick: () -> Unit,
 ) {
     val inset by animateDpAsState(if (selected) 8.dp else 0.dp, label = "selectionInset")
-    val request = remember(item.id, item.volume, item.isVideo, item.dateModifiedSec, thumbPx) {
-        ThumbRequest(MediaStoreSource.uriOf(item), item.dateModifiedSec, thumbPx)
+    val request = remember(item, thumbPx) {
+        ThumbRequest(item, thumbPx)
     }
     val thumbnail = rememberThumbnailStatus(request)
     val kind = if (item.isVideo) "Видео" else "Фото"

@@ -69,7 +69,6 @@ import coil3.compose.AsyncImage
 import io.personal.gallery.core.RuFormats
 import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.ThumbnailSize
-import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.data.media.ThumbRequest
 import io.personal.gallery.ui.common.EmptyState
 import io.personal.gallery.ui.common.LocalAppContainer
@@ -240,8 +239,8 @@ private fun FolderTile(title: String, subtitle: String, cover: MediaItem?,
         Box(Modifier.fillMaxWidth().padding(4.dp).aspectRatio(1.38f)
             .clip(RoundedCornerShape(12.dp)).background(GalleryColors.Surface), contentAlignment = Alignment.Center) {
             if (cover != null) {
-                val request = remember(cover.volume, cover.id, cover.dateModifiedSec, thumbPx) {
-                    ThumbRequest(MediaStoreSource.uriOf(cover), cover.dateModifiedSec, thumbPx)
+                val request = remember(cover, thumbPx) {
+                    ThumbRequest(cover, thumbPx)
                 }
                 AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize())

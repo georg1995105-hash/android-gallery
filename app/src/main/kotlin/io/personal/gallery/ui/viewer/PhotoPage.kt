@@ -70,9 +70,9 @@ fun PhotoPage(
     onTextModeChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val uri = remember(item.id) { MediaStoreSource.uriOf(item) }
-    var decodable by remember(item.id) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(item.id, item.dateModifiedSec) {
+    val uri = remember(item) { MediaStoreSource.uriOf(item) }
+    var decodable by remember(item) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(item) {
         decodable = withContext(Dispatchers.IO) { ImageProbe.canDecode(context, uri) }
     }
     val zoomState = rememberZoomableImageState(rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 12f)))
@@ -91,7 +91,7 @@ fun PhotoPage(
             // Миниатюра из системного кэша, пока декодируется полное изображение.
             if (!zoomState.isImageDisplayed) {
                 AsyncImage(
-                    model = remember(item.id) { ThumbRequest(uri, item.dateModifiedSec, 640) },
+                    model = remember(item) { ThumbRequest(item, 640) },
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
@@ -117,10 +117,10 @@ fun PhotoPage(
                 }
             } else if (decodable == true) {
                 ZoomableAsyncImage(
-                    model = remember(item.id, item.dateModifiedSec) {
+                    model = remember(item) {
                         ImageRequest.Builder(context)
                             .data(uri)
-                            .memoryCacheKey("full:${item.id}:${item.dateModifiedSec}")
+                            .memoryCacheKey("full:$uri:${item.cacheRevision}")
                             .build()
                     },
                     contentDescription = item.displayName,

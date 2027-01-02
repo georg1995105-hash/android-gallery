@@ -30,7 +30,13 @@ data class MediaItem(
     val ambiguousId: Boolean = false,
     /** MediaStore revision on API 30+, not a file identity outside this volume. */
     val generationModified: Long = 0L,
+    /** Generations may restart when Android rebuilds a volume's media database. */
+    val volumeVersion: String = "",
 ) {
+    /** Only compare within the same id. The provider version is opaque, so it comes last. */
+    val cacheRevision: String get() =
+        "$volume:$isVideo:$generationModified:$dateModifiedSec:$sizeBytes:${width}x$height:$orientation:$volumeVersion"
+
     /** Размеры с учётом поворота из EXIF/метаданных. */
     val displayWidth: Int get() = if (orientation == 90 || orientation == 270) height else width
     val displayHeight: Int get() = if (orientation == 90 || orientation == 270) width else height

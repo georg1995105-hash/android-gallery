@@ -66,7 +66,6 @@ import io.personal.gallery.core.MediaItem
 import io.personal.gallery.core.RuFormats
 import io.personal.gallery.core.cleanup.CleanupGroup
 import io.personal.gallery.core.cleanup.GroupKind
-import io.personal.gallery.data.media.MediaStoreSource
 import io.personal.gallery.data.media.ThumbRequest
 import io.personal.gallery.ui.common.EmptyState
 import io.personal.gallery.ui.common.LocalAppContainer
@@ -97,16 +96,14 @@ fun CleanupScreen(onBack: () -> Unit, onOpen: (MediaSource, MediaItem) -> Unit, 
     val library by container.media.library.collectAsStateWithLifecycle()
     val analyzer = container.analyzer
     val state by analyzer.state.collectAsStateWithLifecycle()
-    var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
-    BackHandler(enabled = active) { if (selected.isNotEmpty()) selected = emptyList() else onBack() }
-
-    // Только существующие файлы: удалённые в корзину сразу пропадают из групп.
-    val groups = remember(state.groups, library) {
-        state.groups.mapNotNull { g ->
-            val ids = g.ids.filter { it in library.byId }
-            if (ids.size < 2) null else g.copy(ids = ids, keep = if (g.keep in ids) g.keep else ids.first())
+    // Never offer "keep best" against a different row or revision while re-analysis runs.
+    val groups = remember(state.groups, state.members, library.byId) {
+        state.groups.filter { group ->
+            group.ids.all { id -> state.members[id]?.let { it == library.byId[id] } == true }
         }
     }
+    var selected by rememberSaveable(groups, state.members) { mutableStateOf(listOf<Long>()) }
+    BackHandler(enabled = active) { if (selected.isNotEmpty()) selected = emptyList() else onBack() }
     val selectedSet = selected.toSet()
     val eligibleIds = remember(groups, library) { groups.flatMap { it.ids }.distinct().filter { library.byId[it]?.ambiguousId == false } }
     val selectedItems = remember(eligibleIds, selected, library) { eligibleIds.filter { it in selectedSet }.mapNotNull { library.byId[it] } }
@@ -243,8 +240,8 @@ private fun GroupCard(
                             .testTag("cleanup_item_$id"),
                     ) {
                         AsyncImage(
-                            model = remember(item.id, item.dateModifiedSec, thumbPx) {
-                                ThumbRequest(MediaStoreSource.uriOf(item), item.dateModifiedSec, thumbPx)
+                            model = remember(item, thumbPx) {
+                                ThumbRequest(item, thumbPx)
                             },
                             contentDescription = null,
                             contentScale = ContentScale.Crop,

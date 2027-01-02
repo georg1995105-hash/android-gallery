@@ -56,6 +56,7 @@ data class Library(
     val photosInfo: MediaTotals = MediaTotals(),
     val videosInfo: MediaTotals = MediaTotals(),
     val largeFiles: LargeMediaViews = LargeMediaViews.build(items),
+    val checkingAccess: Boolean = false,
 ) {
     companion object {
         val EMPTY = Library(false, emptyList(), emptyMap(), GridModel.EMPTY, emptyList(), emptyList(), null, null, 0)
@@ -84,7 +85,8 @@ class MediaRepository(
     val access: StateFlow<MediaAccess> = _access
 
     private val requests = Channel<Boolean>(Channel.CONFLATED)
-    @Volatile private var lastStamp: String? = null
+    @Volatile private var lastStamp: Map<String, MediaStoreSource.VolumeStamp>? = null
+    @Volatile private var accessEpoch = 0L
     private var observing = false
     private var accessInitialized = false
     private val observerRequests = Channel<Boolean>(Channel.CONFLATED)
@@ -131,12 +133,23 @@ class MediaRepository(
         }
     }
 
-    fun setAccess(access: MediaAccess) {
-        if (accessInitialized && _access.value == access) return
+    @Synchronized fun setAccess(access: MediaAccess) {
+        // Android can replace a selected set without changing the grants or database generation.
+        if (accessInitialized && _access.value == access && !access.canReselect) return
         accessInitialized = true
-        _access.value = access
+        accessEpoch++
         lastStamp = null
-        requestRefresh(immediate = true)
+        val current = _library.value
+        if (access == MediaAccess.NONE) {
+            _library.value = Library.EMPTY.copy(loaded = true)
+        } else if (_access.value == MediaAccess.NONE) {
+            _library.value = Library.EMPTY
+        } else if (current.items.isNotEmpty() || current.trash.isNotEmpty()) {
+            // Keep the viewer/editor state alive, but hide unverified content until the new query.
+            _library.value = current.copy(checkingAccess = true)
+        }
+        _access.value = access
+        if (access != MediaAccess.NONE) requestRefresh(immediate = true)
     }
 
     fun requestRefresh(immediate: Boolean = true) {
@@ -145,11 +158,10 @@ class MediaRepository(
 
     /** Вызов при возврате в приложение: перезагрузка только если MediaStore изменился. */
     fun refreshIfChanged() {
-        // onCreate already queued the initial load. onStart must not queue it a second time
-        // while lastStamp is still null and the first query is running.
-        if (!_library.value.loaded) return
-        scope.launch {
-            val stamp = runCatching { MediaStoreSource.stamp(appContext) }.getOrNull()
+        // The first load and re-selectable grants are refreshed by onResume itself.
+        if (!_library.value.loaded || _access.value == MediaAccess.NONE || _access.value.canReselect) return
+        scope.launch(Dispatchers.IO) {
+            val stamp = runCatching { MediaStoreSource.snapshot(appContext) }.getOrNull()
             if (stamp == null || stamp != lastStamp) requestRefresh(immediate = true)
         }
     }
@@ -167,20 +179,21 @@ class MediaRepository(
     }
 
     private suspend fun load() {
-        val access = _access.value
-        if (access == MediaAccess.NONE) {
-            _library.value = Library.EMPTY.copy(loaded = true)
-            return
-        }
+        val (access, epoch) = synchronized(this) { _access.value to accessEpoch }
+        if (access == MediaAccess.NONE) return
         val started = SystemClock.elapsedRealtime()
-        val stamp = runCatching { MediaStoreSource.stamp(appContext) }.getOrNull()
-        val result = withContext(Dispatchers.IO) {
-            runCatching { MediaStoreSource.query(resolver, trashed = false) }
+        val stamp = withContext(Dispatchers.IO) {
+            runCatching { MediaStoreSource.snapshot(appContext) }.getOrNull()
         }
+        val versions = stamp.orEmpty().mapValues { it.value.version }
+        suspend fun read(trashed: Boolean) = withContext(Dispatchers.IO) {
+            runCatching { MediaStoreSource.query(resolver, trashed, versions = versions) }
+        }
+        val result = read(trashed = false)
+        if (accessEpoch != epoch) return
         val rawItems = result.getOrElse { emptyList() }
-        val trashResult = withContext(Dispatchers.IO) {
-            runCatching { MediaStoreSource.query(resolver, trashed = true) }
-        }
+        val trashResult = read(trashed = true)
+        if (accessEpoch != epoch) return
         val scoped = io.personal.gallery.core.CatalogIdSafety.build(rawItems, trashResult.getOrElse { emptyList() })
         val items = scoped.live
         val byId = HashMap<Long, MediaItem>(items.size * 2).also { map ->
@@ -189,8 +202,9 @@ class MediaRepository(
         val zone = ZoneId.systemDefault()
         val model = GridModel.build(items, zone, LocalDate.now(zone).year)
         val folders = Folders.build(items)
+        if (accessEpoch != epoch) return
         if (result.isSuccess) favorites.reconcile(byId, fullAccess = access == MediaAccess.FULL, ambiguous = scoped.ambiguous)
-        _library.value = Library(
+        val next = Library(
             loaded = true,
             items = items,
             byId = byId,
@@ -203,6 +217,12 @@ class MediaRepository(
             photosInfo = Folders.totals(items, video = false),
             videosInfo = Folders.totals(items, video = true),
         )
-        if (result.isSuccess) lastStamp = stamp
+        synchronized(this) {
+            // A second selection, including A → B → A, invalidates a delayed provider result.
+            if (accessEpoch != epoch) return
+            _library.value = next
+            // Retry an unavailable source on return even when its generation has not changed.
+            lastStamp = if (result.isSuccess && trashResult.isSuccess) stamp else null
+        }
     }
 }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -54,14 +55,16 @@ object HeavyWork {
     }
 }
 
-data class SearchIndexState(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val indexed: Int = 0, val available: Boolean = true)
+data class SearchIndexState(
+    val running: Boolean = false, val done: Int = 0, val total: Int = 0, val indexed: Int = 0,
+    val available: Boolean = true, val revision: Long = 0,
+)
 
 /**
  * Индекс умного поиска. Для каждого фото: вектор CLIP по системной миниатюре и лучшие понятия словаря; текст
  * распознаётся только у снимков, похожих на документ, скриншот, вывеску и т. п. (остальным OCR не нужен).
- * Один поток низкого приоритета, запуск — с экрана поиска и потом при изменениях медиатеки (если поиском
- * уже пользовались). Результаты кэшируются по (id, дата изменения, размер): считаются только новые и изменённые
- * файлы, удалённые забываются. Ничего не уходит в сеть.
+ * Один поток низкого приоритета, запуск после открытия медиатеки. Кэш учитывает том, версию базы и ревизию
+ * каждого снимка. Считаются только новые и изменённые файлы, удалённые забываются. Ничего не уходит в сеть.
  */
 class SearchIndexer(context: Context) {
     private val app = context.applicationContext
@@ -79,6 +82,7 @@ class SearchIndexer(context: Context) {
     private var job: Job? = null
     private var lastItems: List<MediaItem>? = null
     private var completedItems: List<MediaItem>? = null
+    @Volatile private var validatedItems: List<MediaItem>? = null
     private val _albums = MutableStateFlow<Map<ContentAlbum, List<MediaItem>>>(emptyMap())
     val albums: StateFlow<Map<ContentAlbum, List<MediaItem>>> = _albums
 
@@ -106,6 +110,7 @@ class SearchIndexer(context: Context) {
                 // Debounce MediaStore observer bursts. Opening several screens does not make more workers.
                 kotlinx.coroutines.delay(240)
                 if (_state.value.available) run(items) else publishAlbums(items)
+                coroutineContext.ensureActive()
                 synchronized(this@SearchIndexer) { completedItems = items }
             }
         }
@@ -126,8 +131,8 @@ class SearchIndexer(context: Context) {
             val k = if (modelAvailable) meta.topK else 0
             val minimum = if (modelAvailable) meta.minProb else 1f
             val counts = allVisible.groupingBy { it.id }.eachCount()
-            visible.asSequence().filter { !it.isVideo && counts[it.id] == 1 }.filter { item ->
-                val row = entries[item.id]?.takeIf { it.size == item.sizeBytes && it.dateModified == item.dateModifiedSec }
+            visible.asSequence().filter { !it.isVideo && !it.ambiguousId && counts[it.id] == 1 }.filter { item ->
+                val row = currentEntry(item)
                 io.personal.gallery.core.search.ContentAlbums.matches(album, item.relativePath, row, labels, k, minimum)
             }.map { it.id }.toList()
         }
@@ -137,19 +142,33 @@ class SearchIndexer(context: Context) {
     /** Запись индекса (для проверок). */
     fun debugEntry(id: Long): SearchEntry? = entries[id]
 
-    suspend fun search(query: String): List<SmartQuery.Hit> = withContext(kotlinx.coroutines.Dispatchers.Default) {
-        ensureLoaded()
-        SmartQuery.search(query, entries.values, vocabulary, meta.topK, meta.minProb, meta.relaxedMinProb)
-    }
+    private fun currentEntry(item: MediaItem): SearchEntry? =
+        entries[item.id]?.takeIf { !item.isVideo && !item.ambiguousId && it.revision == item.cacheRevision }
+
+    suspend fun search(query: String, visible: List<MediaItem>? = null): List<SmartQuery.Hit> =
+        withContext(kotlinx.coroutines.Dispatchers.Default) {
+            if (!_state.value.available) return@withContext emptyList()
+            ensureLoaded()
+            // The UI can request results before the worker has pruned the disk index.
+            val rows = if (visible == null || visible === validatedItems) entries.values
+                else visible.mapNotNull(::currentEntry)
+            SmartQuery.search(query, rows, vocabulary, meta.topK, meta.minProb, meta.relaxedMinProb)
+        }
 
     private suspend fun run(items: List<MediaItem>) {
         HeavyWork.awaitIdle()
         if (!coroutineContext.isActive) return
         ensureLoaded()
         val photos = items.filter { !it.isVideo && !it.ambiguousId }
-        val todo = photos.filter { p -> entries[p.id].let { it == null || it.dateModified != p.dateModifiedSec || it.size != p.sizeBytes } }
-        val alive = photos.map { it.id }.toHashSet()
+        val alive = HashSet<Long>(photos.size)
+        val todo = ArrayList<MediaItem>()
+        for (photo in photos) {
+            if (currentEntry(photo) == null) todo.add(photo) else alive.add(photo.id)
+        }
+        // Invalidate before opening files. A read failure must not retain old OCR or embeddings.
+        validatedItems = null
         val pruned = entries.keys.retainAll(alive)
+        validatedItems = items
         publishAlbums(items)
         publish(todo.isNotEmpty(), 0, todo.size)
         if (todo.isEmpty()) {
@@ -171,7 +190,7 @@ class SearchIndexer(context: Context) {
                 if ((k + 1) % 10 == 0) publish(true, k + 1, todo.size)
                 if ((k + 1) % 40 == 0) publishAlbums(items)
                 // Прогресс не теряется при выходе: индекс сохраняется по ходу.
-                if (sinceSave >= 32) { save(); sinceSave = 0 }
+                if (sinceSave >= (entries.size / 20).coerceIn(32, 256)) { save(); sinceSave = 0 }
             }
         } finally {
             clip.close()
@@ -193,7 +212,7 @@ class SearchIndexer(context: Context) {
         val text = if (wantsText) readText(item, ocr()) else ""
         val (q, scale) = SearchEntry.quantize(vector)
         return SearchEntry(item.id, item.dateModifiedSec, item.sizeBytes, q, scale,
-            IntArray(top.size) { top[it].first }, FloatArray(top.size) { top[it].second }, text)
+            IntArray(top.size) { top[it].first }, FloatArray(top.size) { top[it].second }, text, item.cacheRevision)
     }
 
     private fun readText(item: MediaItem, ocr: OcrEngine): String {
@@ -215,7 +234,9 @@ class SearchIndexer(context: Context) {
     }
 
     private fun publish(running: Boolean, done: Int, total: Int) {
-        _state.value = _state.value.copy(running = running, done = done, total = total, indexed = entries.size)
+        val previous = _state.value
+        _state.value = previous.copy(running = running, done = done, total = total,
+            indexed = entries.size, revision = previous.revision + 1)
     }
 
     // Поиск во время индексации не ждёт её: читает уже готовые записи.
@@ -237,7 +258,7 @@ class SearchIndexer(context: Context) {
             entries[e.id] = if (!rescore) e else {
                 val top = ConceptScores.top(e.vector(), bank, meta.dim, meta.logitScale, 5)
                 SearchEntry(e.id, e.dateModified, e.size, e.embedding, e.scale, IntArray(top.size) { top[it].first },
-                    FloatArray(top.size) { top[it].second }, e.text)
+                    FloatArray(top.size) { top[it].second }, e.text, e.revision)
             }
         }
         _state.value = _state.value.copy(indexed = entries.size)

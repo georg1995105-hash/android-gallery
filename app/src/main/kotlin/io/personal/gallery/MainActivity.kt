@@ -34,7 +34,9 @@ class MainActivity : ComponentActivity() {
     private var armedStartupGeneration: Long? = null
 
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        updateAccess()
+        // A paused permission sheet returns through onResume. A result delivered while
+        // already resumed must refresh the visible rows even if the grant enum is unchanged.
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) updateAccess()
         if (Permissions.current(this) != MediaAccess.FULL) canAskPermission = Permissions.canAskAgain(this)
     }
 
@@ -58,7 +60,6 @@ class MainActivity : ComponentActivity() {
         }
         // Кнопки громкости управляют звуком медиа, а не звонком.
         volumeControlStream = AudioManager.STREAM_MUSIC
-        updateAccess()
         // Автоматически спрашиваем только при самом первом запуске; дальше — по кнопке, без навязчивых циклов.
         if (Permissions.current(this) == MediaAccess.NONE && !container.settings.permissionAskedOnce) {
             container.settings.permissionAskedOnce = true
@@ -79,8 +80,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Разрешение могли отозвать или выдать в настройках, пока приложение было в фоне.
-        updateAccess()
         container.media.startObserving()
     }
 
@@ -90,6 +89,8 @@ class MainActivity : ComponentActivity() {
         startupObserver = null
         armedStartupGeneration = null
         startupGate.begin()
+        // Grants can change between onStart and onResume, even without a media edit.
+        updateAccess()
         super.onResume()
         // GalleryRoot will arm the observer only after its content (not
         // merely the initial loading frame) has actually been applied.

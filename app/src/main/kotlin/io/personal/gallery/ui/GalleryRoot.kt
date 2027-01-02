@@ -161,6 +161,7 @@ fun GalleryRoot(
         // complete their own frame without running library work.
         val startupContent = when {
             access == MediaAccess.NONE || libraryNow.error != null -> StartupContentPhase.OTHER
+            libraryNow.checkingAccess -> StartupContentPhase.LOADING
             libraryNow.loaded -> StartupContentPhase.GALLERY
             else -> StartupContentPhase.LOADING
         }
@@ -170,8 +171,8 @@ fun GalleryRoot(
             }
         }
         // One owner for all smart views. Folder, search and cleanup navigation never starts an index.
-        LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceVisibilityLifecycle, startupReady) {
-            if (!libraryNow.loaded || access == MediaAccess.NONE || libraryNow.error != null) return@LaunchedEffect
+        LaunchedEffect(startupContent, libraryNow.items, access, faceVisibilityLifecycle, startupReady) {
+            if (startupContent != StartupContentPhase.GALLERY) return@LaunchedEffect
             val snapshot = libraryNow.items
             faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
                 // Ensure this applied loaded phase owns the gate, even if a
@@ -184,12 +185,12 @@ fun GalleryRoot(
                 }
             }
         }
-        LaunchedEffect(libraryNow.loaded, libraryNow.items, access, faceSaved, facePaused, faceVisibilityLifecycle, startupReady) {
+        LaunchedEffect(startupContent, libraryNow.items, access, faceSaved, facePaused, faceVisibilityLifecycle, startupReady) {
             if (faceSaved != true || facePaused || access == MediaAccess.NONE) {
                 if (faceSaved == false || facePaused || access == MediaAccess.NONE) container.faceAlbums.clear()
                 return@LaunchedEffect
             }
-            if (!libraryNow.loaded || libraryNow.error != null) return@LaunchedEffect
+            if (startupContent != StartupContentPhase.GALLERY) return@LaunchedEffect
             val snapshot = libraryNow.items
             faceVisibilityLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
                 onStartupContentApplied(StartupContentPhase.GALLERY)
@@ -201,7 +202,9 @@ fun GalleryRoot(
             }
         }
 
-        Box(Modifier.fillMaxSize().managementBackdrop()) {
+        val checking = libraryNow.checkingAccess
+        Box(Modifier.fillMaxSize().managementBackdrop()
+            .then(if (checking) Modifier.clearAndSetSemantics { } else Modifier)) {
             val covered = overlays.isNotEmpty()
             // Register the tab fallback before composing tab contents, so inner album, folder
             // and selection callbacks always take priority, also after state restoration.
@@ -325,6 +328,13 @@ fun GalleryRoot(
                     .navigationBarsPadding()
                     .padding(bottom = 72.dp),
             )
+            if (checking) {
+                Box(Modifier.fillMaxSize().background(GalleryColors.Background)
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+                    contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator(color = GalleryColors.Accent)
+                }
+            }
         }
     }
 }

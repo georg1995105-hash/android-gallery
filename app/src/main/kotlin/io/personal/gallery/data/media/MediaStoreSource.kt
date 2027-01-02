@@ -39,13 +39,19 @@ object MediaStoreSource {
     )
 
     /** Фото и видео: обычные ([trashed] = false) или находящиеся в системной корзине. */
-    fun query(resolver: ContentResolver, trashed: Boolean, nowMs: Long = System.currentTimeMillis()): List<MediaItem> {
+    fun query(
+        resolver: ContentResolver, trashed: Boolean, nowMs: Long = System.currentTimeMillis(),
+        versions: Map<String, String>? = null,
+    ): List<MediaItem> {
         val args = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
                 "($mediaSelection) AND ${MediaStore.MediaColumns.IS_TRASHED} = ${if (trashed) 1 else 0}")
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_EXCLUDE)
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
         }
         val out = ArrayList<MediaItem>()
+        // A newly mounted volume or a provider error cannot authorize reusing old fingerprints.
+        val unknownVersion = "unverified-" + android.os.SystemClock.elapsedRealtimeNanos()
         checkNotNull(resolver.query(collection, projection, args, null)) { "Медиатека не ответила" }.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
             val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
@@ -70,9 +76,11 @@ object MediaStoreSource {
                 val taken = if (c.isNull(iTaken)) null else c.getLong(iTaken)
                 val modified = c.getLong(iModified)
                 val (sortTime, source) = MediaDates.resolve(taken, modified, c.getLong(iAdded), nowMs)
+                val volume = c.getString(iVolume) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
                 out += MediaItem(
                     id = c.getLong(iId),
-                    volume = c.getString(iVolume) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                    volume = volume,
+                    volumeVersion = if (versions == null) "" else versions[volume] ?: unknownVersion,
                     isVideo = c.getInt(iType) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
                     mimeType = c.getString(iMime),
                     displayName = c.getString(iName) ?: "",
@@ -216,12 +224,15 @@ object MediaStoreSource {
         context.contentResolver.update(uri, values, selection, arrayOf(item.displayName, item.sizeBytes.toString(), path, target.generationAdded.toString()))
     }
 
-    /** Отпечаток состояния медиабазы: версия + поколения всех внешних томов (API 30+). */
-    fun stamp(context: Context): String {
-        val volumes = MediaStore.getExternalVolumeNames(context).sorted()
-        return buildString {
-            append(MediaStore.getVersion(context))
-            volumes.forEach { v -> append('|').append(v).append(':').append(MediaStore.getGeneration(context, v)) }
+    internal data class VolumeStamp(val version: String, val generation: Long)
+
+    /** Read once per mounted volume, never per file. A database reset invalidates that volume only. */
+    internal fun snapshot(context: Context): Map<String, VolumeStamp> =
+        MediaStore.getExternalVolumeNames(context).sorted().associateWith { volume ->
+            VolumeStamp(checkNotNull(MediaStore.getVersion(context, volume)), MediaStore.getGeneration(context, volume))
         }
+
+    fun stamp(context: Context): String = snapshot(context).entries.joinToString("|") { (volume, state) ->
+        "$volume:${state.version}:${state.generation}"
     }
 }

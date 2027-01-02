@@ -64,18 +64,19 @@ fun SearchScreen(reveal: RevealState, onBack: () -> Unit, onOpen: (MediaSource, 
     val library by container.media.library.collectAsStateWithLifecycle()
     val index by indexer.state.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
-    var ids by remember { mutableStateOf<List<Long>>(emptyList()) }
-    var searched by remember { mutableStateOf(false) }
+    // A previous query cannot be applied to a different visible catalog, even at the same count.
+    var ids by remember(library.items) { mutableStateOf<List<Long>>(emptyList()) }
+    var searched by remember(library.items) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
 
     BackHandler(enabled = active, onBack = onBack)
     LaunchedEffect(Unit) { if (active && query.isEmpty()) runCatching { focusRequester.requestFocus() } }
     // Поиск по мере ввода (с паузой) и по мере роста индекса.
-    LaunchedEffect(query, index.indexed) {
+    LaunchedEffect(query, index.revision, library.items) {
         if (query.isBlank()) { ids = emptyList(); searched = false; return@LaunchedEffect }
         delay(250)
-        ids = indexer.search(query).map { it.id }
+        ids = indexer.search(query, library.items).map { it.id }
         searched = true
     }
 
