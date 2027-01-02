@@ -136,10 +136,27 @@ class MediaOps(
         }
 
     /** Окончательное удаление. Вызывать только после отдельного подтверждения в интерфейсе. */
-    fun deleteForever(items: List<MediaItem>, onDone: (Boolean) -> Unit = {}) =
-        runRequest(items, onDone, Match.ANY, "Удалено навсегда") {
-            MediaStore.createDeleteRequest(resolver, it).intentSender
+    fun deleteForever(items: List<MediaItem>, onDone: (Boolean) -> Unit = {}) {
+        val original = items.toList()
+        scope.launch {
+            if (original.size in 1..MAX_BATCH) {
+                val unchanged = withContext(Dispatchers.IO) {
+                    try { MediaStoreSource.stillTrashed(context, original) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { false }
+                }
+                if (!unchanged) {
+                    message("Не удалось подтвердить выбор в корзине. Проверьте файлы ещё раз.")
+                    container.media.requestRefresh()
+                    onDone(false)
+                    return@launch
+                }
+            }
+            runRequest(original, onDone, Match.ANY, "Удалено навсегда") {
+                MediaStore.createDeleteRequest(resolver, it).intentSender
+            }
         }
+    }
 
     /**
      * [remainingMatch] — в каком состоянии находятся файлы, которые операция НЕ затронула.

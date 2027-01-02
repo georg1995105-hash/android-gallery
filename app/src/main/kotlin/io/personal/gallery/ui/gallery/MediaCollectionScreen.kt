@@ -139,7 +139,7 @@ fun MediaCollectionScreen(
     val columns = columnsMap[profile] ?: profile.default
     var showGrid by rememberSaveable { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
-    val selection = rememberSelectionState()
+    val selection = rememberSelectionState(model, library.loaded)
     val isTrash = source == MediaSource.Trash
     val selectableIds = remember(items) { items.filterNot { it.ambiguousId }.map { it.id } }
     val allSelected = selectableIds.isNotEmpty() && selectableIds.all { it in selection.selected }

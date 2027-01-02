@@ -38,6 +38,7 @@ class MediaMutationReadbackTest {
         val rows = linkedMapOf(video.id to Row(video, 0, 17), photo.id to Row(photo, 1, 18))
         var fail = false
         var returnNull = false
+        var shortCursor = false
         var approved = false
         var writes = 0
         override fun onCreate() = true
@@ -53,7 +54,7 @@ class MediaMutationReadbackTest {
             if(returnNull) return null
             val wanted = requireNotNull(args?.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)).map { it.toLong() }
             val columns = requireNotNull(projection).toList().toTypedArray()
-            return MatrixCursor(columns).apply {
+            val result = MatrixCursor(columns).apply {
                 for (id in wanted) {
                     val row = rows[id] ?: continue
                     addRow(columns.map { col -> when(col) {
@@ -67,6 +68,10 @@ class MediaMutationReadbackTest {
                     } }.toTypedArray())
                 }
             }
+            if (shortCursor) return object : android.database.CursorWrapper(result) {
+                override fun getCount() = super.getCount() + 1
+            }
+            return result
         }
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?): Int {
             check(approved)
@@ -105,6 +110,9 @@ class MediaMutationReadbackTest {
         p.rows.getValue(video.id).trashed = 1
         assertEquals(2, Source.verifiedCount(ctx, items, Source.Match.NORMAL))
         assertTrue(Source.stillNormal(ctx, items).isEmpty())
+        p.shortCursor = true
+        assertTrue(runCatching { Source.verifiedCount(ctx, items, Source.Match.NORMAL) }.isFailure)
+        p.shortCursor = false
         p.fail = true
         assertTrue(runCatching { Source.verifiedCount(ctx, items, Source.Match.NORMAL) }.isFailure)
         p.fail = false; p.returnNull = true

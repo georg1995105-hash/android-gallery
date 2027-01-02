@@ -36,10 +36,11 @@ internal fun eligibleFaceItems(items: List<MediaItem>): List<MediaItem> {
 }
 /** Bounded hot cache; the optional encrypted no-backup index is guarded by persisted local consent. */
 internal class FaceAlbums {
-    private data class Key(val volume: String, val id: Long, val modified: Long, val bytes: Long, val orientation: Int, val generation: Long)
-    private fun MediaItem.key() = Key(volume,id,dateModifiedSec,sizeBytes,orientation,generationModified)
+    private data class Key(val id: Long, val revision: String)
+    private fun MediaItem.key() = Key(id, cacheRevision)
     private val cache = object : LruCache<Key,List<OfflineFaces.Observation>>(2*1024*1024) {
-        override fun sizeOf(key: Key, value: List<OfflineFaces.Observation>) = 128+value.sumOf { it.descriptor.size*4+64 }
+        override fun sizeOf(key: Key, value: List<OfflineFaces.Observation>) =
+            128 + key.revision.length * 2 + value.sumOf { it.descriptor.size * 4 + 64 }
     }
     fun clear() { cache.evictAll() }
     suspend fun scan(context: Context, items: List<MediaItem>, cached: suspend (FaceScan)->Unit = {}, progress: suspend (Int)->Unit): FaceScan =

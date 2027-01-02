@@ -148,7 +148,8 @@ fun FaceGroupsScreen(parent: MediaSource?, reveal: RevealState, onBack: ()->Unit
                                 if(cover!=null) AsyncImage(
                                     model=remember(cover) { io.personal.gallery.data.media.FaceCoverRequest(
                                         MediaStoreSource.uriOf(cover.item),cover.item.dateModifiedSec,
-                                        cover.item.sizeBytes,cover.bounds,orientation=cover.item.orientation) },
+                                        cover.item.sizeBytes,cover.bounds,orientation=cover.item.orientation,
+                                        revision=cover.item.cacheRevision) },
                                     contentDescription=null,contentScale=ContentScale.Crop,
                                     modifier=Modifier.fillMaxWidth().aspectRatio(1f).testTag("face_crop_"+i))
                                 else Box(Modifier.fillMaxWidth().aspectRatio(1f),contentAlignment=Alignment.Center) {

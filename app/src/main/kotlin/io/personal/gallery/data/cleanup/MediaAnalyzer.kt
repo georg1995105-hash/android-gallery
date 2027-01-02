@@ -174,9 +174,9 @@ class MediaAnalyzer(context: Context) {
         if (!coroutineContext.isActive) return
         runCatching { save() }
         val groups = duplicates + ranked + videoGroups
-        val members = groups.asSequence().flatMap { it.ids }.associateWith { byId.getValue(it) }
+        val groupedItems = groups.asSequence().flatMap { it.ids }.associateWith { byId.getValue(it) }
         coroutineContext.ensureActive()
-        _state.value = CleanupState(groups = groups, reasons = reasons, analyzed = true, members = members)
+        _state.value = CleanupState(groups = groups, reasons = reasons, analyzed = true, members = groupedItems)
     }
 
     private fun publish(running: Boolean, done: Int, total: Int, stage: String) {

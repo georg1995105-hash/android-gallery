@@ -1,6 +1,12 @@
 package io.personal.gallery.selection
 
+import android.os.Bundle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import io.personal.gallery.core.GridModel
+import io.personal.gallery.core.MediaEntry
+import io.personal.gallery.core.MediaItem
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,20 +88,74 @@ class SelectionState(initialSelected: Set<Long> = emptySet(), initialActive: Boo
         }
     }
 
-    companion object {
-        val Saver: Saver<SelectionState, LongArray> = Saver(
-            save = { s ->
-                val ids = s.selected.toLongArray()
-                LongArray(ids.size + 1).also { a ->
-                    a[0] = if (s.active) 1L else 0L
-                    ids.copyInto(a, 1)
+}
+
+/** The same numeric id can point to another mounted volume after returning to a saved tab.
+ * Keep one volume/version key per group and two longs per selected row, never file paths. */
+internal class CatalogSelection(private var restored: Bundle? = null) {
+    private var model: GridModel? = null
+    private var current = SelectionState()
+
+    private fun GridModel.row(id: Long) =
+        (entries.getOrNull(entryIndexOf(id)) as? MediaEntry)?.item?.takeUnless { it.ambiguousId }
+
+    private fun MediaItem.scope() = "$volume:$isVideo:$volumeVersion"
+
+    fun selectionFor(next: GridModel): SelectionState {
+        val previous = model
+        if (previous === next) return current
+        val valid = LinkedHashSet<Long>()
+        if (previous != null) {
+            for (id in current.selected) {
+                val item = previous.row(id) ?: continue
+                if (item == next.row(id)) valid.add(id)
+            }
+        } else restored?.let { saved ->
+            for (key in saved.keySet()) {
+                val ids = saved.getLongArray(key) ?: continue
+                for (i in 0 until ids.lastIndex step 2) {
+                    val item = next.row(ids[i]) ?: continue
+                    if (item.scope() == key && item.generationModified == ids[i + 1]) valid.add(item.id)
                 }
-            },
-            restore = { a -> SelectionState(a.drop(1).toSet(), a.firstOrNull() == 1L) },
+            }
+        }
+        if (valid == current.selected && !current.dragging) return current
+        return SelectionState(valid, initialActive = valid.isNotEmpty())
+    }
+
+    fun bind(next: GridModel, selection: SelectionState) {
+        model = next
+        current = selection
+        restored = null
+    }
+
+    fun snapshot(): Bundle {
+        val bound = model ?: return restored ?: Bundle()
+        val groups = current.selected.mapNotNull { bound.row(it) }.groupBy { it.scope() }
+        return Bundle().apply {
+            for ((key, rows) in groups) {
+                val pairs = LongArray(rows.size * 2)
+                rows.forEachIndexed { index, item ->
+                    pairs[index * 2] = item.id
+                    pairs[index * 2 + 1] = item.generationModified
+                }
+                putLongArray(key, pairs)
+            }
+        }
+    }
+
+    companion object {
+        // Legacy long arrays have no volume identity. Do not silently attach those ids to new rows.
+        val Saver: Saver<CatalogSelection, Any> = Saver(
+            save = { it.snapshot() }, restore = { CatalogSelection(it as? Bundle) },
         )
     }
 }
 
 @Composable
-fun rememberSelectionState(): SelectionState =
-    rememberSaveable(saver = SelectionState.Saver) { SelectionState() }
+fun rememberSelectionState(model: GridModel, loaded: Boolean): SelectionState {
+    val slot = rememberSaveable(saver = CatalogSelection.Saver) { CatalogSelection() }
+    val selection = remember(slot, model, loaded) { slot.selectionFor(model) }
+    SideEffect { if (loaded) slot.bind(model, selection) }
+    return selection
+}

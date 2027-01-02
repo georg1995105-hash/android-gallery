@@ -132,7 +132,7 @@ internal class FaceIndexDisk(private val app: Context) : AutoCloseable {
         private const val SUMMARY="@summary-v1"
         private const val MAX_ITEMS=100_000
         private const val MAX_SUMMARY=1_000_000
-        internal fun stamp(i: MediaItem)="${i.volume}|${i.id}|${i.dateModifiedSec}|${i.sizeBytes}|${i.orientation}|${i.width}x${i.height}|${i.generationModified}"
+        internal fun stamp(i: MediaItem) = "${i.id}|${i.cacheRevision}"
         private fun file(c: Context)=File(c.noBackupFilesDir,"face-index-v1.db")
         private fun DataOutputStream.bounds(b: FaceBounds){writeFloat(b.left);writeFloat(b.top);writeFloat(b.right);writeFloat(b.bottom)}
         private fun DataInputStream.bounds()=FaceBounds(readFloat(),readFloat(),readFloat(),readFloat()).also{

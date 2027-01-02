@@ -71,7 +71,8 @@ object MediaStoreSource {
             val iPath = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
             val iVolume = c.getColumnIndexOrThrow(MediaStore.MediaColumns.VOLUME_NAME)
             val iExpires = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_EXPIRES)
-            out.ensureCapacity(c.count)
+            val expectedRows = c.count
+            out.ensureCapacity(expectedRows)
             while (c.moveToNext()) {
                 val taken = if (c.isNull(iTaken)) null else c.getLong(iTaken)
                 val modified = c.getLong(iModified)
@@ -99,6 +100,7 @@ object MediaStoreSource {
                     expiresSec = if (trashed && !c.isNull(iExpires)) c.getLong(iExpires) else null,
                 )
             }
+            check(out.size == expectedRows) { "Медиатека вернула неполный список" }
         }
         out.sortWith(MediaDates.newestFirst)
         return out
@@ -152,11 +154,15 @@ object MediaStoreSource {
                 cursor.use { c ->
                     val id = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
                     val trash = c.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_TRASHED)
+                    val expectedRows = c.count
+                    var read = 0
                     while (c.moveToNext()) {
+                        read++
                         val key = c.getLong(id)
                         if (key in chunk && !c.isNull(trash)) rows[key] = c.getInt(trash) != 0
                         else if (key in chunk) error("Неизвестный статус файла")
                     }
+                    check(read == expectedRows) { "Медиатека вернула неполный ответ" }
                 }
                 confirmed += when (previous) {
                     Match.NORMAL -> chunk.count { rows[it] == true }
@@ -172,6 +178,51 @@ object MediaStoreSource {
         }
         check(items.map { it.volume }.distinct().all(MediaStore.getExternalVolumeNames(context)::contains)) { "Том недоступен" }
         return confirmed
+    }
+
+    /** The app's confirmation may have been open while another gallery restored or changed a row.
+     * Require an exact match for every item immediately before requesting Android's own confirmation. */
+    internal fun stillTrashed(context: Context, items: List<MediaItem>): Boolean {
+        if (items.isEmpty() || items.any { it.ambiguousId || it.volumeVersion.isEmpty() } ||
+            items.distinctBy { it.id }.size != items.size) return false
+        val volumes = MediaStore.getExternalVolumeNames(context)
+        val columns = arrayOf(
+            MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.IS_TRASHED,
+            MediaStore.MediaColumns.GENERATION_MODIFIED, MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
+        )
+        for ((volume, group) in items.groupBy { it.volume }) {
+            if (volume !in volumes) return false
+            val version = MediaStore.getVersion(context, volume)
+            if (group.any { it.volumeVersion != version }) return false
+            for (chunk in group.chunked(300)) {
+                val expected = chunk.associateBy { it.id }.toMutableMap()
+                val args = Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                    putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_EXCLUDE)
+                    putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
+                        "${MediaStore.Files.FileColumns._ID} IN (${chunk.joinToString(",") { "?" }})")
+                    putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, chunk.map { it.id.toString() }.toTypedArray())
+                }
+                val rows = context.contentResolver.query(MediaStore.Files.getContentUri(volume), columns, args, null)
+                    ?: return false
+                rows.use { c ->
+                    if (c.count != expected.size) return false
+                    while (c.moveToNext()) {
+                        val item = expected.remove(c.getLong(0)) ?: return false
+                        val type = if (item.isVideo) MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                            else MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
+                        if (c.getInt(1) != 1 || c.isNull(2) || c.getLong(2) != item.generationModified ||
+                            c.getInt(3) != type || c.getString(4) != volume || c.isNull(5) ||
+                            c.getLong(5) != item.sizeBytes || c.getString(6) != item.displayName ||
+                            c.getString(7) != item.relativePath) return false
+                    }
+                }
+                if (expected.isNotEmpty()) return false
+            }
+        }
+        return true
     }
 
     data class RetryTarget(val item: MediaItem, val generationAdded: Long)

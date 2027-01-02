@@ -62,6 +62,9 @@ class MediaAccessRefreshTest {
                 MediaStore.MediaColumns.RELATIVE_PATH -> "Pictures/"
                 else -> 1L
             } }.toTypedArray())
+            if (selected.id == 15L) return object : android.database.CursorWrapper(out) {
+                override fun getCount() = super.getCount() + 1
+            }
             return out
         }
     }
@@ -101,13 +104,15 @@ class MediaAccessRefreshTest {
             late.proceed.countDown()
             next.proceed.countDown()
         }
-        provider.current = Selection(-1)
-        repo.setAccess(MediaAccess.PARTIAL)
-        runBlocking { withTimeout(10_000) { repo.library.first { !it.checkingAccess && it.error != null } } }
-        assertTrue(repo.library.value.items.isEmpty())
-        provider.current = Selection(14)
-        repo.setAccess(MediaAccess.PARTIAL)
-        awaitOnly(14)
+        for (invalid in listOf(-1L, 15L)) {
+            provider.current = Selection(invalid)
+            repo.setAccess(MediaAccess.PARTIAL)
+            runBlocking { withTimeout(10_000) { repo.library.first { !it.checkingAccess && it.error != null } } }
+            assertTrue(repo.library.value.items.isEmpty())
+            provider.current = Selection(14)
+            repo.setAccess(MediaAccess.PARTIAL)
+            awaitOnly(14)
+        }
         repo.setAccess(MediaAccess.NONE)
         assertTrue(repo.library.value.items.isEmpty())
         assertTrue(repo.library.value.trash.isEmpty())

@@ -21,11 +21,11 @@ import kotlin.math.roundToInt
 /** A bounded crop from the original, in the same oriented coordinates used by the detector.
  * Coil's existing memory cache only; never writes biometric crops to disk. */
 internal data class FaceCoverRequest(val uri: Uri, val version: Long, val bytes: Long,
-    val bounds: FaceBounds, val sizePx: Int = 480, val orientation: Int = 0)
+    val bounds: FaceBounds, val sizePx: Int = 480, val orientation: Int = 0, val revision: String = "")
 
 internal class FaceCoverKeyer : Keyer<FaceCoverRequest> {
     override fun key(data: FaceCoverRequest, options: Options): String =
-        "face-crop:${data.uri}:${data.version}:${data.bytes}:${data.bounds}:${data.sizePx}:${data.orientation}"
+        "face-crop:${data.uri}:${data.version}:${data.bytes}:${data.bounds}:${data.sizePx}:${data.orientation}:${data.revision}"
 }
 
 internal class FaceCoverFetcher(private val data: FaceCoverRequest, private val options: Options) : Fetcher {
