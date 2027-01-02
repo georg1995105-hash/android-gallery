@@ -1,0 +1,56 @@
+name: Verify the exact signed Gallery 77 to 78 upgrade
+on:
+  push:
+    branches: [qa/gallery-77-78-signed-catalog]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signed-catalog:
+    if: github.repository == 'georg1995105-hash/android-gallery' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Fetch and verify the original signed artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD^)" = a2b9260fe66ebd6712967ad914d97f8d166144ae
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53300312633" | jq -e '.head_branch=="main" and .head_sha=="a2b9260fe66ebd6712967ad914d97f8d166144ae" and .path==".github/workflows/personal-apk.yml" and .event=="workflow_dispatch" and .run_number==78 and .run_attempt==1 and .conclusion=="success"'
+          gh release download personal-v0.1.77 --pattern gallery-stable.apk --dir "$RUNNER_TEMP/old"
+          gh run download 53300312633 --name gallery-personal-78 --dir "$RUNNER_TEMP/new"
+          echo "eced6c116c6b51e283af001cfc707f3fa8d29d3ce80c8a60bc59e8b723d25f4d  $RUNNER_TEMP/new/gallery-personal-78.apk" | sha256sum -c -
+          echo "9051a94ced162443c39f05f4ce1992d5ed3003688bca9769f257012953b456b3  $RUNNER_TEMP/old/gallery-stable.apk" | sha256sum -c -
+          echo "CANDIDATE_NUMBER=78" >> "$GITHUB_ENV"
+          if ! test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" >/dev/null; fi
+          for apk in "$RUNNER_TEMP/old/gallery-stable.apk" "$RUNNER_TEMP/new/gallery-personal-78.apk"; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          done
+      - name: Enable the isolated AVD
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check the signed upgrade on the same handset emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 tools/qa/catalog-smoke.py signed
+      - name: Save synthetic before/after screenshots and observations
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gallery-modal-evidence-${{ github.run_id }}
+          path: build/modal-proof/
+          if-no-files-found: warn

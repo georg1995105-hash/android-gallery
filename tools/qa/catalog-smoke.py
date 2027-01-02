@@ -28,7 +28,7 @@ def sha256(path):
 
 def verify(apk, number, expected):
     sdk = Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
-    signer = sorted((sdk / 'build-tools').glob('*/apksigner'))[-1]
+    signer = sdk / 'build-tools' / '35.0.0' / 'apksigner'
     certs = ui.cmd(signer, 'verify', '--print-certs', apk).decode()
     assert re.findall(r'(?m)^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$', certs) == [OWNER]
     badging = ui.cmd(signer.with_name('aapt2'), 'dump', 'badging', apk).decode()
