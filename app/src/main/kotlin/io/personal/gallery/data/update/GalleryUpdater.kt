@@ -34,6 +34,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+// Early Android 13 only calls collectCertificates() when GET_SIGNATURES is set.
+// That flag is a parsing trigger only. Trust always comes from SigningInfo.
+@Suppress("DEPRECATION")
+internal fun galleryArchiveFlags(sdk: Int): Int =
+    if (sdk == Build.VERSION_CODES.TIRAMISU)
+        PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+    else PackageManager.GET_SIGNING_CERTIFICATES
+
 /** No device identifiers, cookies, Gallery data, or owner's cloud credentials go into these requests. */
 class GalleryUpdater(context: Context) {
     private val app = context.applicationContext
@@ -139,17 +147,22 @@ class GalleryUpdater(context: Context) {
     }
     @Suppress("DEPRECATION")
     private fun installed()=identity(pm.getPackageInfo(app.packageName,PackageManager.GET_SIGNING_CERTIFICATES))
-    private fun identity(p:PackageInfo):Identity {
-        val signers=p.signingInfo?.apkContentsSigners.orEmpty().mapTo(mutableSetOf()) {
+    internal fun identity(p:PackageInfo):Identity {
+        val current=p.signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
+            ?:throw IOException("Android не подтвердил подпись APK")
+        val signers=current.mapTo(mutableSetOf()) {
             GalleryUpdatePolicy.hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray()))
         }
         return Identity(p.packageName,p.longVersionCode,p.versionName.orEmpty(),signers)
     }
     @Suppress("DEPRECATION")
-    private fun verifyArchive(r:Release,f:File){
-        val a=pm.getPackageArchiveInfo(f.absolutePath,PackageManager.GET_SIGNING_CERTIFICATES)
+    internal fun archiveIdentity(f:File):Identity {
+        val a=pm.getPackageArchiveInfo(f.absolutePath,galleryArchiveFlags(Build.VERSION.SDK_INT))
             ?:throw IOException("Android не распознал APK обновления")
-        GalleryUpdatePolicy.verifyIdentity(r,installed(),identity(a))
+        return identity(a)
+    }
+    private fun verifyArchive(r:Release,f:File){
+        GalleryUpdatePolicy.verifyIdentity(r,installed(),archiveIdentity(f))
     }
 
     /** User pressed Install in our dialog. Android performs its own signature checks and asks for its own consent. */
