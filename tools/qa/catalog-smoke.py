@@ -214,6 +214,17 @@ def exercise(signed):
     launch()
     tap(named('Фото'))
     open_fixture('before')
+    # Android 15 teaches full-screen navigation on first entry. The prompt
+    # can appear after the viewer has already exposed the favourite button.
+    for _ in range(2):
+        nodes = list(ui.tree().iter('node'))
+        if any('Viewing full screen' in ui.words(node) for node in nodes):
+            notice = next(node for node in nodes if 'Got it' in ui.words(node)
+                          and node.get('package') in ('android', 'com.android.systemui'))
+            tap(notice)
+            ui.observed('Acknowledged Android full-screen tutorial')
+            break
+        time.sleep(.6)
     tap(named('В избранное'))
     named('Убрать из избранного')
     ui.back()
