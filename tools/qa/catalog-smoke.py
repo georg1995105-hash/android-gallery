@@ -44,6 +44,32 @@ def installed(expected):
     assert sh('sha256sum', path).split()[0] == expected, 'installed APK differs from artifact'
 
 
+def wait_for_fixture(card):
+    path = sh('readlink', '-f', FIXTURE)
+    assert path.endswith('/Pictures/FocusQA/catalog-fixture.png'), path
+    assert adb('exec-out', 'cat', path) == card, 'incomplete fixture push'
+    # Ask MediaProvider to scan this one file. A broadcast receipt alone cannot
+    # establish that Gallery's external Files collection already has the image.
+    scan = sh('content', 'call', '--uri', 'content://media', '--method', 'scan_file', '--arg', path)
+    ui.observed('fixture scan', scan)
+    where = "volume_name='external_primary' AND relative_path='Pictures/FocusQA/' AND _display_name='catalog-fixture.png'"
+    columns = '_id:media_type:mime_type:_size:width:height:is_pending:is_trashed'
+    expected = dict(media_type='1', mime_type='image/png', _size=str(len(card)),
+                    width='200', height='160', is_pending='0', is_trashed='0')
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        result = sh('content', 'query', '--uri', 'content://media/external/file',
+                    '--projection', columns, '--where', '"' + where + '"')
+        rows = [line for line in result.splitlines() if line.startswith('Row: ')]
+        if len(rows) == 1:
+            row = dict(re.findall(r'(\w+)=([^,\s]+)', rows[0]))
+            if row.get('_id', '').isdigit() and expected.items() <= row.items():
+                ui.observed('fixture ready in MediaStore', rows[0])
+                return
+        time.sleep(.5)
+    raise AssertionError(('fixture not ready in MediaStore before launch', result))
+
+
 def launch():
     result = sh('am', 'start', '-W', '--activity-single-top', '-a', 'android.intent.action.MAIN',
                 '-c', 'android.intent.category.LAUNCHER', '-n', ui.P + '/io.personal.gallery.MainActivity')
@@ -184,7 +210,7 @@ def exercise(signed):
     seed.write_bytes(card)
     sh('mkdir', '-p', '/sdcard/Pictures/FocusQA')
     adb('push', seed, FIXTURE)
-    sh('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + FIXTURE)
+    wait_for_fixture(card)
     launch()
     tap(named('Фото'))
     open_fixture('before')

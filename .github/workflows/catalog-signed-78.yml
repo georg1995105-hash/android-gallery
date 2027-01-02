@@ -14,14 +14,15 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Fetch and verify the original signed artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(git rev-parse HEAD^)" = a2b9260fe66ebd6712967ad914d97f8d166144ae
+          test "$(git rev-parse HEAD^)" = cb5683928702ef93bc5d08129d3aea4b33e5ccdd
+          test "$(git rev-parse HEAD^^)" = a2b9260fe66ebd6712967ad914d97f8d166144ae
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/53300312633" | jq -e '.head_branch=="main" and .head_sha=="a2b9260fe66ebd6712967ad914d97f8d166144ae" and .path==".github/workflows/personal-apk.yml" and .event=="workflow_dispatch" and .run_number==78 and .run_attempt==1 and .conclusion=="success"'
           gh release download personal-v0.1.77 --pattern gallery-stable.apk --dir "$RUNNER_TEMP/old"
           gh run download 53300312633 --name gallery-personal-78 --dir "$RUNNER_TEMP/new"
