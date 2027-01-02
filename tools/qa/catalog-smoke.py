@@ -136,10 +136,26 @@ def open_fixture(name):
     raise AssertionError('The fixture did not render on ' + name)
 
 
+def viewer_control(label):
+    # ViewerScreen hides controls after 3s. Restore them only on the exact
+    # fullscreen test image, never on a grid cell or on the toggle itself.
+    for _ in range(5):
+        nodes = [n for n in ui.tree().iter('node') if n.get('package') == ui.P]
+        target = next((n for n in nodes if label in ui.words(n)), None)
+        if target is not None:
+            return target
+        if not any(('Убрать из избранного' in ui.words(n) or 'В избранное' in ui.words(n)) for n in nodes):
+            image = next((n for n in nodes if 'catalog-fixture.png' in ui.words(n)
+                          and ui.box(n)[:2] == [0, 0]), None)
+            if image is not None:
+                tap(image)
+    raise AssertionError('Viewer did not show ' + label)
+
+
 def favourite(name):
     tap(named('Избранное'))
     open_fixture(name)
-    named('Убрать из избранного')
+    viewer_control('Убрать из избранного')
     ui.back()
     ui.observed(name, 'fixture still marked as favourite')
 
@@ -225,8 +241,8 @@ def exercise(signed):
             ui.observed('Acknowledged Android full-screen tutorial')
             break
         time.sleep(.6)
-    tap(named('В избранное'))
-    named('Убрать из избранного')
+    tap(viewer_control('В избранное'))
+    viewer_control('Убрать из избранного')
     ui.back()
     favourite('saved')
     if signed:
